@@ -1,0 +1,17 @@
+[package]
+name = "jpegxr-translated"
+version = "0.1.0"
+edition = "2021"
+description = "Faithful Rust translation scaffold for JXRLib JPEG-XR"
+license = "BSD-3-Clause"
+publish = false
+
+[lib]
+name = "jpegxr_translated"
+path = "src/lib.rs"
+
+[dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+jpegxr = { path = "/home/mahogny/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jpegxr-0.3.1" }

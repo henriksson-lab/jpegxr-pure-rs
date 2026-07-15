@@ -17,9 +17,8 @@ use crate::image::sys::perf_timer::PerfTimerState;
 use crate::image::sys::perf_timer_ansi::perf_timer_get_results;
 use crate::image::sys::str_pred_quant::{remap_qp, SHIFTZERO};
 use crate::jxrgluelib::jxrglue::{BitDepth, ColorFormat};
-use crate::{
-    WMP_errBufferOverflow, WMP_errFileIO, WMP_errOutOfMemory, WMP_errSuccess, ICERR_ERROR, ICERR_OK,
-};
+use crate::IcErr;
+use crate::{WMP_errBufferOverflow, WMP_errFileIO, WMP_errOutOfMemory, WMP_errSuccess};
 
 pub const PACKETLENGTH: usize = 1 << 12;
 pub const MAX_CHANNELS: usize = 16;
@@ -169,7 +168,7 @@ pub struct tagCWMIMBInfo {
     pub iQIndexHP: u8,
 }
 
-pub type ImageDataProc = unsafe fn(&mut CWMImageStrCodec) -> i32;
+pub type ImageDataProc = unsafe fn(&mut CWMImageStrCodec) -> Result<(), IcErr>;
 
 /// Original struct: `CAdaptiveScan` at `original/jxrlib/image/sys/strcodec.h:218`.
 #[repr(C)]
@@ -440,7 +439,7 @@ pub unsafe fn check_image_buffer(
     p_sc: *mut CWMImageStrCodec,
     mut c_width: usize,
     mut c_rows: usize,
-) -> i32 {
+) -> Result<(), IcErr> {
     let bd: BitDepth = if (*p_sc).WMISCP.bYUVData != 0 {
         BitDepth::ThirtyTwoS
     } else {
@@ -455,23 +454,23 @@ pub unsafe fn check_image_buffer(
 
     if cf == ColorFormat::Yuv420 {
         let Some(rows) = c_rows.checked_add(1).map(|rows| rows / 2) else {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         };
         c_rows = rows;
     }
     if c_rows > (*p_sc).WMIBI.cLine {
-        return ICERR_ERROR;
+        return Err(IcErr::Error);
     }
 
     if cf == ColorFormat::Yuv422 || cf == ColorFormat::Yuv420 {
         let Some(width) = c_width.checked_add(1).map(|width| width / 2) else {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         };
         c_width = width;
     }
 
     if b_less_than_64_bit && (c_width >> (std::mem::size_of::<usize>() * 8 - 5)) != 0 {
-        return ICERR_ERROR;
+        return Err(IcErr::Error);
     }
 
     let c_bytes = if (*p_sc).WMISCP.bYUVData != 0 {
@@ -488,31 +487,31 @@ pub unsafe fn check_image_buffer(
             .checked_mul(std::mem::size_of::<i32>())
             .and_then(|bytes| bytes.checked_mul(component_bytes))
         else {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         };
         c_bytes
     } else if bd == BitDepth::One {
         let Some(bits) = (*p_sc).WMII.cBitsPerUnit.checked_mul(c_width) else {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         };
         let Some(bits) = bits.checked_add(7) else {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         };
         bits / 8
     } else {
         let Some(bits_per_unit) = (*p_sc).WMII.cBitsPerUnit.checked_add(7) else {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         };
         let Some(c_bytes) = (bits_per_unit / 8).checked_mul(c_width) else {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         };
         c_bytes
     };
 
     if c_bytes > (*p_sc).WMIBI.cbStride {
-        ICERR_ERROR
+        Err(IcErr::Error)
     } else {
-        ICERR_OK
+        Ok(())
     }
 }
 
@@ -650,8 +649,8 @@ pub unsafe fn swap_mr_ptr(sc: &mut CWMImageStrCodec) {
 }
 
 /// Original function: `IDPEmpty` at `original/jxrlib/image/sys/strcodec.c:239`.
-pub unsafe fn idp_empty(_pSC: &mut CWMImageStrCodec) -> i32 {
-    ICERR_OK
+pub unsafe fn idp_empty(_pSC: &mut CWMImageStrCodec) -> Result<(), IcErr> {
+    Ok(())
 }
 
 /// Original function: `WMPAlloc` at `original/jxrlib/image/sys/strcodec.c:246`.
@@ -1130,7 +1129,7 @@ pub unsafe fn load4_be(pv: &[u8]) -> u32 {
 }
 
 /// Original function: `allocateBitIOInfo` at `original/jxrlib/image/sys/strcodec.c:713`.
-pub unsafe fn allocate_bit_io_info(sc: &mut CWMImageStrCodec) -> i32 {
+pub unsafe fn allocate_bit_io_info(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
     let sb_subband = sc.WMISCP.sbSubband;
 
     sc.cSB = if sb_subband == Subband::DcOnly {
@@ -1161,24 +1160,24 @@ pub unsafe fn allocate_bit_io_info(sc: &mut CWMImageStrCodec) -> i32 {
     }
 
     if c_num_bit_io > (MAX_TILES * 4) as usize {
-        return ICERR_ERROR;
+        return Err(IcErr::Error);
     }
 
     if c_num_bit_io > 0 {
         if sc.WMISCP.cNumOfSliceMinus1H >= MAX_TILES {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         }
 
         let mut blocks = Vec::new();
         if blocks.try_reserve_exact(c_num_bit_io).is_err() {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         }
         blocks.resize_with(c_num_bit_io, BitIoBlock::default);
         let mut blocks = blocks.into_boxed_slice();
 
         let mut slots = Vec::new();
         if slots.try_reserve_exact(c_num_bit_io).is_err() {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         }
         slots.extend(
             blocks
@@ -1190,17 +1189,17 @@ pub unsafe fn allocate_bit_io_info(sc: &mut CWMImageStrCodec) -> i32 {
             blocks,
         });
         let Some(bit_io_base) = NonNull::new(bit_io_memory.slots.as_mut_ptr()) else {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         };
 
         let Some(index_table_count) =
             c_num_bit_io.checked_mul(sc.WMISCP.cNumOfSliceMinus1H as usize + 1)
         else {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         };
         let mut index_table = Vec::new();
         if index_table.try_reserve_exact(index_table_count).is_err() {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         }
         index_table.resize(index_table_count, 0);
         let index_table = index_table.into_boxed_slice();
@@ -1214,23 +1213,23 @@ pub unsafe fn allocate_bit_io_info(sc: &mut CWMImageStrCodec) -> i32 {
 
     sc.cNumBitIO = c_num_bit_io;
 
-    ICERR_OK
+    Ok(())
 }
 
 /// Original function: `setBitIOPointers` at `original/jxrlib/image/sys/strcodec.c:763`.
-pub unsafe fn set_bit_io_pointers(sc: &mut CWMImageStrCodec) -> i32 {
+pub unsafe fn set_bit_io_pointers(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
     if sc.cNumBitIO > 0 {
         let Some(contexts) = sc.pCodingContextMemory.as_deref_mut() else {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         };
         let Some(contexts) = contexts.get_mut(..sc.WMISCP.cNumOfSliceMinus1V as usize + 1) else {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         };
         let bit_io_base = if let Some(bit_io_memory) = sc.m_ppBitIOMemory.as_mut() {
             bit_io_memory.slots.as_mut_ptr()
         } else {
             let Some(bit_io_base) = sc.m_ppBitIO else {
-                return ICERR_ERROR;
+                return Err(IcErr::Error);
             };
             bit_io_base.as_ptr()
         };
@@ -1240,7 +1239,7 @@ pub unsafe fn set_bit_io_pointers(sc: &mut CWMImageStrCodec) -> i32 {
         for (i, context) in contexts.iter_mut().enumerate() {
             if sc.WMISCP.bfBitstreamFormat == BitstreamFormat::Spatial {
                 let Some(io) = bit_io[i] else {
-                    return ICERR_ERROR;
+                    return Err(IcErr::Error);
                 };
                 context.m_pIODC = io.as_ptr();
                 context.m_pIOLP = io.as_ptr();
@@ -1251,24 +1250,24 @@ pub unsafe fn set_bit_io_pointers(sc: &mut CWMImageStrCodec) -> i32 {
                 let base = i * j;
 
                 let Some(io_dc) = bit_io[base] else {
-                    return ICERR_ERROR;
+                    return Err(IcErr::Error);
                 };
                 context.m_pIODC = io_dc.as_ptr();
                 if j > 1 {
                     let Some(io_lp) = bit_io[base + 1] else {
-                        return ICERR_ERROR;
+                        return Err(IcErr::Error);
                     };
                     context.m_pIOLP = io_lp.as_ptr();
                 }
                 if j > 2 {
                     let Some(io_ac) = bit_io[base + 2] else {
-                        return ICERR_ERROR;
+                        return Err(IcErr::Error);
                     };
                     context.m_pIOAC = io_ac.as_ptr();
                 }
                 if j > 3 {
                     let Some(io_fl) = bit_io[base + 3] else {
-                        return ICERR_ERROR;
+                        return Err(IcErr::Error);
                     };
                     context.m_pIOFL = io_fl.as_ptr();
                 }
@@ -1276,13 +1275,13 @@ pub unsafe fn set_bit_io_pointers(sc: &mut CWMImageStrCodec) -> i32 {
         }
     } else {
         let Some(header_io) = sc.pIOHeader else {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         };
         let Some(contexts) = sc.pCodingContextMemory.as_deref_mut() else {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         };
         let Some(context) = contexts.first_mut() else {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         };
         context.m_pIODC = header_io.as_ptr();
         context.m_pIOLP = header_io.as_ptr();
@@ -1290,19 +1289,19 @@ pub unsafe fn set_bit_io_pointers(sc: &mut CWMImageStrCodec) -> i32 {
         context.m_pIOFL = header_io.as_ptr();
     }
 
-    ICERR_OK
+    Ok(())
 }
 
 /// Original function: `allocateTileInfo` at `original/jxrlib/image/sys/strcodec.c:794`.
-pub unsafe fn allocate_tile_info(sc: &mut CWMImageStrCodec) -> i32 {
+pub unsafe fn allocate_tile_info(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
     if sc.WMISCP.cNumOfSliceMinus1V >= MAX_TILES {
-        return ICERR_ERROR;
+        return Err(IcErr::Error);
     }
 
     let count = sc.WMISCP.cNumOfSliceMinus1V as usize + 1;
     let mut tiles = Vec::new();
     if tiles.try_reserve_exact(count).is_err() {
-        return ICERR_ERROR;
+        return Err(IcErr::Error);
     }
     tiles.resize_with(count, CWMITile::default);
     let mut tiles = tiles.into_boxed_slice();
@@ -1315,11 +1314,11 @@ pub unsafe fn allocate_tile_info(sc: &mut CWMImageStrCodec) -> i32 {
     sc.pTileMemory = Some(tiles);
     let Some(tiles) = sc.pTileMemory.as_mut() else {
         sc.cTileMemory = 0;
-        return ICERR_ERROR;
+        return Err(IcErr::Error);
     };
     sc.cTileMemory = tiles.len();
 
-    ICERR_OK
+    Ok(())
 }
 
 /// Original function: `allocateQuantizer` at `original/jxrlib/image/sys/strcodec.c:839`.
@@ -1329,32 +1328,32 @@ pub unsafe fn allocate_quantizer(
     cQP: usize,
     quantizer_owner: &mut Option<Box<[tagCWMIQuantizer]>>,
     quantizer_memory: &mut usize,
-) -> i32 {
+) -> Result<(), IcErr> {
     if cQP > 16 || cChannel > MAX_CHANNELS || quantizer_slots.len() < cChannel {
-        return ICERR_ERROR;
+        return Err(IcErr::Error);
     }
 
     let Some(count) = cQP.checked_mul(cChannel) else {
         *quantizer_owner = None;
         quantizer_slots[..cChannel].fill(None);
         *quantizer_memory = 0;
-        return ICERR_ERROR;
+        return Err(IcErr::Error);
     };
     let mut quantizers = Vec::new();
     if quantizers.try_reserve_exact(count).is_err() {
-        return ICERR_ERROR;
+        return Err(IcErr::Error);
     }
     quantizers.resize_with(count, tagCWMIQuantizer::default);
     *quantizer_owner = Some(quantizers.into_boxed_slice());
     let Some(quantizers) = quantizer_owner.as_mut() else {
         quantizer_slots[..cChannel].fill(None);
         *quantizer_memory = 0;
-        return ICERR_ERROR;
+        return Err(IcErr::Error);
     };
     let Some(quantizer_base) = NonNull::new(quantizers.as_mut_ptr()) else {
         quantizer_slots[..cChannel].fill(None);
         *quantizer_memory = 0;
-        return ICERR_ERROR;
+        return Err(IcErr::Error);
     };
     *quantizer_memory = quantizers.len();
 
@@ -1364,12 +1363,12 @@ pub unsafe fn allocate_quantizer(
             *quantizer_owner = None;
             quantizer_channels.fill(None);
             *quantizer_memory = 0;
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         };
         quantizer_channels[i_ch] = Some(channel_base);
     }
 
-    ICERR_OK
+    Ok(())
 }
 
 /// Original function: `formatQuantizer` at `original/jxrlib/image/sys/strcodec.c:861`.
@@ -1924,15 +1923,13 @@ pub unsafe fn output_perf_timer_report(state: &mut CWMImageStrCodec) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        WMP_errBufferOverflow, WMP_errFileIO, WMP_errOutOfMemory, WMP_errSuccess, ICERR_OK,
-    };
+    use crate::{WMP_errBufferOverflow, WMP_errFileIO, WMP_errOutOfMemory, WMP_errSuccess};
 
     #[test]
     fn idp_empty_returns_icerr_ok() {
         let mut codec = CWMImageStrCodec::default();
         unsafe {
-            assert_eq!(idp_empty(&mut codec), ICERR_OK);
+            assert_eq!(idp_empty(&mut codec), Ok(()));
         }
     }
 
@@ -2018,10 +2015,10 @@ mod tests {
             assert!(stream.EOS.is_none());
             assert_eq!(stream.state.buf.cbBuf, PACKETLENGTH);
 
-            let write = stream.Write.unwrap();
-            let read = stream.Read.unwrap();
-            let get_pos = stream.GetPos.unwrap();
-            let set_pos = stream.SetPos.unwrap();
+            let write = stream.Write.expect("Write callback is present");
+            let read = stream.Read.expect("Read callback is present");
+            let get_pos = stream.GetPos.expect("GetPos callback is present");
+            let set_pos = stream.SetPos.expect("SetPos callback is present");
 
             assert_eq!(write(stream, &input[..PACKETLENGTH]), WMP_errSuccess);
             assert_eq!(
@@ -2557,7 +2554,7 @@ mod tests {
                     &mut quantizer_owner,
                     &mut quantizer_memory,
                 ),
-                ICERR_OK
+                Ok(())
             );
             let Some(q0) = quantizers[0] else {
                 panic!("missing first quantizer");
@@ -2602,7 +2599,7 @@ mod tests {
                     &mut quantizer_owner,
                     &mut quantizer_memory,
                 ),
-                ICERR_ERROR
+                Err(IcErr::Error)
             );
             assert!(quantizers[0].is_none());
             assert_eq!(
@@ -2613,7 +2610,7 @@ mod tests {
                     &mut quantizer_owner,
                     &mut quantizer_memory,
                 ),
-                ICERR_ERROR
+                Err(IcErr::Error)
             );
             assert!(quantizers[0].is_none());
         }
@@ -2659,6 +2656,7 @@ mod tests {
             assert_ne!(eos_ws_file(&stream), 0);
         }
 
+        // Best-effort cleanup of the temp file; failure to remove it does not affect the test.
         let _ = std::fs::remove_file(path);
     }
 }

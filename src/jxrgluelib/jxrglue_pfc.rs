@@ -3174,7 +3174,11 @@ mod tests {
         }
 
         unsafe {
-            (*converter.pDecoder.unwrap().as_ptr()).Copy = Some(|_pID, pRect, pb, _cbStride| {
+            (*converter
+                .pDecoder
+                .expect("converter has a decoder")
+                .as_ptr())
+            .Copy = Some(|_pID, pRect, pb, _cbStride| {
                 let Some(rect) = pRect else {
                     return WMP_errInvalidParameter;
                 };
@@ -4084,10 +4088,13 @@ mod tests {
                 [0xff, 0x00, 0xff, 0x00, 0x00, 0xff, 0x00, 0xff, 0x00, 0xff]
             );
 
-            (*converter.pDecoder.unwrap().as_ptr())
-                .WMP
-                .wmiSCP
-                .bBlackWhite = 1;
+            (*converter
+                .pDecoder
+                .expect("converter has a decoder")
+                .as_ptr())
+            .WMP
+            .wmiSCP
+            .bBlackWhite = 1;
             assert_eq!(
                 black_white_gray8(&mut converter, &rect, inverted.as_mut_ptr(), 10),
                 WMP_errSuccess
@@ -4579,7 +4586,10 @@ mod tests {
                 ),
                 WMP_errSuccess
             );
-            assert_eq!(converter.Convert.unwrap() as usize, rgb24_bgr24 as usize);
+            assert_eq!(
+                converter.Convert.expect("Convert callback is present") as usize,
+                rgb24_bgr24 as usize
+            );
             assert!(is_equal_guid(
                 &converter.enPixelFormat,
                 &GUID_PKPixelFormat24bppRGB
@@ -4596,7 +4606,7 @@ mod tests {
                 WMP_errSuccess
             );
             assert_eq!(
-                converter.Convert.unwrap() as usize,
+                converter.Convert.expect("Convert callback is present") as usize,
                 pk_format_converter_convert as usize
             );
             assert!(is_equal_guid(
@@ -4632,7 +4642,7 @@ mod tests {
                 WMP_errSuccess
             );
             assert_eq!(
-                converter.Convert.unwrap() as usize,
+                converter.Convert.expect("Convert callback is present") as usize,
                 pk_format_converter_convert as usize
             );
 
@@ -4706,7 +4716,10 @@ mod tests {
                 converter.pDecoder.map(|decoder| decoder.as_ptr()),
                 Some(&mut decoder as *mut tagPKImageDecode)
             );
-            assert_eq!(converter.Convert.unwrap() as usize, rgb24_bgr24 as usize);
+            assert_eq!(
+                converter.Convert.expect("Convert callback is present") as usize,
+                rgb24_bgr24 as usize
+            );
         }
     }
 

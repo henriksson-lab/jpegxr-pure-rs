@@ -10,7 +10,7 @@ use crate::image::sys::strcodec::{
 };
 use crate::image::sys::windowsmediaphoto::Subband;
 use crate::jxrgluelib::jxrglue::ColorFormat;
-use crate::ICERR_OK;
+use crate::IcErr;
 
 /// Original function: `dequantizeBlock4x4` at `original/jxrlib/image/decode/strPredQuantDec.c:33`.
 pub unsafe fn dequantize_block4x4(p_rec: &mut [i32], p_org: &[i32], p_index: &[i32], i_qplp: i32) {
@@ -38,7 +38,7 @@ pub unsafe fn dequantize_block4x2(p_rec: &mut [i32], p_org: &[i32], i_qplp: i32)
 }
 
 /// Original function: `dequantizeMacroblock` at `original/jxrlib/image/decode/strPredQuantDec.c:60`.
-pub unsafe fn dequantize_macroblock(p_sc: &mut CWMImageStrCodec) -> i32 {
+pub unsafe fn dequantize_macroblock(p_sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
     let p_sc = p_sc as *mut CWMImageStrCodec;
     let cf = (*p_sc).m_param.cfColorFormat;
     let p_mb_info = std::ptr::addr_of_mut!((*p_sc).MBInfo);
@@ -47,14 +47,14 @@ pub unsafe fn dequantize_macroblock(p_sc: &mut CWMImageStrCodec) -> i32 {
         .as_deref_mut()
         .and_then(|tiles| tiles.get_mut((*p_sc).cTileColumn))
     else {
-        return ICERR_OK;
+        return Ok(());
     };
     let p_tile = tile as *mut CWMITile;
     let i_channels = (*p_sc).m_param.cNumChannels;
 
     for i in 0..i_channels {
         let Some(p_qpdc) = (*p_tile).pQuantizerDC[i] else {
-            return ICERR_OK;
+            return Ok(());
         };
         *(*p_sc).p1MBbuffer[i]
             .map_or(std::ptr::null_mut(), std::ptr::NonNull::as_ptr)
@@ -62,7 +62,7 @@ pub unsafe fn dequantize_macroblock(p_sc: &mut CWMImageStrCodec) -> i32 {
 
         if (*p_sc).WMISCP.sbSubband != Subband::DcOnly {
             let Some(p_qplp_base) = (*p_tile).pQuantizerLP[i] else {
-                return ICERR_OK;
+                return Ok(());
             };
             let p_qplp = p_qplp_base.as_ptr().add((*p_mb_info).iQIndexLP as usize);
             if i == 0 || (cf != ColorFormat::Yuv422 && cf != ColorFormat::Yuv420) {
@@ -94,7 +94,7 @@ pub unsafe fn dequantize_macroblock(p_sc: &mut CWMImageStrCodec) -> i32 {
         }
     }
 
-    ICERR_OK
+    Ok(())
 }
 
 /// Original function: `predDCACDec` at `original/jxrlib/image/decode/strPredQuantDec.c:86`.

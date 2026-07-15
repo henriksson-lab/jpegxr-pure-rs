@@ -2119,9 +2119,19 @@ mod tests {
         let mut storage: Option<Box<[u8]>>;
 
         unsafe {
-            storage = Some(pk_alloc(16).unwrap());
-            assert_eq!(storage.as_ref().unwrap().len(), 16);
-            assert!(storage.as_ref().unwrap().iter().all(|&byte| byte == 0));
+            storage = Some(pk_alloc(16).expect("pk_alloc of a small size succeeds"));
+            assert_eq!(
+                storage
+                    .as_ref()
+                    .expect("storage was just allocated as Some")
+                    .len(),
+                16
+            );
+            assert!(storage
+                .as_ref()
+                .expect("storage was just allocated as Some")
+                .iter()
+                .all(|&byte| byte == 0));
 
             assert_eq!(pk_free(&mut storage), WMP_errSuccess);
             assert!(storage.is_none());
@@ -2133,8 +2143,11 @@ mod tests {
         let mut allocation: Option<PkAlignedAllocation>;
 
         unsafe {
-            allocation = Some(pk_alloc_aligned(33, 32).unwrap());
-            let allocation_ref = allocation.as_ref().unwrap();
+            allocation =
+                Some(pk_alloc_aligned(33, 32).expect("aligned alloc of a small size succeeds"));
+            let allocation_ref = allocation
+                .as_ref()
+                .expect("allocation was just allocated as Some");
             let ptr = allocation_ref
                 .storage
                 .as_ptr()
@@ -2333,7 +2346,7 @@ mod tests {
 
         unsafe {
             let mut stream = create_ws_memory_owned(Some(&mut backing));
-            let set_pos = stream.SetPos.unwrap();
+            let set_pos = stream.SetPos.expect("SetPos callback is present");
             assert_eq!(set_pos(&mut *stream, 5), WMP_errSuccess);
 
             let mut encoder = pk_image_encode_create_owned();
@@ -2354,7 +2367,7 @@ mod tests {
             assert!(!encoder.bWMP);
 
             let stream_ptr = NonNull::from(&mut *stream);
-            let initialize = encoder.Initialize.unwrap();
+            let initialize = encoder.Initialize.expect("Initialize callback is present");
             assert_eq!(
                 initialize(&mut *encoder, &mut *stream, None, 0),
                 WMP_errSuccess
@@ -2369,7 +2382,9 @@ mod tests {
             assert_eq!(encoder.fResY, 96.0);
             assert_eq!(encoder.cFrame, 1);
 
-            let set_pixel_format = encoder.SetPixelFormat.unwrap();
+            let set_pixel_format = encoder
+                .SetPixelFormat
+                .expect("SetPixelFormat callback is present");
             assert_eq!(
                 set_pixel_format(&mut *encoder, GUID_PKPixelFormat24bppRGB),
                 WMP_errSuccess
@@ -2379,49 +2394,65 @@ mod tests {
                 &GUID_PKPixelFormat24bppRGB
             ));
 
-            let set_size = encoder.SetSize.unwrap();
+            let set_size = encoder.SetSize.expect("SetSize callback is present");
             assert_eq!(set_size(&mut *encoder, -1, 240), WMP_errSuccess);
             assert_eq!(encoder.uWidth, u32::MAX);
             assert_eq!(encoder.uHeight, 240);
 
-            let set_resolution = encoder.SetResolution.unwrap();
+            let set_resolution = encoder
+                .SetResolution
+                .expect("SetResolution callback is present");
             assert_eq!(set_resolution(&mut *encoder, 72.0, 144.0), WMP_errSuccess);
             assert_eq!(encoder.fResX, 72.0);
             assert_eq!(encoder.fResY, 144.0);
 
-            let terminate = encoder.Terminate.unwrap();
+            let terminate = encoder.Terminate.expect("Terminate callback is present");
             assert_eq!(terminate(&mut *encoder), WMP_errSuccess);
-            let set_color_context = encoder.SetColorContext.unwrap();
+            let set_color_context = encoder
+                .SetColorContext
+                .expect("SetColorContext callback is present");
             assert_eq!(
                 set_color_context(&mut *encoder, Some(std::slice::from_ref(&pixel))),
                 WMP_errNotYetImplemented
             );
-            let set_descriptive_metadata = encoder.SetDescriptiveMetadata.unwrap();
+            let set_descriptive_metadata = encoder
+                .SetDescriptiveMetadata
+                .expect("SetDescriptiveMetadata callback is present");
             assert_eq!(
                 set_descriptive_metadata(&mut *encoder, None),
                 WMP_errNotYetImplemented
             );
-            let write_pixels = encoder.WritePixels.unwrap();
+            let write_pixels = encoder
+                .WritePixels
+                .expect("WritePixels callback is present");
             assert_eq!(
                 write_pixels(&mut *encoder, 1, std::slice::from_ref(&pixel), 1),
                 WMP_errAbstractMethod
             );
-            let write_pixels_banded_begin = encoder.WritePixelsBandedBegin.unwrap();
+            let write_pixels_banded_begin = encoder
+                .WritePixelsBandedBegin
+                .expect("WritePixelsBandedBegin callback is present");
             assert_eq!(
                 write_pixels_banded_begin(&mut *encoder, Some(&mut *stream)),
                 WMP_errAbstractMethod
             );
-            let write_pixels_banded = encoder.WritePixelsBanded.unwrap();
+            let write_pixels_banded = encoder
+                .WritePixelsBanded
+                .expect("WritePixelsBanded callback is present");
             assert_eq!(
                 write_pixels_banded(&mut *encoder, 1, &mut pixel, 1, 1),
                 WMP_errAbstractMethod
             );
-            let write_pixels_banded_end = encoder.WritePixelsBandedEnd.unwrap();
+            let write_pixels_banded_end = encoder
+                .WritePixelsBandedEnd
+                .expect("WritePixelsBandedEnd callback is present");
             assert_eq!(
                 write_pixels_banded_end(&mut *encoder),
                 WMP_errAbstractMethod
             );
-            let create_new_frame = encoder.CreateNewFrame.unwrap();
+            let create_new_frame = encoder
+                .CreateNewFrame
+                .expect("CreateNewFrame callback is present");
             assert_eq!(create_new_frame(&mut *encoder), WMP_errSuccess);
 
             drop(encoder);
@@ -2441,7 +2472,7 @@ mod tests {
 
         unsafe {
             let mut stream = create_ws_memory_owned(Some(&mut backing));
-            let set_pos = stream.SetPos.unwrap();
+            let set_pos = stream.SetPos.expect("SetPos callback is present");
             assert_eq!(set_pos(&mut *stream, 3), WMP_errSuccess);
 
             let mut decoder = pk_image_decode_create_owned();
@@ -2461,7 +2492,7 @@ mod tests {
             decoder.WMP.wmiDEMisc.uImageOffset = 99;
 
             let stream_ptr = NonNull::from(&mut *stream);
-            let initialize = decoder.Initialize.unwrap();
+            let initialize = decoder.Initialize.expect("Initialize callback is present");
             assert_eq!(initialize(&mut *decoder, &mut *stream), WMP_errSuccess);
             assert_eq!(decoder.pStream, Some(stream_ptr));
             assert_eq!(decoder.offStart, 3);
@@ -2470,47 +2501,59 @@ mod tests {
             assert_eq!(decoder.cFrame, 1);
             assert_eq!(decoder.WMP.wmiDEMisc.uImageOffset, 0);
 
-            let get_pixel_format = decoder.GetPixelFormat.unwrap();
+            let get_pixel_format = decoder
+                .GetPixelFormat
+                .expect("GetPixelFormat callback is present");
             assert_eq!(
                 get_pixel_format(&mut *decoder, Some(&mut pixel_format)),
                 WMP_errSuccess
             );
             assert!(is_equal_guid(&pixel_format, &GUID_PKPixelFormatDontCare));
 
-            let get_size = decoder.GetSize.unwrap();
+            let get_size = decoder.GetSize.expect("GetSize callback is present");
             assert_eq!(
                 get_size(&mut *decoder, Some(&mut width), Some(&mut height)),
                 WMP_errSuccess
             );
             assert_eq!((width, height), (320, 240));
 
-            let get_resolution = decoder.GetResolution.unwrap();
+            let get_resolution = decoder
+                .GetResolution
+                .expect("GetResolution callback is present");
             assert_eq!(
                 get_resolution(&mut *decoder, Some(&mut res_x), Some(&mut res_y)),
                 WMP_errSuccess
             );
             assert_eq!((res_x, res_y), (96.0, 96.0));
 
-            let get_frame_count = decoder.GetFrameCount.unwrap();
+            let get_frame_count = decoder
+                .GetFrameCount
+                .expect("GetFrameCount callback is present");
             assert_eq!(
                 get_frame_count(&mut *decoder, Some(&mut frame_count)),
                 WMP_errSuccess
             );
             assert_eq!(frame_count, 1);
 
-            let get_color_context = decoder.GetColorContext.unwrap();
+            let get_color_context = decoder
+                .GetColorContext
+                .expect("GetColorContext callback is present");
             assert_eq!(
                 get_color_context(&mut *decoder, None, None),
                 WMP_errNotYetImplemented
             );
-            let get_descriptive_metadata = decoder.GetDescriptiveMetadata.unwrap();
+            let get_descriptive_metadata = decoder
+                .GetDescriptiveMetadata
+                .expect("GetDescriptiveMetadata callback is present");
             assert_eq!(
                 get_descriptive_metadata(&mut *decoder, None),
                 WMP_errNotYetImplemented
             );
-            let copy = decoder.Copy.unwrap();
+            let copy = decoder.Copy.expect("Copy callback is present");
             assert_eq!(copy(&mut *decoder, None, &mut [], 0), WMP_errAbstractMethod);
-            let select_frame = decoder.SelectFrame.unwrap();
+            let select_frame = decoder
+                .SelectFrame
+                .expect("SelectFrame callback is present");
             assert_eq!(select_frame(&mut *decoder, 7), WMP_errSuccess);
 
             drop(decoder);
@@ -2674,11 +2717,11 @@ mod tests {
                 WMP_errUnsupportedFormat
             );
             assert!(is_equal_guid(
-                get_pixel_format_from_hash(0x0d).unwrap(),
+                get_pixel_format_from_hash(0x0d).expect("hash 0x0d maps to a known pixel format"),
                 &GUID_PKPixelFormat24bppRGB
             ));
             assert!(is_equal_guid(
-                get_pixel_format_from_hash(0x05).unwrap(),
+                get_pixel_format_from_hash(0x05).expect("hash 0x05 maps to a known pixel format"),
                 &GUID_PKPixelFormatBlackWhite
             ));
             assert!(get_pixel_format_from_hash(0xfe).is_none());

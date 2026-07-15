@@ -11,6 +11,16 @@
 pub const ICERR_OK: i32 = 0;
 pub const ICERR_ERROR: i32 = -1;
 
+/// Idiomatic replacement for the C `ERR_CODE` codec status enum
+/// (`ICERR_OK` / `ICERR_ERROR`, `windowsmediaphoto.h`). Functions whose original C
+/// returned `ERR_CODE` return `Result<(), IcErr>` in the translation: `ICERR_OK` maps to
+/// `Ok(())` and `ICERR_ERROR` maps to `Err(IcErr::Error)`. The C error carries no payload,
+/// so this is a unit-like error. Distinct from the `WMP_err*` glue/stream family below.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IcErr {
+    Error,
+}
+
 pub const WMP_errSuccess: i32 = 0;
 pub const WMP_errFail: i32 = -1;
 pub const WMP_errNotYetImplemented: i32 = -2;

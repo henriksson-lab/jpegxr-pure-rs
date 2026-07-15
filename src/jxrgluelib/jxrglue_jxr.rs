@@ -34,7 +34,7 @@ use crate::{
     WMP_errAlphaModeCannotBeTranscoded, WMP_errBufferOverflow, WMP_errFail, WMP_errInvalidArgument,
     WMP_errInvalidParameter, WMP_errMustBeMultipleOf16LinesUntilLastCall, WMP_errNotYetImplemented,
     WMP_errOutOfMemory, WMP_errOutOfSequence, WMP_errPlanarAlphaBandedEncRequiresTempFile,
-    WMP_errSuccess, WMP_errUnsupportedFormat, ICERR_OK,
+    WMP_errSuccess, WMP_errUnsupportedFormat,
 };
 use std::ptr::NonNull;
 pub const TEMPFILE_COPYBUF_SIZE: usize = 8192;
@@ -422,8 +422,9 @@ pub unsafe fn write_desc_metadata(
 
 /// Original function: `WriteContainerPre` at `original/jxrlib/jxrgluelib/JXRGlueJxr.c:279`.
 pub unsafe fn write_container_pre(pIE: *mut tagPKImageEncode) -> i32 {
-    let mut err = WMP_errSuccess;
-    let _ = err;
+    // C initializes `ERR err = WMP_errSuccess`, but that value is always overwritten before
+    // it is read (first assignment below), so declare without the dead initializer.
+    let mut err: i32;
     const OFFSET_OF_PFD: u32 = 0x20;
     let Some(pWS) = (*pIE).pStream.map(NonNull::as_ptr) else {
         return WMP_errInvalidParameter;
@@ -1331,7 +1332,8 @@ pub unsafe fn pk_image_encode_encode_content_init(
         std::ptr::addr_of_mut!((*pIE).WMP.wmiI),
         std::ptr::addr_of_mut!((*pIE).WMP.wmiSCP),
         &mut ctx_sc,
-    ) != crate::ICERR_OK
+    )
+    .is_err()
     {
         return WMP_errFail;
     }
@@ -1366,7 +1368,7 @@ pub unsafe fn pk_image_encode_encode_content_encode(
         let Some(ctx_sc) = (*pIE).WMP.ctxSC.as_mut() else {
             return WMP_errFail;
         };
-        if image_str_enc_encode(ctx_sc.as_mut(), std::ptr::addr_of!(wmiBI)) != crate::ICERR_OK {
+        if image_str_enc_encode(ctx_sc.as_mut(), std::ptr::addr_of!(wmiBI)).is_err() {
             return WMP_errFail;
         }
         i += 16;
@@ -1381,7 +1383,7 @@ pub unsafe fn pk_image_encode_encode_content_term(pIE: *mut tagPKImageEncode) ->
     let Some(ctx_sc) = (*pIE).WMP.ctxSC.take() else {
         return WMP_errFail;
     };
-    if image_str_enc_term(ctx_sc) != crate::ICERR_OK {
+    if image_str_enc_term(ctx_sc).is_err() {
         return WMP_errFail;
     }
 
@@ -1477,7 +1479,8 @@ pub unsafe fn pk_image_encode_encode_alpha_init(
         std::ptr::addr_of_mut!((*pIE).WMP.wmiI_Alpha),
         std::ptr::addr_of_mut!((*pIE).WMP.wmiSCP_Alpha),
         &mut ctx_sc_alpha,
-    ) != crate::ICERR_OK
+    )
+    .is_err()
     {
         return WMP_errFail;
     }
@@ -1507,8 +1510,7 @@ pub unsafe fn pk_image_encode_encode_alpha_encode(
         let Some(ctx_sc_alpha) = (*pIE).WMP.ctxSC_Alpha.as_mut() else {
             return WMP_errFail;
         };
-        if image_str_enc_encode(ctx_sc_alpha.as_mut(), std::ptr::addr_of!(wmiBI)) != crate::ICERR_OK
-        {
+        if image_str_enc_encode(ctx_sc_alpha.as_mut(), std::ptr::addr_of!(wmiBI)).is_err() {
             return WMP_errFail;
         }
         i += 16;
@@ -1523,7 +1525,7 @@ pub unsafe fn pk_image_encode_encode_alpha_term(pIE: *mut tagPKImageEncode) -> i
     let Some(ctx_sc_alpha) = (*pIE).WMP.ctxSC_Alpha.take() else {
         return WMP_errFail;
     };
-    if image_str_enc_term(ctx_sc_alpha) != crate::ICERR_OK {
+    if image_str_enc_term(ctx_sc_alpha).is_err() {
         return WMP_errFail;
     }
 
@@ -2236,7 +2238,7 @@ pub unsafe fn pk_image_encode_transcode_wmp(
         return WMP_errInvalidParameter;
     };
 
-    if wm_photo_transcode(pWSDec, pWSEnc, pParam) != ICERR_OK {
+    if wm_photo_transcode(pWSDec, pWSEnc, pParam).is_err() {
         return WMP_errFail;
     }
     err = enc_get_pos(&mut *pWSEnc, &mut offPos);
@@ -2254,7 +2256,7 @@ pub unsafe fn pk_image_encode_transcode_wmp(
             return err;
         }
 
-        if wm_photo_transcode(pWSDec, pWSEnc, std::ptr::addr_of_mut!(tcParamAlpha)) != ICERR_OK {
+        if wm_photo_transcode(pWSDec, pWSEnc, std::ptr::addr_of_mut!(tcParamAlpha)).is_err() {
             return WMP_errFail;
         }
         err = enc_get_pos(&mut *pWSEnc, &mut offPos);
@@ -2422,6 +2424,8 @@ pub unsafe fn parse_pfd_entry(
                 uValue,
                 Some(&mut id.WMP.wmiDEMisc.uEXIFMetadataByteCount),
             );
+            // C uses CallIgnoreError here: a metadata sizing/read failure is deliberately
+            // ignored so it does not abort parsing of the remaining descriptive fields.
             let _ = err_tmp;
         }
         WMP_tagGPSInfoMetadata => {
@@ -2431,6 +2435,8 @@ pub unsafe fn parse_pfd_entry(
                 uValue,
                 Some(&mut id.WMP.wmiDEMisc.uGPSInfoMetadataByteCount),
             );
+            // C uses CallIgnoreError here: a metadata sizing/read failure is deliberately
+            // ignored so it does not abort parsing of the remaining descriptive fields.
             let _ = err_tmp;
         }
         WMP_tagIPTCNAAMetadata => {
@@ -2453,6 +2459,8 @@ pub unsafe fn parse_pfd_entry(
                 uValue,
                 &mut id.WMP.sDescMetadata.pvarImageDescription,
             );
+            // C uses CallIgnoreError here: a metadata sizing/read failure is deliberately
+            // ignored so it does not abort parsing of the remaining descriptive fields.
             let _ = err_tmp;
             debug_assert_eq!(
                 id.WMP.sDescMetadata.pvarImageDescription.vt,
@@ -2467,6 +2475,8 @@ pub unsafe fn parse_pfd_entry(
                 uValue,
                 &mut id.WMP.sDescMetadata.pvarCameraMake,
             );
+            // C uses CallIgnoreError here: a metadata sizing/read failure is deliberately
+            // ignored so it does not abort parsing of the remaining descriptive fields.
             let _ = err_tmp;
             debug_assert_eq!(id.WMP.sDescMetadata.pvarCameraMake.vt, DpkVarType::LpStr);
         }
@@ -2478,6 +2488,8 @@ pub unsafe fn parse_pfd_entry(
                 uValue,
                 &mut id.WMP.sDescMetadata.pvarCameraModel,
             );
+            // C uses CallIgnoreError here: a metadata sizing/read failure is deliberately
+            // ignored so it does not abort parsing of the remaining descriptive fields.
             let _ = err_tmp;
             debug_assert_eq!(id.WMP.sDescMetadata.pvarCameraModel.vt, DpkVarType::LpStr);
         }
@@ -2489,6 +2501,8 @@ pub unsafe fn parse_pfd_entry(
                 uValue,
                 &mut id.WMP.sDescMetadata.pvarSoftware,
             );
+            // C uses CallIgnoreError here: a metadata sizing/read failure is deliberately
+            // ignored so it does not abort parsing of the remaining descriptive fields.
             let _ = err_tmp;
             debug_assert_eq!(id.WMP.sDescMetadata.pvarSoftware.vt, DpkVarType::LpStr);
         }
@@ -2500,6 +2514,8 @@ pub unsafe fn parse_pfd_entry(
                 uValue,
                 &mut id.WMP.sDescMetadata.pvarDateTime,
             );
+            // C uses CallIgnoreError here: a metadata sizing/read failure is deliberately
+            // ignored so it does not abort parsing of the remaining descriptive fields.
             let _ = err_tmp;
             debug_assert_eq!(id.WMP.sDescMetadata.pvarDateTime.vt, DpkVarType::LpStr);
         }
@@ -2511,6 +2527,8 @@ pub unsafe fn parse_pfd_entry(
                 uValue,
                 &mut id.WMP.sDescMetadata.pvarArtist,
             );
+            // C uses CallIgnoreError here: a metadata sizing/read failure is deliberately
+            // ignored so it does not abort parsing of the remaining descriptive fields.
             let _ = err_tmp;
             debug_assert_eq!(id.WMP.sDescMetadata.pvarArtist.vt, DpkVarType::LpStr);
         }
@@ -2522,6 +2540,8 @@ pub unsafe fn parse_pfd_entry(
                 uValue,
                 &mut id.WMP.sDescMetadata.pvarCopyright,
             );
+            // C uses CallIgnoreError here: a metadata sizing/read failure is deliberately
+            // ignored so it does not abort parsing of the remaining descriptive fields.
             let _ = err_tmp;
             debug_assert_eq!(id.WMP.sDescMetadata.pvarCopyright.vt, DpkVarType::LpStr);
         }
@@ -2533,6 +2553,8 @@ pub unsafe fn parse_pfd_entry(
                 uValue,
                 &mut id.WMP.sDescMetadata.pvarRatingStars,
             );
+            // C uses CallIgnoreError here: a metadata sizing/read failure is deliberately
+            // ignored so it does not abort parsing of the remaining descriptive fields.
             let _ = err_tmp;
             debug_assert_eq!(id.WMP.sDescMetadata.pvarRatingStars.vt, DpkVarType::Ui2);
         }
@@ -2544,6 +2566,8 @@ pub unsafe fn parse_pfd_entry(
                 uValue,
                 &mut id.WMP.sDescMetadata.pvarRatingValue,
             );
+            // C uses CallIgnoreError here: a metadata sizing/read failure is deliberately
+            // ignored so it does not abort parsing of the remaining descriptive fields.
             let _ = err_tmp;
             debug_assert_eq!(id.WMP.sDescMetadata.pvarRatingValue.vt, DpkVarType::Ui2);
         }
@@ -2555,6 +2579,8 @@ pub unsafe fn parse_pfd_entry(
                 uValue,
                 &mut id.WMP.sDescMetadata.pvarCaption,
             );
+            // C uses CallIgnoreError here: a metadata sizing/read failure is deliberately
+            // ignored so it does not abort parsing of the remaining descriptive fields.
             let _ = err_tmp;
             let caption = &mut id.WMP.sDescMetadata.pvarCaption;
             debug_assert_eq!(caption.vt, DpkVarType::ByRefUi1);
@@ -2585,6 +2611,8 @@ pub unsafe fn parse_pfd_entry(
                 uValue,
                 &mut id.WMP.sDescMetadata.pvarDocumentName,
             );
+            // C uses CallIgnoreError here: a metadata sizing/read failure is deliberately
+            // ignored so it does not abort parsing of the remaining descriptive fields.
             let _ = err_tmp;
             debug_assert_eq!(id.WMP.sDescMetadata.pvarDocumentName.vt, DpkVarType::LpStr);
         }
@@ -2596,6 +2624,8 @@ pub unsafe fn parse_pfd_entry(
                 uValue,
                 &mut id.WMP.sDescMetadata.pvarPageName,
             );
+            // C uses CallIgnoreError here: a metadata sizing/read failure is deliberately
+            // ignored so it does not abort parsing of the remaining descriptive fields.
             let _ = err_tmp;
             debug_assert_eq!(id.WMP.sDescMetadata.pvarPageName.vt, DpkVarType::LpStr);
         }
@@ -2607,6 +2637,8 @@ pub unsafe fn parse_pfd_entry(
                 uValue,
                 &mut id.WMP.sDescMetadata.pvarPageNumber,
             );
+            // C uses CallIgnoreError here: a metadata sizing/read failure is deliberately
+            // ignored so it does not abort parsing of the remaining descriptive fields.
             let _ = err_tmp;
             debug_assert_eq!(id.WMP.sDescMetadata.pvarPageNumber.vt, DpkVarType::Ui4);
         }
@@ -2618,6 +2650,8 @@ pub unsafe fn parse_pfd_entry(
                 uValue,
                 &mut id.WMP.sDescMetadata.pvarHostComputer,
             );
+            // C uses CallIgnoreError here: a metadata sizing/read failure is deliberately
+            // ignored so it does not abort parsing of the remaining descriptive fields.
             let _ = err_tmp;
             debug_assert_eq!(id.WMP.sDescMetadata.pvarHostComputer.vt, DpkVarType::LpStr);
         }
@@ -2792,7 +2826,8 @@ pub unsafe fn pk_image_decode_initialize_wmp(
     if image_str_dec_get_info(
         std::ptr::addr_of_mut!(pID.WMP.wmiI),
         std::ptr::addr_of_mut!(pID.WMP.wmiSCP),
-    ) != ICERR_OK
+    )
+    .is_err()
     {
         return WMP_errFail;
     }
@@ -2923,7 +2958,8 @@ pub unsafe fn pk_image_decode_copy_wmp(
             std::ptr::addr_of_mut!(pID.WMP.wmiI),
             std::ptr::addr_of_mut!(pID.WMP.wmiSCP),
             &mut ctx_sc,
-        ) != ICERR_OK
+        )
+        .is_err()
         {
             return WMP_errFail;
         }
@@ -2934,13 +2970,13 @@ pub unsafe fn pk_image_decode_copy_wmp(
         let Some(ctx_sc) = pID.WMP.ctxSC.as_mut() else {
             return WMP_errFail;
         };
-        if image_str_dec_decode(ctx_sc.as_mut(), std::ptr::addr_of!(wmi_bi)) != ICERR_OK {
+        if image_str_dec_decode(ctx_sc.as_mut(), std::ptr::addr_of!(wmi_bi)).is_err() {
             return WMP_errFail;
         }
         let Some(ctx_sc) = pID.WMP.ctxSC.take() else {
             return WMP_errFail;
         };
-        if image_str_dec_term(ctx_sc) != ICERR_OK {
+        if image_str_dec_term(ctx_sc).is_err() {
             return WMP_errFail;
         }
 
@@ -2982,7 +3018,8 @@ pub unsafe fn pk_image_decode_copy_wmp(
             std::ptr::addr_of_mut!(pID.WMP.wmiI_Alpha),
             std::ptr::addr_of_mut!(pID.WMP.wmiSCP_Alpha),
             &mut ctx_sc_alpha,
-        ) != ICERR_OK
+        )
+        .is_err()
         {
             return WMP_errFail;
         }
@@ -2993,13 +3030,13 @@ pub unsafe fn pk_image_decode_copy_wmp(
         let Some(ctx_sc_alpha) = pID.WMP.ctxSC_Alpha.as_mut() else {
             return WMP_errFail;
         };
-        if image_str_dec_decode(ctx_sc_alpha.as_mut(), std::ptr::addr_of!(wmi_bi)) != ICERR_OK {
+        if image_str_dec_decode(ctx_sc_alpha.as_mut(), std::ptr::addr_of!(wmi_bi)).is_err() {
             return WMP_errFail;
         }
         let Some(ctx_sc_alpha) = pID.WMP.ctxSC_Alpha.take() else {
             return WMP_errFail;
         };
-        if image_str_dec_term(ctx_sc_alpha) != ICERR_OK {
+        if image_str_dec_term(ctx_sc_alpha).is_err() {
             return WMP_errFail;
         }
     }

@@ -28,7 +28,8 @@ use crate::image::sys::windowsmediaphoto::{
     Orientation, Overlap, Subband, WMPStream, MAX_TILES,
 };
 use crate::jxrgluelib::jxrglue::ColorFormat;
-use crate::{ICERR_ERROR, ICERR_OK};
+use crate::IcErr;
+use crate::ICERR_OK;
 
 use crate::image::encode::strenc::write_packet_header;
 
@@ -592,14 +593,14 @@ pub unsafe fn get_roi(
     p_core: *mut CWMImageStrCodecParameters,
     p_scp: *mut tagCWMIStrCodecParam,
     p_param: *mut tagCWMTranscodingParam,
-) -> i32 {
+) -> Result<(), IcErr> {
     let o_o = (*p_param).oOrientation;
     let mut i_tile = [0usize; MAX_TILES as usize];
 
     if (*p_param).cLeftX + (*p_param).cWidth > (*p_ii).cWidth
         || (*p_param).cTopY + (*p_param).cHeight > (*p_ii).cHeight
     {
-        return ICERR_ERROR;
+        return Err(IcErr::Error);
     }
 
     let mut c_width = (*p_param).cWidth;
@@ -803,7 +804,7 @@ pub unsafe fn get_roi(
         std::mem::swap(&mut scp.cNumOfSliceMinus1H, &mut scp.cNumOfSliceMinus1V);
     }
 
-    ICERR_OK
+    Ok(())
 }
 
 /// Original function: `isTileBoundary` at `original/jxrlib/image/decode/JXRTranscode.c:445`.
@@ -882,7 +883,7 @@ pub unsafe fn wm_photo_transcode(
     p_stream_in: *mut WMPStream,
     p_stream_out: *mut WMPStream,
     p_param: *mut tagCWMTranscodingParam,
-) -> i32 {
+) -> Result<(), IcErr> {
     let mut mb_buf_alpha = [0 as i32; 256];
     let mut mb_buf = Vec::<i32>::new();
     let mut frame_buf = Vec::<i32>::new();
@@ -897,7 +898,7 @@ pub unsafe fn wm_photo_transcode(
     let mut i_alpha_pos = 0usize;
 
     if p_stream_in.is_null() || p_stream_out.is_null() || p_param.is_null() {
-        return ICERR_ERROR;
+        return Err(IcErr::Error);
     }
 
     let mut o_o = (*p_param).oOrientation;
@@ -911,9 +912,10 @@ pub unsafe fn wm_photo_transcode(
         std::ptr::addr_of_mut!((*p_sc_dec).WMII),
         std::ptr::addr_of_mut!((*p_sc_dec).WMISCP),
         std::ptr::addr_of_mut!((*p_sc_dec).m_param),
-    ) != ICERR_OK
+    )
+    .is_err()
     {
-        return ICERR_ERROR;
+        return Err(IcErr::Error);
     }
 
     if (*p_sc_dec).WMISCP.cfColorFormat == ColorFormat::Yuv422 && o_o >= Orientation::RotateCw {
@@ -933,8 +935,12 @@ pub unsafe fn wm_photo_transcode(
         / 16;
     (*p_sc_dec).m_param.cNumChannels = (*p_sc_dec).WMISCP.cChannel;
     (*p_sc_dec).m_Dparam = Some(NonNull::from(&mut a_decoder_param));
-    (*(*p_sc_dec).m_Dparam.unwrap().as_ptr()).bSkipFlexbits =
-        ((*p_sc_dec).WMISCP.sbSubband == Subband::NoFlexbits) as i32;
+    // m_Dparam was just assigned Some above; C assigns then derefs unconditionally
+    (*(*p_sc_dec)
+        .m_Dparam
+        .expect("m_Dparam assigned Some on the preceding line")
+        .as_ptr())
+    .bSkipFlexbits = ((*p_sc_dec).WMISCP.sbSubband == Subband::NoFlexbits) as i32;
     (*p_sc_dec).m_param.bTranscode = 1;
 
     (*p_param).bIgnoreOverlap = is_tile_extraction(p_sc_dec, p_param);
@@ -947,10 +953,10 @@ pub unsafe fn wm_photo_transcode(
         256 * (*p_sc_dec).m_param.cNumChannels
     };
     if c_unit > 256 * MAX_CHANNELS {
-        return ICERR_ERROR;
+        return Err(IcErr::Error);
     }
     if mb_buf.try_reserve_exact(c_unit).is_err() {
-        return ICERR_ERROR;
+        return Err(IcErr::Error);
     }
     mb_buf.resize(c_unit, 0);
     let p_mb_buf = mb_buf.as_mut_ptr();
@@ -983,7 +989,7 @@ pub unsafe fn wm_photo_transcode(
         i_alpha_pos = (*p_sc_dec).m_param.cNumChannels;
         p_sc_dec_next_storage = Some(Box::<CWMImageStrCodec>::default());
         let Some(next_sc) = p_sc_dec_next_storage.as_mut() else {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         };
         let next_sc_ptr = NonNull::from(next_sc.as_mut());
         (*p_sc_dec).m_pNextSC = Some(next_sc_ptr);
@@ -1026,12 +1032,13 @@ pub unsafe fn wm_photo_transcode(
         (*p_sc_dec_next).m_pNextSC = NonNull::new(p_sc_dec);
 
         let Some(p_wstream) = (*p_sc_dec).WMISCP.pWStream.map(NonNull::as_ptr) else {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         };
         if attach_sb(&mut sb, &mut *p_wstream) != ICERR_OK {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         }
-        read_image_plane_header(
+        // C discards this return (faithful to WMPhotoTranscode)
+        let _ = read_image_plane_header(
             std::ptr::addr_of_mut!((*p_sc_dec_next).WMII),
             std::ptr::addr_of_mut!((*p_sc_dec_next).WMISCP),
             std::ptr::addr_of_mut!((*p_sc_dec_next).m_param),
@@ -1039,15 +1046,15 @@ pub unsafe fn wm_photo_transcode(
         );
         detach_sb(&mut sb);
 
-        if str_dec_init(&mut *p_sc_dec_next) != ICERR_OK {
-            return ICERR_ERROR;
+        if str_dec_init(&mut *p_sc_dec_next).is_err() {
+            return Err(IcErr::Error);
         }
     } else {
         (*p_param).uAlphaMode = AlphaMode::None as u8;
     }
 
     let Some(alpha_mode) = AlphaMode::from_u8((*p_param).uAlphaMode) else {
-        return ICERR_ERROR;
+        return Err(IcErr::Error);
     };
     let has_alpha_mode = alpha_mode != AlphaMode::None;
 
@@ -1055,7 +1062,7 @@ pub unsafe fn wm_photo_transcode(
         (PACKETLENGTH * 4 - 1) + PACKETLENGTH * 4 + std::mem::size_of::<tagBitIOInfo>();
     let io_header_words = io_header_size.div_ceil(std::mem::size_of::<usize>());
     if io_header_dec.try_reserve_exact(io_header_words).is_err() {
-        return ICERR_ERROR;
+        return Err(IcErr::Error);
     }
     io_header_dec.resize(io_header_words, 0);
     let p_io_header_dec = io_header_dec.as_mut_ptr().cast::<u8>();
@@ -1063,18 +1070,18 @@ pub unsafe fn wm_photo_transcode(
         & !(PACKETLENGTH * 4 - 1))
         + PACKETLENGTH * 2) as *mut tagBitIOInfo;
     let Some(p_io_header_dec) = NonNull::new(p_io_header_dec) else {
-        return ICERR_ERROR;
+        return Err(IcErr::Error);
     };
     (*p_sc_dec).pIOHeader = Some(p_io_header_dec);
 
-    if str_io_dec_init(&mut *p_sc_dec) != ICERR_OK {
-        return ICERR_ERROR;
+    if str_io_dec_init(&mut *p_sc_dec).is_err() {
+        return Err(IcErr::Error);
     }
-    if str_dec_init(&mut *p_sc_dec) != ICERR_OK {
-        return ICERR_ERROR;
+    if str_dec_init(&mut *p_sc_dec).is_err() {
+        return Err(IcErr::Error);
     }
-    if (*p_sc_dec).m_param.bAlphaChannel != 0 && str_dec_init(&mut *p_sc_dec_next) != ICERR_OK {
-        return ICERR_ERROR;
+    if (*p_sc_dec).m_param.bAlphaChannel != 0 && str_dec_init(&mut *p_sc_dec_next).is_err() {
+        return Err(IcErr::Error);
     }
 
     let mut p_sc_enc_storage = Box::<CWMImageStrCodec>::default();
@@ -1106,7 +1113,7 @@ pub unsafe fn wm_photo_transcode(
     (*p_sc_enc).m_bSecondary = 0;
 
     if io_header_enc.try_reserve_exact(io_header_words).is_err() {
-        return ICERR_ERROR;
+        return Err(IcErr::Error);
     }
     io_header_enc.resize(io_header_words, 0);
     let p_io_header_enc = io_header_enc.as_mut_ptr().cast::<u8>();
@@ -1114,7 +1121,7 @@ pub unsafe fn wm_photo_transcode(
         & !(PACKETLENGTH * 4 - 1))
         + PACKETLENGTH * 2) as *mut tagBitIOInfo;
     let Some(p_io_header_enc) = NonNull::new(p_io_header_enc) else {
-        return ICERR_ERROR;
+        return Err(IcErr::Error);
     };
     (*p_sc_enc).pIOHeader = Some(p_io_header_enc);
 
@@ -1133,7 +1140,7 @@ pub unsafe fn wm_photo_transcode(
         .map(|table| table.as_mut_ptr());
     while i < total_dec_index {
         let Some(dec_index_table) = dec_index_table else {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         };
         if *dec_index_table.add(i) == 0 && i + 1 != total_dec_index {
             *dec_index_table.add(i) = *dec_index_table.add(i + 1);
@@ -1149,9 +1156,10 @@ pub unsafe fn wm_photo_transcode(
         std::ptr::addr_of_mut!((*p_sc_enc).m_param),
         std::ptr::addr_of_mut!((*p_sc_enc).WMISCP),
         p_param,
-    ) != ICERR_OK
+    )
+    .is_err()
     {
-        return ICERR_ERROR;
+        return Err(IcErr::Error);
     }
 
     let mb_left = (*p_param).cLeftX >> 4;
@@ -1184,54 +1192,54 @@ pub unsafe fn wm_photo_transcode(
     if o_o != Orientation::None {
         let frame_count = (*p_sc_enc).cmbWidth * (*p_sc_enc).cmbHeight;
         let Some(frame_sample_count) = frame_count.checked_mul(c_unit) else {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         };
         let Some(frame_byte_count) = frame_sample_count.checked_mul(std::mem::size_of::<i32>())
         else {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         };
         if frame_byte_count < frame_sample_count {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         }
         if frame_buf.try_reserve_exact(frame_sample_count).is_err() {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         }
         frame_buf.resize(frame_sample_count, 0);
 
         let Some(mb_info_byte_count) =
             frame_count.checked_mul(std::mem::size_of::<tagCWMIMBInfo>())
         else {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         };
         if mb_info_byte_count < frame_count {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         }
         if mb_info.try_reserve_exact(frame_count).is_err() {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         }
         mb_info.resize_with(frame_count, tagCWMIMBInfo::default);
 
         if has_alpha_mode {
             let Some(alpha_sample_count) = frame_count.checked_mul(256) else {
-                return ICERR_ERROR;
+                return Err(IcErr::Error);
             };
             let Some(alpha_byte_count) = alpha_sample_count.checked_mul(std::mem::size_of::<i32>())
             else {
-                return ICERR_ERROR;
+                return Err(IcErr::Error);
             };
             if alpha_byte_count < alpha_sample_count {
-                return ICERR_ERROR;
+                return Err(IcErr::Error);
             }
             if frame_buf_alpha
                 .try_reserve_exact(alpha_sample_count)
                 .is_err()
             {
-                return ICERR_ERROR;
+                return Err(IcErr::Error);
             }
             frame_buf_alpha.resize(alpha_sample_count, 0);
 
             if mb_info_alpha.try_reserve_exact(frame_count).is_err() {
-                return ICERR_ERROR;
+                return Err(IcErr::Error);
             }
             mb_info_alpha.resize_with(frame_count, tagCWMIMBInfo::default);
         }
@@ -1274,10 +1282,10 @@ pub unsafe fn wm_photo_transcode(
 
     if (*p_param).bIgnoreOverlap == 1 {
         let Some(p_wstream) = (*p_sc_enc).WMISCP.pWStream.map(NonNull::as_ptr) else {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         };
         let Some(p_io_header) = (*p_sc_enc).pIOHeader.map(NonNull::as_ptr) else {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         };
         attach_is_write(p_io_header, p_wstream);
         (*p_sc_enc).pTileMemory = (*p_sc_dec).pTileMemory.clone();
@@ -1294,7 +1302,8 @@ pub unsafe fn wm_photo_transcode(
         {
             (*p_sc_enc).m_param.bIndexTable = 0;
         }
-        write_wmi_header(&mut *p_sc_enc);
+        // C discards this return (faithful to WMPhotoTranscode)
+        let _ = write_wmi_header(&mut *p_sc_enc);
     } else {
         let tile_qp_count = if o_o == Orientation::None {
             1
@@ -1305,24 +1314,24 @@ pub unsafe fn wm_photo_transcode(
         let Some(tile_qp_byte_count) =
             tile_qp_count.checked_mul(std::mem::size_of::<CTileQPInfo>())
         else {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         };
         if tile_qp_byte_count < tile_qp_count {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         }
         if tile_qp_info.try_reserve_exact(tile_qp_count).is_err() {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         }
         tile_qp_info.resize_with(tile_qp_count, CTileQPInfo::default);
-        if str_enc_init(&mut *p_sc_enc) != ICERR_OK {
-            return ICERR_ERROR;
+        if str_enc_init(&mut *p_sc_enc).is_err() {
+            return Err(IcErr::Error);
         }
     }
 
     if has_alpha_mode {
         p_sc_enc_next_storage = Some(Box::<CWMImageStrCodec>::default());
         let Some(next_sc) = p_sc_enc_next_storage.as_mut() else {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         };
         let next_sc_ptr = NonNull::from(next_sc.as_mut());
         (*p_sc_enc).m_pNextSC = Some(next_sc_ptr);
@@ -1372,10 +1381,11 @@ pub unsafe fn wm_photo_transcode(
                 .pTileMemory
                 .as_ref()
                 .map_or(0, |tiles| tiles.len());
-        } else if str_enc_init(&mut *p_sc_enc_next) != ICERR_OK {
-            return ICERR_ERROR;
+        } else if str_enc_init(&mut *p_sc_enc_next).is_err() {
+            return Err(IcErr::Error);
         }
-        write_image_plane_header(&mut *p_sc_enc_next);
+        // C discards this return (faithful to WMPhotoTranscode)
+        let _ = write_image_plane_header(&mut *p_sc_enc_next);
     }
 
     if (*p_param).bIgnoreOverlap == 1 {
@@ -1406,32 +1416,32 @@ pub unsafe fn wm_photo_transcode(
         let Some(index_row_count) = ((*p_sc_enc).WMISCP.cNumOfSliceMinus1H as usize + 1)
             .checked_mul((*p_sc_enc).WMISCP.cNumOfSliceMinus1V as usize + 1)
         else {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         };
         let Some(index_count) = index_row_count.checked_mul(cf_enc) else {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         };
         if enc_index_table.try_reserve_exact(index_count).is_err() {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         }
         enc_index_table.resize(index_count, 0);
         (*p_sc_enc).pIndexTableMemory = Some(enc_index_table.into_boxed_slice());
         (*p_sc_enc).cIndexTableMemory = index_count;
         if cf_enc > cf_dec {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         }
         (*p_sc_enc).cNumBitIO = cf_enc * ((*p_sc_enc).WMISCP.cNumOfSliceMinus1V as usize + 1);
 
         let mut l = 0usize;
         let Some(dec_index_table) = dec_index_table else {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         };
         let Some(enc_index_table) = (*p_sc_enc)
             .pIndexTableMemory
             .as_deref_mut()
             .map(|table| table.as_mut_ptr())
         else {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         };
         let dec_tile_columns = (*p_sc_dec).WMISCP.cNumOfSliceMinus1V as usize + 1;
         let dec_tile_rows = (*p_sc_dec).WMISCP.cNumOfSliceMinus1H as usize + 1;
@@ -1463,13 +1473,15 @@ pub unsafe fn wm_photo_transcode(
         {
             (*p_sc_enc).m_param.bIndexTable = 0;
             (*p_sc_enc).cNumBitIO = 0;
-            write_index_table_null(&mut *p_sc_enc);
+            // C discards this return (faithful to WMPhotoTranscode)
+            let _ = write_index_table_null(&mut *p_sc_enc);
         } else {
-            write_index_table(&mut *p_sc_enc);
+            // C discards this return (faithful to WMPhotoTranscode)
+            let _ = write_index_table(&mut *p_sc_enc);
         }
 
         let Some(p_io_header) = (*p_sc_enc).pIOHeader.map(NonNull::as_ptr) else {
-            return ICERR_ERROR;
+            return Err(IcErr::Error);
         };
         detach_is_write(p_io_header);
 
@@ -1486,20 +1498,21 @@ pub unsafe fn wm_photo_transcode(
                     let src = (j * dec_tile_columns + i) * cf_dec + k;
                     let Some(p_dec_wstream) = (*p_sc_dec).WMISCP.pWStream.map(NonNull::as_ptr)
                     else {
-                        return ICERR_ERROR;
+                        return Err(IcErr::Error);
                     };
                     let Some(p_enc_wstream) = (*p_sc_enc).WMISCP.pWStream.map(NonNull::as_ptr)
                     else {
-                        return ICERR_ERROR;
+                        return Err(IcErr::Error);
                     };
                     let Some(set_pos) = (*p_dec_wstream).SetPos else {
-                        return ICERR_ERROR;
+                        return Err(IcErr::Error);
                     };
                     set_pos(
                         &mut *p_dec_wstream,
                         *dec_index_table.add(src) + (*p_sc_dec).cHeaderSize,
                     );
-                    copy_to(p_dec_wstream, p_enc_wstream, *enc_index_table.add(l));
+                    // C discards this return (faithful to WMPhotoTranscode)
+                    let _ = copy_to(p_dec_wstream, p_enc_wstream, *enc_index_table.add(l));
                     l += 1;
                 }
             }
@@ -1507,7 +1520,8 @@ pub unsafe fn wm_photo_transcode(
         (*p_sc_enc).pIndexTableMemory = None;
         (*p_sc_enc).cIndexTableMemory = 0;
     } else {
-        write_index_table_null(&mut *p_sc_enc);
+        // C discards this return (faithful to WMPhotoTranscode)
+        let _ = write_index_table_null(&mut *p_sc_enc);
     }
 
     (*p_sc_dec).cRow = 0;
@@ -1519,7 +1533,7 @@ pub unsafe fn wm_photo_transcode(
             std::ptr::write_bytes(p_mb_buf, 0, c_unit);
             if (*p_sc_dec).m_param.bAlphaChannel != 0 {
                 let Some(p1_mb_buffer) = (*p_sc_dec_next).p1MBbuffer[0] else {
-                    return ICERR_ERROR;
+                    return Err(IcErr::Error);
                 };
                 std::ptr::write_bytes(p1_mb_buffer.as_ptr(), 0, 256);
                 (*p_sc_dec_next).cRow = (*p_sc_dec).cRow;
@@ -1541,29 +1555,29 @@ pub unsafe fn wm_photo_transcode(
                         (*p_sc_work_next).cTileRow = (*p_sc_work).cTileRow;
                     }
                 }
-                if read_packets(&mut *p_sc_work) != ICERR_OK {
-                    return ICERR_ERROR;
+                if read_packets(&mut *p_sc_work).is_err() {
+                    return Err(IcErr::Error);
                 }
                 let Some(contexts) = (*p_sc_work).pCodingContextMemory.as_deref_mut() else {
-                    return ICERR_ERROR;
+                    return Err(IcErr::Error);
                 };
                 let Some(p_context) = contexts.get_mut((*p_sc_work).cTileColumn) else {
-                    return ICERR_ERROR;
+                    return Err(IcErr::Error);
                 };
                 let p_context = p_context as *mut CCodingContext;
-                if decode_macroblock_dc(p_sc_work, p_context, c_column, c_row) != ICERR_OK {
-                    return ICERR_ERROR;
+                if decode_macroblock_dc(p_sc_work, p_context, c_column, c_row).is_err() {
+                    return Err(IcErr::Error);
                 }
                 if (*p_sc_work).cSB > 1
-                    && decode_macroblock_lowpass(p_sc_work, p_context, c_column, c_row) != ICERR_OK
+                    && decode_macroblock_lowpass(p_sc_work, p_context, c_column, c_row).is_err()
                 {
-                    return ICERR_ERROR;
+                    return Err(IcErr::Error);
                 }
                 pred_dcac_dec(&mut *p_sc_work);
                 if (*p_sc_work).cSB > 2
-                    && decode_macroblock_highpass(p_sc_work, p_context, c_column, c_row) != ICERR_OK
+                    && decode_macroblock_highpass(p_sc_work, p_context, c_column, c_row).is_err()
                 {
-                    return ICERR_ERROR;
+                    return Err(IcErr::Error);
                 }
                 pred_ac_dec(&mut *p_sc_work);
                 update_pred_info(
@@ -1632,7 +1646,7 @@ pub unsafe fn wm_photo_transcode(
                         .as_deref_mut()
                         .and_then(|tiles| tiles.get_mut((*p_sc_dec).cTileColumn))
                     else {
-                        return ICERR_ERROR;
+                        return Err(IcErr::Error);
                     };
                     let mut p_tile = tile as *mut CWMITile;
                     if o_o != Orientation::None {
@@ -1693,7 +1707,7 @@ pub unsafe fn wm_photo_transcode(
                             .as_deref_mut()
                             .and_then(|tiles| tiles.get_mut((*p_sc_dec).cTileColumn))
                         else {
-                            return ICERR_ERROR;
+                            return Err(IcErr::Error);
                         };
                         p_tile = tile as *mut CWMITile;
                         if let Some(quantizer) = (*p_tile).pQuantizerDC[0] {
@@ -1734,16 +1748,16 @@ pub unsafe fn wm_photo_transcode(
                     if (*p_sc_enc).m_bCtxLeft != 0 && (*p_sc_enc).m_bCtxTop != 0 {
                         transcode_tile_header(&mut *p_sc_enc, &mut tile_qp_info[0]);
                     }
-                    if encode_mb(&mut *p_sc_enc, c_column, c_row) != ICERR_OK {
-                        return ICERR_ERROR;
+                    if encode_mb(&mut *p_sc_enc, c_column, c_row).is_err() {
+                        return Err(IcErr::Error);
                     }
                     if has_alpha_mode {
                         (*p_sc_enc_next).cColumn = (*p_sc_dec).cColumn - mb_left + 1;
                         (*p_sc_enc_next).cRow = (*p_sc_dec).cRow + 1 - mb_top;
                         get_tile_pos(&mut *p_sc_enc_next, c_column as usize, c_row as usize);
                         (*p_sc_enc_next).MBInfo = (*p_sc_dec_next).MBInfo.clone();
-                        if encode_mb(&mut *p_sc_enc_next, c_column, c_row) != ICERR_OK {
-                            return ICERR_ERROR;
+                        if encode_mb(&mut *p_sc_enc_next, c_column, c_row).is_err() {
+                            return Err(IcErr::Error);
                         }
                     }
                 } else {
@@ -1855,8 +1869,8 @@ pub unsafe fn wm_photo_transcode(
                         + (*p_sc_enc).cTileColumn;
                     transcode_tile_header(&mut *p_sc_enc, &mut tile_qp_info[tile_qp_index]);
                 }
-                if encode_mb(&mut *p_sc_enc, c_column, c_row) != ICERR_OK {
-                    return ICERR_ERROR;
+                if encode_mb(&mut *p_sc_enc, c_column, c_row).is_err() {
+                    return Err(IcErr::Error);
                 }
 
                 if has_alpha_mode {
@@ -1879,8 +1893,8 @@ pub unsafe fn wm_photo_transcode(
                     );
                     (*p_sc_enc_next).MBInfo.iQIndexLP = mb_info_alpha[c_off].iQIndexLP;
                     (*p_sc_enc_next).MBInfo.iQIndexHP = mb_info_alpha[c_off].iQIndexHP;
-                    if encode_mb(&mut *p_sc_enc_next, c_column, c_row) != ICERR_OK {
-                        return ICERR_ERROR;
+                    if encode_mb(&mut *p_sc_enc_next, c_column, c_row).is_err() {
+                        return Err(IcErr::Error);
                     }
                 }
                 (*p_sc_enc).cColumn += 1;
@@ -1896,7 +1910,8 @@ pub unsafe fn wm_photo_transcode(
     (*p_sc_dec).PredInfoPrevRow = [None; MAX_CHANNELS];
     (*p_sc_dec).pTileMemory = None;
     (*p_sc_dec).cTileMemory = 0;
-    str_io_dec_term(&mut *p_sc_dec);
+    // C discards this return (faithful to WMPhotoTranscode)
+    let _ = str_io_dec_term(&mut *p_sc_dec);
     (*p_sc_dec).pCodingContextMemory = None;
     (*p_sc_dec).cNumCodingContext = 0;
 
@@ -1907,12 +1922,13 @@ pub unsafe fn wm_photo_transcode(
         (*p_sc_enc).PredInfoPrevRow = [None; MAX_CHANNELS];
         (*p_sc_enc).pTileMemory = None;
         (*p_sc_enc).cTileMemory = 0;
-        str_io_enc_term(&mut *p_sc_enc);
+        // C discards this return (faithful to WMPhotoTranscode)
+        let _ = str_io_enc_term(&mut *p_sc_enc);
         (*p_sc_enc).pCodingContextMemory = None;
         (*p_sc_enc).cNumCodingContext = 0;
     }
     drop(p_sc_enc_next_storage);
     drop(p_sc_dec_next_storage);
 
-    ICERR_OK
+    Ok(())
 }

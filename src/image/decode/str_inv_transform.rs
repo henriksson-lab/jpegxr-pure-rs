@@ -8,7 +8,7 @@ use crate::image::sys::str_transform::{fourbutterfly_hardcoded1, str_dct2x2dn, s
 use crate::image::sys::strcodec::{CWMITile, CWMImageStrCodec, MAX_CHANNELS};
 use crate::image::sys::windowsmediaphoto::{Overlap, Subband};
 use crate::jxrgluelib::jxrglue::ColorFormat;
-use crate::ICERR_OK;
+use crate::IcErr;
 
 /// Original function: `strIDCT4x4Stage1` at `original/jxrlib/image/decode/strInvTransform.c:58`.
 pub unsafe fn str_idct4x4_stage1(p: &mut [i32]) {
@@ -831,7 +831,7 @@ pub fn inv_odd(pa: &mut i32, pb: &mut i32, pc: &mut i32, pd: &mut i32) {
 }
 
 /// Original function: `invTransformMacroblock` at `original/jxrlib/image/decode/strInvTransform.c:689`.
-pub unsafe fn inv_transform_macroblock(p_sc: &mut CWMImageStrCodec) -> i32 {
+pub unsafe fn inv_transform_macroblock(p_sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
     let p_sc = p_sc as *mut CWMImageStrCodec;
     let ol_overlap = (*p_sc).WMISCP.olOverlap;
     let cf_color_format = (*p_sc).m_param.cfColorFormat;
@@ -851,7 +851,12 @@ pub unsafe fn inv_transform_macroblock(p_sc: &mut CWMImageStrCodec) -> i32 {
         } else {
             (*p_sc).m_param.cNumChannels
         };
-    let t_scale = (*(*p_sc).m_Dparam.unwrap().as_ptr()).cThumbnailScale;
+    // m_Dparam set during decoder init; C derefs pSC->m_Dparam unconditionally
+    let t_scale = (*(*p_sc)
+        .m_Dparam
+        .expect("m_Dparam set during decoder init")
+        .as_ptr())
+    .cThumbnailScale;
     let mut qp = [0 as i32; MAX_CHANNELS];
     let mut dcqp = [0 as i32; MAX_CHANNELS];
     let i_strength = 1 << (*p_sc).WMII.cPostProcStrength;
@@ -862,7 +867,7 @@ pub unsafe fn inv_transform_macroblock(p_sc: &mut CWMImageStrCodec) -> i32 {
         .as_deref_mut()
         .and_then(|tiles| tiles.get_mut((*p_sc).cTileColumn))
     else {
-        return ICERR_OK;
+        return Ok(());
     };
     let p_tile = tile as *mut CWMITile;
 
@@ -870,12 +875,12 @@ pub unsafe fn inv_transform_macroblock(p_sc: &mut CWMImageStrCodec) -> i32 {
         let mut i = 0;
         while i < i_channels {
             let Some(p_qplp_base) = (*p_tile).pQuantizerLP[i] else {
-                return ICERR_OK;
+                return Ok(());
             };
             let p_qplp = p_qplp_base.as_ptr().add((*p_sc).MBInfo.iQIndexLP as usize);
             qp[i] = (*p_qplp).iQP * i_strength * if ol_overlap == Overlap::None { 2 } else { 1 };
             let Some(p_qpdc) = (*p_tile).pQuantizerDC[i] else {
-                return ICERR_OK;
+                return Ok(());
             };
             dcqp[i] = (*p_qpdc.as_ptr()).iQP * i_strength;
             i += 1;
@@ -900,7 +905,7 @@ pub unsafe fn inv_transform_macroblock(p_sc: &mut CWMImageStrCodec) -> i32 {
         let mut i_hpqp = 255;
         if b_hp_absent == 0 {
             let Some(p_qphp_base) = (*p_tile).pQuantizerHP[i] else {
-                return ICERR_OK;
+                return Ok(());
             };
             i_hpqp = (*p_qphp_base.as_ptr().add((*p_sc).MBInfo.iQIndexHP as usize)).iQP;
         }
@@ -1123,7 +1128,7 @@ pub unsafe fn inv_transform_macroblock(p_sc: &mut CWMImageStrCodec) -> i32 {
         let mut i_hpqp = 255;
         if b_hp_absent == 0 {
             let Some(p_qphp_base) = (*p_tile).pQuantizerHP[i] else {
-                return ICERR_OK;
+                return Ok(());
             };
             i_hpqp = (*p_qphp_base.as_ptr().add((*p_sc).MBInfo.iQIndexHP as usize)).iQP;
         }
@@ -1317,12 +1322,20 @@ pub unsafe fn inv_transform_macroblock(p_sc: &mut CWMImageStrCodec) -> i32 {
         let mut i_hpqp = 255;
         if b_hp_absent == 0 {
             let Some(p_qphp_base) = (*p_tile).pQuantizerHP[i] else {
-                return ICERR_OK;
+                return Ok(());
             };
             i_hpqp = (*p_qphp_base.as_ptr().add((*p_sc).MBInfo.iQIndexHP as usize)).iQP;
         }
 
-        if bottom_or_right == 0 && (*(*p_sc).m_Dparam.unwrap().as_ptr()).cThumbnailScale < 16 {
+        // m_Dparam set during decoder init; C derefs pSC->m_Dparam unconditionally
+        if bottom_or_right == 0
+            && (*(*p_sc)
+                .m_Dparam
+                .expect("m_Dparam set during decoder init")
+                .as_ptr())
+            .cThumbnailScale
+                < 16
+        {
             *p1.add(0) -= (*p1.add(32) + 1) >> 1;
             *p1.add(32) += *p1.add(0);
 
@@ -1529,11 +1542,13 @@ pub unsafe fn inv_transform_macroblock(p_sc: &mut CWMImageStrCodec) -> i32 {
         i += 1;
     }
 
-    ICERR_OK
+    Ok(())
 }
 
 /// Original function: `invTransformMacroblock_alteredOperators_hard` at `original/jxrlib/image/decode/strInvTransform.c:1169`.
-pub unsafe fn inv_transform_macroblock_altered_operators_hard(p_sc: &mut CWMImageStrCodec) -> i32 {
+pub unsafe fn inv_transform_macroblock_altered_operators_hard(
+    p_sc: &mut CWMImageStrCodec,
+) -> Result<(), IcErr> {
     let p_sc = p_sc as *mut CWMImageStrCodec;
     let ol_overlap = (*p_sc).WMISCP.olOverlap;
     let cf_color_format = (*p_sc).m_param.cfColorFormat;
@@ -1554,7 +1569,12 @@ pub unsafe fn inv_transform_macroblock_altered_operators_hard(p_sc: &mut CWMImag
         } else {
             (*p_sc).m_param.cNumChannels
         };
-    let t_scale = (*(*p_sc).m_Dparam.unwrap().as_ptr()).cThumbnailScale;
+    // m_Dparam set during decoder init; C derefs pSC->m_Dparam unconditionally
+    let t_scale = (*(*p_sc)
+        .m_Dparam
+        .expect("m_Dparam set during decoder init")
+        .as_ptr())
+    .cThumbnailScale;
     let mut qp = [0 as i32; MAX_CHANNELS];
     let mut dcqp = [0 as i32; MAX_CHANNELS];
     let i_strength = 1 << (*p_sc).WMII.cPostProcStrength;
@@ -1563,7 +1583,7 @@ pub unsafe fn inv_transform_macroblock_altered_operators_hard(p_sc: &mut CWMImag
         .as_deref_mut()
         .and_then(|tiles| tiles.get_mut((*p_sc).cTileColumn))
     else {
-        return ICERR_OK;
+        return Ok(());
     };
     let p_tile = tile as *mut CWMITile;
 
@@ -1620,12 +1640,12 @@ pub unsafe fn inv_transform_macroblock_altered_operators_hard(p_sc: &mut CWMImag
         let mut i = 0;
         while i < i_channels {
             let Some(p_qplp_base) = (*p_tile).pQuantizerLP[i] else {
-                return ICERR_OK;
+                return Ok(());
             };
             let p_qplp = p_qplp_base.as_ptr().add((*p_sc).MBInfo.iQIndexLP as usize);
             qp[i] = (*p_qplp).iQP * i_strength * if ol_overlap == Overlap::None { 2 } else { 1 };
             let Some(p_qpdc) = (*p_tile).pQuantizerDC[i] else {
-                return ICERR_OK;
+                return Ok(());
             };
             dcqp[i] = (*p_qpdc.as_ptr()).iQP * i_strength;
             i += 1;
@@ -2398,7 +2418,15 @@ pub unsafe fn inv_transform_macroblock_altered_operators_hard(p_sc: &mut CWMImag
         let p0 = (*p_sc).p0MBbuffer[1 + i].map_or(std::ptr::null_mut(), std::ptr::NonNull::as_ptr);
         let p1 = (*p_sc).p1MBbuffer[1 + i].map_or(std::ptr::null_mut(), std::ptr::NonNull::as_ptr);
 
-        if bottom_or_right == 0 && (*(*p_sc).m_Dparam.unwrap().as_ptr()).cThumbnailScale < 16 {
+        // m_Dparam set during decoder init; C derefs pSC->m_Dparam unconditionally
+        if bottom_or_right == 0
+            && (*(*p_sc)
+                .m_Dparam
+                .expect("m_Dparam set during decoder init")
+                .as_ptr())
+            .cThumbnailScale
+                < 16
+        {
             *p1 -= (*p1.add(32) + 1) >> 1;
             *p1.add(32) += *p1;
 
@@ -2833,5 +2861,5 @@ pub unsafe fn inv_transform_macroblock_altered_operators_hard(p_sc: &mut CWMImag
         i += 1;
     }
 
-    ICERR_OK
+    Ok(())
 }

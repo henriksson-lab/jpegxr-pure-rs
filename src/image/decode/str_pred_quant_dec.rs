@@ -10,7 +10,7 @@ use crate::image::sys::strcodec::{
 };
 use crate::image::sys::windowsmediaphoto::Subband;
 use crate::jxrgluelib::jxrglue::ColorFormat;
-use crate::IcErr;
+use crate::WmpError;
 
 /// Original function: `dequantizeBlock4x4` at `original/jxrlib/image/decode/strPredQuantDec.c:33`.
 pub unsafe fn dequantize_block4x4(p_rec: &mut [i32], p_org: &[i32], p_index: &[i32], i_qplp: i32) {
@@ -38,7 +38,7 @@ pub unsafe fn dequantize_block4x2(p_rec: &mut [i32], p_org: &[i32], i_qplp: i32)
 }
 
 /// Original function: `dequantizeMacroblock` at `original/jxrlib/image/decode/strPredQuantDec.c:60`.
-pub unsafe fn dequantize_macroblock(p_sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
+pub unsafe fn dequantize_macroblock(p_sc: &mut CWMImageStrCodec) -> Result<(), WmpError> {
     let p_sc = p_sc as *mut CWMImageStrCodec;
     let cf = (*p_sc).m_param.cfColorFormat;
     let p_mb_info = std::ptr::addr_of_mut!((*p_sc).MBInfo);

@@ -1,17 +1,39 @@
 [package]
-name = "jpegxr-translated"
+name = "jpegxr-pure-rs"
 version = "0.1.0"
 edition = "2021"
-description = "Faithful Rust translation scaffold for JXRLib JPEG-XR"
+description = "Pure Rust JPEG-XR decoder/encoder translated from JXRLib"
 license = "BSD-3-Clause"
-publish = false
+autotests = false
+readme = "README.md"
+repository = "https://github.com/henriksson-lab/bioformats-rs"
+homepage = "https://github.com/henriksson-lab/bioformats-rs/tree/main/jpegxr-translated"
+documentation = "https://docs.rs/jpegxr-pure-rs"
+keywords = ["jpegxr", "jxr", "image", "codec"]
+categories = ["multimedia::images", "encoding", "parser-implementations"]
+include = [
+    "/Cargo.toml",
+    "/README.md",
+    "/LICENSE.md",
+    "/examples/**",
+    "/src/**",
+]
 
 [lib]
-name = "jpegxr_translated"
+name = "jpegxr"
 path = "src/lib.rs"
 
 [dependencies]
 libc = "0.2"
 
 [dev-dependencies]
-jpegxr = { path = "/home/mahogny/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jpegxr-0.3.1" }
+original_jpegxr = { package = "jpegxr", version = "0.3.1" }
+
+[features]
+default = []
+cli = []
+
+[[bin]]
+name = "jpegxr"
+path = "src/bin/jpegxr.rs"
+required-features = ["cli"]

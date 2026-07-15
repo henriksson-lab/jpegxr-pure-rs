@@ -13,8 +13,7 @@ use crate::image::sys::strcodec::{
 };
 use crate::image::sys::windowsmediaphoto::{BitstreamFormat, Subband};
 use crate::jxrgluelib::jxrglue::ColorFormat;
-use crate::IcErr;
-use crate::ICERR_ERROR;
+use crate::WmpError;
 
 use super::str_pred_quant_dec::pred_cbp_dec;
 
@@ -148,13 +147,16 @@ pub unsafe fn get_huff_short(decode_table: &[i16], pIO: *mut tagBitIOInfo) -> i3
 }
 
 /// Original function: `AdaptDecFixed` at `original/jxrlib/image/decode/segdec.c:172`.
-pub unsafe fn adapt_dec_fixed(p_ah: &mut CAdaptiveHuffman) -> Result<(), IcErr> {
+pub unsafe fn adapt_dec_fixed(p_ah: &mut CAdaptiveHuffman) -> Result<(), WmpError> {
     adapt_discriminant(p_ah);
     Ok(())
 }
 
 /// Original function: `DecodeCBP` at `original/jxrlib/image/decode/segdec.c:181`.
-pub unsafe fn decode_cbp(p_sc: &mut CWMImageStrCodec, p_context: &mut CCodingContext) {
+pub unsafe fn decode_cbp(
+    p_sc: &mut CWMImageStrCodec,
+    p_context: &mut CCodingContext,
+) -> Result<(), WmpError> {
     let p_sc = p_sc as *mut CWMImageStrCodec;
     let p_context = p_context as *mut CCodingContext;
     let p_io = (*p_context).m_pIOAC;
@@ -165,19 +167,19 @@ pub unsafe fn decode_cbp(p_sc: &mut CWMImageStrCodec, p_context: &mut CCodingCon
         1
     };
     let Some(p_ah_cbp) = (*p_context).m_pAdaptHuffCBPCY else {
-        return;
+        return Err(WmpError::Fail);
     };
     let p_ah_cbp = p_ah_cbp.as_ptr();
     let Some(p_ah_cbp1) = (*p_context).m_pAdaptHuffCBPCY1 else {
-        return;
+        return Err(WmpError::Fail);
     };
     let p_ah_cbp1 = p_ah_cbp1.as_ptr();
     let Some(p_ahex1) = (*p_context).m_pAHexpt[1] else {
-        return;
+        return Err(WmpError::Fail);
     };
     let p_ahex1 = p_ahex1.as_ptr();
 
-    read_is(p_io);
+    read_is(p_io)?;
 
     let mut i = 0;
     while i < i_channel {
@@ -185,11 +187,11 @@ pub unsafe fn decode_cbp(p_sc: &mut CWMImageStrCodec, p_context: &mut CCodingCon
         let mut i_cbpcu = 0;
         let mut i_cbpcv = 0;
         let Some(cbp1_decode_table) = (*p_ah_cbp1).m_hufDecTable else {
-            return;
+            return Err(WmpError::Fail);
         };
         let mut i_num_cbp = get_huff_short(cbp1_decode_table, p_io);
         let Some(cbp1_delta) = (*p_ah_cbp1).m_pDelta else {
-            return;
+            return Err(WmpError::Fail);
         };
         (*p_ah_cbp1).m_iDiscriminant += cbp1_delta[i_num_cbp as usize];
 
@@ -224,13 +226,13 @@ pub unsafe fn decode_cbp(p_sc: &mut CWMImageStrCodec, p_context: &mut CCodingCon
                 let g_off0: [u32; 6] = [0, 4, 2, 8, 12, 1];
                 let g_out0: [u32; 16] = [0, 15, 3, 12, 1, 2, 4, 8, 5, 6, 9, 10, 7, 11, 13, 14];
                 let Some(cbp_decode_table) = (*p_ah_cbp).m_hufDecTable else {
-                    return;
+                    return Err(WmpError::Fail);
                 };
                 let mut i_num_block_cbp = get_huff(cbp_decode_table, p_io);
                 let mut val = i_num_block_cbp as u32 + 1;
 
                 let Some(cbp_delta) = (*p_ah_cbp).m_pDelta else {
-                    return;
+                    return Err(WmpError::Fail);
                 };
                 (*p_ah_cbp).m_iDiscriminant += cbp_delta[i_num_block_cbp as usize];
                 i_num_block_cbp = 0;
@@ -266,7 +268,7 @@ pub unsafe fn decode_cbp(p_sc: &mut CWMImageStrCodec, p_context: &mut CCodingCon
                         let b_is_chroma = (i_num_block_cbp >> (k + 4)) & 0x01;
                         if b_is_chroma != 0 {
                             let Some(ahex1_decode_table) = (*p_ahex1).m_hufDecTable else {
-                                return;
+                                return Err(WmpError::Fail);
                             };
                             let mut i_code = get_huff_short(ahex1_decode_table, p_io);
                             match i_code {
@@ -341,6 +343,7 @@ pub unsafe fn decode_cbp(p_sc: &mut CWMImageStrCodec, p_context: &mut CCodingCon
         }
         i += 1;
     }
+    Ok(())
 }
 
 /// Original function: `DecodeSignificantRun` at `original/jxrlib/image/decode/segdec.c:356`.
@@ -348,25 +351,26 @@ pub unsafe fn decode_significant_run(
     iMaxRun: i32,
     pAHexpt: *mut CAdaptiveHuffman,
     pIO: *mut tagBitIOInfo,
-) -> i32 {
+) -> Option<i32> {
     let aRemap: [i32; 15] = [1, 2, 3, 5, 7, 1, 2, 3, 5, 7, 1, 2, 3, 4, 5];
     let iBin = gSignificantRunBin[iMaxRun as usize];
 
     if iMaxRun < 5 {
         if iMaxRun == 1 {
-            return 1;
+            return Some(1);
         } else if get_bool16(&mut *pIO) != 0 {
-            return 1;
+            return Some(1);
         } else if iMaxRun == 2 || get_bool16(&mut *pIO) != 0 {
-            return 2;
+            return Some(2);
         } else if iMaxRun == 3 || get_bool16(&mut *pIO) != 0 {
-            return 3;
+            return Some(3);
         }
-        return 4;
+        return Some(4);
     }
 
+    // C dereferences pAHexpt->m_hufDecTable unconditionally; None is the defensive Rust equivalent.
     let Some(decode_table) = (*pAHexpt).m_hufDecTable else {
-        return ICERR_ERROR;
+        return None;
     };
     let mut iIndex = get_huff_short(decode_table, pIO);
     iIndex += iBin * 5;
@@ -375,7 +379,7 @@ pub unsafe fn decode_significant_run(
     if iFLC != 0 {
         iRun += get_bit16(&mut *pIO, iFLC as u32) as i32;
     }
-    iRun
+    Some(iRun)
 }
 
 /// Original function: `DecodeFirstIndex` at `original/jxrlib/image/decode/segdec.c:392`.
@@ -452,13 +456,13 @@ pub unsafe fn decode_block(
     iContextOffset: i32,
     pIO: *mut tagBitIOInfo,
     mut iLocation: i32,
-) -> i32 {
+) -> Option<i32> {
     let mut iIndex: i32 = 0;
     let mut iNumNonzero: i32 = 1;
     let pAH1 = pAHexpt.add((iContextOffset + bChroma * 3) as usize);
 
     let Some(ahexpt) = *pAH1.add(0) else {
-        return 0;
+        return Some(0);
     };
     decode_first_index(std::ptr::addr_of_mut!(iIndex), ahexpt.as_ptr(), pIO);
     let mut iSR = iIndex & 1;
@@ -469,18 +473,18 @@ pub unsafe fn decode_block(
 
     if (iIndex & 2) != 0 {
         let Some(ahexpt) = *pAHexpt.add((6 + iContextOffset + iCont) as usize) else {
-            return 0;
+            return Some(0);
         };
-        *aLocalCoef.add(1) = (decode_significant_abs_level(ahexpt.as_ptr(), pIO) ^ iSign) - iSign;
+        *aLocalCoef.add(1) = (decode_significant_abs_level(ahexpt.as_ptr(), pIO)? ^ iSign) - iSign;
     } else {
         *aLocalCoef.add(1) = 1 | iSign;
     }
     *aLocalCoef.add(0) = 0;
     if iSR == 0 {
         let Some(ahexpt) = *pAHexpt.add(0) else {
-            return 0;
+            return Some(0);
         };
-        *aLocalCoef.add(0) = decode_significant_run(15 - iLocation, ahexpt.as_ptr(), pIO);
+        *aLocalCoef.add(0) = decode_significant_run(15 - iLocation, ahexpt.as_ptr(), pIO)?;
     }
     iLocation += *aLocalCoef.add(0) + 1;
 
@@ -489,14 +493,14 @@ pub unsafe fn decode_block(
         *aLocalCoef.add((iNumNonzero * 2) as usize) = 0;
         if iSR == 0 {
             let Some(ahexpt) = *pAHexpt.add(0) else {
-                return 0;
+                return Some(0);
             };
             *aLocalCoef.add((iNumNonzero * 2) as usize) =
-                decode_significant_run(15 - iLocation, ahexpt.as_ptr(), pIO);
+                decode_significant_run(15 - iLocation, ahexpt.as_ptr(), pIO)?;
         }
         iLocation += *aLocalCoef.add((iNumNonzero * 2) as usize) + 1;
         let Some(ahexpt) = *pAH1.add((iCont + 1) as usize) else {
-            return 0;
+            return Some(0);
         };
         decode_index(
             std::ptr::addr_of_mut!(iIndex),
@@ -512,16 +516,16 @@ pub unsafe fn decode_block(
 
         if (iIndex & 1) != 0 {
             let Some(ahexpt) = *pAHexpt.add((6 + iContextOffset + iCont) as usize) else {
-                return 0;
+                return Some(0);
             };
             *aLocalCoef.add((iNumNonzero * 2 + 1) as usize) =
-                (decode_significant_abs_level(ahexpt.as_ptr(), pIO) ^ iSign) - iSign;
+                (decode_significant_abs_level(ahexpt.as_ptr(), pIO)? ^ iSign) - iSign;
         } else {
             *aLocalCoef.add((iNumNonzero * 2 + 1) as usize) = 1 | iSign;
         }
         iNumNonzero += 1;
     }
-    iNumNonzero
+    Some(iNumNonzero)
 }
 
 /// Original function: `DecodeBlockHighpass` at `original/jxrlib/image/decode/segdec.c:491`.
@@ -532,7 +536,7 @@ pub unsafe fn decode_block_highpass(
     iQP: i32,
     pCoef: *mut i32,
     pScan: *mut CAdaptiveScan,
-) -> i32 {
+) -> Option<i32> {
     let iContextOffset = CTDC + CONTEXTX;
     let mut iLoc: u32 = 1;
     let mut iIndex: i32 = 0;
@@ -540,7 +544,7 @@ pub unsafe fn decode_block_highpass(
     let pAH1 = pAHexpt.add((iContextOffset + bChroma * 3) as usize);
 
     let Some(ahexpt) = *pAH1.add(0) else {
-        return 0;
+        return Some(0);
     };
     decode_first_index(std::ptr::addr_of_mut!(iIndex), ahexpt.as_ptr(), pIO);
     let mut iSR = iIndex & 1;
@@ -552,15 +556,15 @@ pub unsafe fn decode_block_highpass(
     let mut iLevel = (iQP ^ iSign) - iSign;
     if (iIndex & 2) != 0 {
         let Some(ahexpt) = *pAHexpt.add((6 + iContextOffset + iCont) as usize) else {
-            return 0;
+            return Some(0);
         };
-        iLevel *= decode_significant_abs_level(ahexpt.as_ptr(), pIO);
+        iLevel *= decode_significant_abs_level(ahexpt.as_ptr(), pIO)?;
     }
     if iSR == 0 {
         let Some(ahexpt) = *pAHexpt.add(0) else {
-            return 0;
+            return Some(0);
         };
-        iLoc += decode_significant_run(15 - iLoc as i32, ahexpt.as_ptr(), pIO) as u32;
+        iLoc += decode_significant_run(15 - iLoc as i32, ahexpt.as_ptr(), pIO)? as u32;
     }
     iLoc &= 0xf;
     *pCoef.add((*pScan.add(iLoc as usize)).uScan as usize) = iLevel;
@@ -576,15 +580,15 @@ pub unsafe fn decode_block_highpass(
         iSR = iSRn & 1;
         if iSR == 0 {
             let Some(ahexpt) = *pAHexpt.add(0) else {
-                return 0;
+                return Some(0);
             };
-            iLoc += decode_significant_run(15 - iLoc as i32, ahexpt.as_ptr(), pIO) as u32;
+            iLoc += decode_significant_run(15 - iLoc as i32, ahexpt.as_ptr(), pIO)? as u32;
             if iLoc >= 16 {
-                return 16;
+                return Some(16);
             }
         }
         let Some(ahexpt) = *pAH1.add((iCont + 1) as usize) else {
-            return 0;
+            return Some(0);
         };
         decode_index(
             std::ptr::addr_of_mut!(iIndex),
@@ -601,9 +605,9 @@ pub unsafe fn decode_block_highpass(
         iLevel = (iQP ^ iSign) - iSign;
         if (iIndex & 1) != 0 {
             let Some(ahexpt) = *pAHexpt.add((6 + iContextOffset + iCont) as usize) else {
-                return 0;
+                return Some(0);
             };
-            iLevel *= decode_significant_abs_level(ahexpt.as_ptr(), pIO);
+            iLevel *= decode_significant_abs_level(ahexpt.as_ptr(), pIO)?;
         }
 
         *pCoef.add((*pScan.add(iLoc as usize)).uScan as usize) = iLevel;
@@ -618,7 +622,7 @@ pub unsafe fn decode_block_highpass(
         iLoc = (iLoc + 1) & 0xf;
         iNumNonzero += 1;
     }
-    iNumNonzero
+    Some(iNumNonzero)
 }
 
 /// Original function: `DecodeBlockAdaptive` at `original/jxrlib/image/decode/segdec.c:569`.
@@ -635,7 +639,7 @@ pub unsafe fn decode_block_adaptive(
     iQP: i32,
     pOrder: *const i32,
     bSkipFlexbits: i32,
-) -> i32 {
+) -> Option<i32> {
     let mut iNumNonzero = 0;
     let mut iFlex = iModelBits - iTrim;
 
@@ -645,7 +649,7 @@ pub unsafe fn decode_block_adaptive(
 
     if bNoSkip != 0 {
         let iQP1 = iQP << iModelBits;
-        iNumNonzero = decode_block_highpass(bChroma, pAdHuff, pIO, iQP1, pCoeffs, pScan);
+        iNumNonzero = decode_block_highpass(bChroma, pAdHuff, pIO, iQP1, pCoeffs, pScan)?;
     }
     if iFlex != 0 {
         let mut k: u32;
@@ -687,7 +691,7 @@ pub unsafe fn decode_block_adaptive(
         }
     }
 
-    iNumNonzero
+    Some(iNumNonzero)
 }
 
 /// Original function: `DecodeCoeffs` at `original/jxrlib/image/decode/segdec.c:633`.
@@ -698,7 +702,7 @@ pub unsafe fn decode_coeffs(
     _i_mby: i32,
     p_io: *mut tagBitIOInfo,
     p_io_fl: *mut tagBitIOInfo,
-) -> Result<(), IcErr> {
+) -> Result<(), WmpError> {
     let p_tile = (*p_sc)
         .pTileMemory
         .as_deref()
@@ -744,14 +748,14 @@ pub unsafe fn decode_coeffs(
         let mut i_index = 0;
 
         if (*p_sc).WMISCP.sbSubband != Subband::NoFlexbits {
-            read_is(p_io_fl);
+            read_is(p_io_fl)?;
         }
 
         let mut i_block = 0;
         while i_block < i_n_blocks {
-            read_is(p_io);
+            read_is(p_io)?;
             if p_io != p_io_fl {
-                read_is(p_io_fl);
+                read_is(p_io_fl)?;
             }
 
             let i_qp = if (*p_sc).m_param.bTranscode != 0 {
@@ -769,7 +773,7 @@ pub unsafe fn decode_coeffs(
                     0
                 };
                 let Some(quantizer) = (*p_tile).pQuantizerHP[qp_channel as usize] else {
-                    return Err(IcErr::Error);
+                    return Err(WmpError::Fail);
                 };
                 (*quantizer.as_ptr().add((*p_sc).MBInfo.iQIndexHP as usize)).iQP
             };
@@ -824,9 +828,10 @@ pub unsafe fn decode_coeffs(
                         .expect("m_Dparam set during decoder init")
                         .as_ptr())
                     .bSkipFlexbits,
-                );
+                )
+                .ok_or(WmpError::Fail)?;
                 if i_num_non_zero > 16 {
-                    return Err(IcErr::Error);
+                    return Err(WmpError::Fail);
                 }
                 *p_lm += i_num_non_zero;
 
@@ -860,20 +865,22 @@ pub unsafe fn decode_coeffs(
 pub unsafe fn decode_significant_abs_level(
     pAHexpt: *mut CAdaptiveHuffman,
     pIO: *mut tagBitIOInfo,
-) -> i32 {
+) -> Option<i32> {
     let mut iIndex: u32;
     let iFixed: i32;
     let mut iLevel: i32;
     let aRemap: [i32; 6] = [2, 3, 4, 6, 10, 14];
     let aFixedLength: [i32; 6] = [0, 0, 1, 2, 2, 2];
 
+    // C dereferences pAHexpt->m_hufDecTable unconditionally; None is the defensive Rust equivalent.
     let Some(decode_table) = (*pAHexpt).m_hufDecTable else {
-        return ICERR_ERROR;
+        return None;
     };
     iIndex = get_huff(decode_table, pIO) as u32;
     debug_assert!(iIndex <= 6);
+    // C dereferences pAHexpt->m_pDelta unconditionally; None is the defensive Rust equivalent.
     let Some(delta) = (*pAHexpt).m_pDelta else {
-        return ICERR_ERROR;
+        return None;
     };
     (*pAHexpt).m_iDiscriminant = (*pAHexpt)
         .m_iDiscriminant
@@ -895,7 +902,7 @@ pub unsafe fn decode_significant_abs_level(
         iIndex = crate::image::sys::strcodec::get_bit32(&mut *pIO, iFixedMut as u32);
         iLevel += iIndex as i32;
     }
-    iLevel
+    Some(iLevel)
 }
 
 /// Original function: `decodeQPIndex` at `original/jxrlib/image/decode/segdec.c:771`.
@@ -912,7 +919,7 @@ pub unsafe fn decode_macroblock_lowpass(
     p_context: *mut CCodingContext,
     _i_mbx: i32,
     _i_mbydummy: i32,
-) -> Result<(), IcErr> {
+) -> Result<(), WmpError> {
     let cf = (*p_sc).m_param.cfColorFormat;
     let i_channels = (*p_sc).m_param.cNumChannels as i32;
     let i_full_planes = if cf == ColorFormat::Yuv420 || cf == ColorFormat::Yuv422 {
@@ -932,7 +939,7 @@ pub unsafe fn decode_macroblock_lowpass(
     let p_mb_info = std::ptr::addr_of_mut!((*p_sc).MBInfo);
     let mut a_dc: [Option<NonNull<i32>>; MAX_CHANNELS] = [None; MAX_CHANNELS];
 
-    read_is(p_io);
+    read_is(p_io)?;
     let p_tile = (*p_sc)
         .pTileMemory
         .as_deref()
@@ -1017,7 +1024,7 @@ pub unsafe fn decode_macroblock_lowpass(
     let mut i_channel = 0;
     while i_channel < i_full_planes {
         let Some(p_coeffs) = a_dc[i_channel as usize] else {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         let p_coeffs = p_coeffs.as_ptr();
 
@@ -1030,7 +1037,8 @@ pub unsafe fn decode_macroblock_lowpass(
                 p_io,
                 1 + 9 * (cf == ColorFormat::Yuv420 && i_channel == 1) as i32
                     + (cf == ColorFormat::Yuv422 && i_channel == 1) as i32,
-            );
+            )
+            .ok_or(WmpError::Fail)?;
 
             if (cf == ColorFormat::Yuv420 || cf == ColorFormat::Yuv422) && i_channel != 0 {
                 let mut a_temp: [i32; 16] = [0; 16];
@@ -1052,7 +1060,7 @@ pub unsafe fn decode_macroblock_lowpass(
                 k = 0;
                 while k < i_count {
                     let Some(dc) = a_dc[((k & 1) + 1) as usize] else {
-                        return Err(IcErr::Error);
+                        return Err(WmpError::Fail);
                     };
                     *dc.as_ptr().add(*p_remap.add((k >> 1) as usize) as usize) = a_temp[k as usize];
                     k += 1;
@@ -1084,10 +1092,10 @@ pub unsafe fn decode_macroblock_lowpass(
         if i_model_bits != 0 {
             if (cf == ColorFormat::Yuv420 || cf == ColorFormat::Yuv422) && i_channel != 0 {
                 let Some(dc1) = a_dc[1] else {
-                    return Err(IcErr::Error);
+                    return Err(WmpError::Fail);
                 };
                 let Some(dc2) = a_dc[2] else {
-                    return Err(IcErr::Error);
+                    return Err(WmpError::Fail);
                 };
                 let dc1 = dc1.as_ptr();
                 let dc2 = dc2.as_ptr();
@@ -1201,7 +1209,7 @@ pub unsafe fn decode_macroblock_dc(
     p_context: *mut CCodingContext,
     _i_mbx: i32,
     _i_mby: i32,
-) -> Result<(), IcErr> {
+) -> Result<(), WmpError> {
     let p_tile = (*p_sc)
         .pTileMemory
         .as_deref()
@@ -1223,7 +1231,7 @@ pub unsafe fn decode_macroblock_dc(
         i += 1;
     }
 
-    read_is(p_io);
+    read_is(p_io)?;
 
     (*p_mb_info).iQIndexLP = 0;
     (*p_mb_info).iQIndexHP = 0;
@@ -1243,7 +1251,7 @@ pub unsafe fn decode_macroblock_dc(
     }
     if (*p_mb_info).iQIndexLP >= (*p_tile).cNumQPLP || (*p_mb_info).iQIndexHP >= (*p_tile).cNumQPHP
     {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
 
     if cf == ColorFormat::YOnly || cf == ColorFormat::Cmyk || cf == ColorFormat::NComponent {
@@ -1252,9 +1260,10 @@ pub unsafe fn decode_macroblock_dc(
             let mut i_qdcy = 0;
             if get_bool16(&mut *p_io) != 0 {
                 let Some(ahexpt) = (*p_context).m_pAHexpt[3] else {
-                    return Err(IcErr::Error);
+                    return Err(WmpError::Fail);
                 };
-                i_qdcy = decode_significant_abs_level(ahexpt.as_ptr(), p_io) - 1;
+                i_qdcy =
+                    decode_significant_abs_level(ahexpt.as_ptr(), p_io).ok_or(WmpError::Fail)? - 1;
                 *p_lm += 1;
             }
             if i_model_bits != 0 {
@@ -1272,11 +1281,11 @@ pub unsafe fn decode_macroblock_dc(
         }
     } else {
         let Some(p_ah) = (*p_context).m_pAHexpt[2] else {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         let p_ah = p_ah.as_ptr();
         let Some(decode_table) = (*p_ah).m_hufDecTable else {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         let i_index = get_huff(decode_table, p_io);
         let mut i_qdcy = i_index >> 2;
@@ -1285,9 +1294,9 @@ pub unsafe fn decode_macroblock_dc(
 
         if i_qdcy != 0 {
             let Some(ahexpt) = (*p_context).m_pAHexpt[3] else {
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             };
-            i_qdcy = decode_significant_abs_level(ahexpt.as_ptr(), p_io) - 1;
+            i_qdcy = decode_significant_abs_level(ahexpt.as_ptr(), p_io).ok_or(WmpError::Fail)? - 1;
             *p_lm += 1;
         }
         if i_model_bits != 0 {
@@ -1303,9 +1312,9 @@ pub unsafe fn decode_macroblock_dc(
 
         if i_qdcu != 0 {
             let Some(ahexpt) = (*p_context).m_pAHexpt[4] else {
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             };
-            i_qdcu = decode_significant_abs_level(ahexpt.as_ptr(), p_io) - 1;
+            i_qdcu = decode_significant_abs_level(ahexpt.as_ptr(), p_io).ok_or(WmpError::Fail)? - 1;
             *p_lm += 1;
         }
         if i_model_bits != 0 {
@@ -1318,9 +1327,9 @@ pub unsafe fn decode_macroblock_dc(
 
         if i_qdcv != 0 {
             let Some(ahexpt) = (*p_context).m_pAHexpt[4] else {
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             };
-            i_qdcv = decode_significant_abs_level(ahexpt.as_ptr(), p_io) - 1;
+            i_qdcv = decode_significant_abs_level(ahexpt.as_ptr(), p_io).ok_or(WmpError::Fail)? - 1;
             *p_lm += 1;
         }
         if i_model_bits != 0 {
@@ -1353,10 +1362,10 @@ pub unsafe fn decode_macroblock_dc(
         let mut kk = 2;
         while kk < 5 {
             let Some(mut ahexpt) = (*p_context).m_pAHexpt[kk as usize] else {
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             };
             if adapt_dec_fixed(ahexpt.as_mut()).is_err() {
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             }
             kk += 1;
         }
@@ -1371,7 +1380,7 @@ pub unsafe fn decode_macroblock_highpass(
     p_context: *mut CCodingContext,
     i_mbx: i32,
     i_mby: i32,
-) -> Result<(), IcErr> {
+) -> Result<(), WmpError> {
     if (*p_sc).m_bResetRGITotals != 0 {
         let i_scale = 2;
         let mut i_weight = i_scale * 16;
@@ -1396,13 +1405,13 @@ pub unsafe fn decode_macroblock_highpass(
     if (*p_sc).WMISCP.bfBitstreamFormat != BitstreamFormat::Spatial && (*p_tile).cBitsHP > 0 {
         (*p_sc).MBInfo.iQIndexHP = decode_qp_index((*p_context).m_pIOAC, (*p_tile).cBitsHP);
         if (*p_sc).MBInfo.iQIndexHP >= (*p_tile).cNumQPHP {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         }
     } else if (*p_tile).cBitsHP == 0 && (*p_tile).cNumQPHP > 1 {
         (*p_sc).MBInfo.iQIndexHP = (*p_sc).MBInfo.iQIndexLP;
     }
 
-    decode_cbp(&mut *p_sc, &mut *p_context);
+    decode_cbp(&mut *p_sc, &mut *p_context)?;
     pred_cbp_dec(&mut *p_sc, &mut *p_context);
 
     if decode_coeffs(
@@ -1415,7 +1424,7 @@ pub unsafe fn decode_macroblock_highpass(
     )
     .is_err()
     {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
 
     if (*p_sc).m_bResetContext != 0 {
@@ -1427,14 +1436,14 @@ pub unsafe fn decode_macroblock_highpass(
 }
 
 /// Original function: `AdaptLowpassDec` at `original/jxrlib/image/decode/segdec.c:1171`.
-pub unsafe fn adapt_lowpass_dec(p_sc: &mut CCodingContext) -> Result<(), IcErr> {
+pub unsafe fn adapt_lowpass_dec(p_sc: &mut CCodingContext) -> Result<(), WmpError> {
     let mut kk = 0;
     while kk < CONTEXTX + CTDC {
         let Some(mut ahexpt) = p_sc.m_pAHexpt[kk as usize] else {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         if adapt_dec_fixed(ahexpt.as_mut()).is_err() {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         }
         kk += 1;
     }
@@ -1442,26 +1451,26 @@ pub unsafe fn adapt_lowpass_dec(p_sc: &mut CCodingContext) -> Result<(), IcErr> 
 }
 
 /// Original function: `AdaptHighpassDec` at `original/jxrlib/image/decode/segdec.c:1186`.
-pub unsafe fn adapt_highpass_dec(p_sc: &mut CCodingContext) -> Result<(), IcErr> {
+pub unsafe fn adapt_highpass_dec(p_sc: &mut CCodingContext) -> Result<(), WmpError> {
     let mut kk = 0;
     let Some(mut adapt_huff_cbpcy) = p_sc.m_pAdaptHuffCBPCY else {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     };
     if adapt_dec_fixed(adapt_huff_cbpcy.as_mut()).is_err() {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
     let Some(mut adapt_huff_cbpcy1) = p_sc.m_pAdaptHuffCBPCY1 else {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     };
     if adapt_dec_fixed(adapt_huff_cbpcy1.as_mut()).is_err() {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
     while kk < CONTEXTX {
         let Some(mut ahexpt) = p_sc.m_pAHexpt[(kk + CONTEXTX + CTDC) as usize] else {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         if adapt_dec_fixed(ahexpt.as_mut()).is_err() {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         }
         kk += 1;
     }

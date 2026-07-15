@@ -2,7 +2,7 @@
 // Keep one Rust item per original C item; replace stubs bottom-up.
 
 use crate::image::sys::strcodec::{idx_cc, tagPostProcInfo, MAX_CHANNELS};
-use crate::IcErr;
+use crate::WmpError;
 use std::ptr::NonNull;
 
 pub type PostProcInfoRows = [[Option<Box<[tagPostProcInfo]>>; 2]; MAX_CHANNELS];
@@ -39,7 +39,7 @@ pub unsafe fn init_post_proc(
     str_post_proc_info_memory: &mut PostProcInfoRows,
     mb_width: usize,
     i_num_channels: usize,
-) -> Result<(), IcErr> {
+) -> Result<(), WmpError> {
     let b32bit = std::mem::size_of::<i32>() == 4;
 
     let mut j = 0;
@@ -51,7 +51,7 @@ pub unsafe fn init_post_proc(
                     & 0xffff0000)
                     != 0
             {
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             }
 
             let Some(row_len) = mb_width.checked_add(2) else {
@@ -61,7 +61,7 @@ pub unsafe fn init_post_proc(
                     mb_width,
                     i_num_channels,
                 );
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             };
             let mut row = Vec::new();
             if row.try_reserve_exact(row_len).is_err() {
@@ -71,7 +71,7 @@ pub unsafe fn init_post_proc(
                     mb_width,
                     i_num_channels,
                 );
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             }
             row.resize_with(row_len, tagPostProcInfo::default);
             let mut row = row.into_boxed_slice();
@@ -96,7 +96,7 @@ pub unsafe fn init_post_proc(
                     mb_width,
                     i_num_channels,
                 );
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             };
             str_post_proc_info[j][i] = Some(row_ptr);
             str_post_proc_info_memory[j][i] = Some(row);

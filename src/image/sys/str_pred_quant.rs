@@ -5,7 +5,7 @@ use crate::image::sys::strcodec::{
     tagCWMIMBInfo, tagCWMIPredInfo, tagCWMIQuantizer, CWMImageStrCodec, MAX_CHANNELS,
 };
 use crate::jxrgluelib::jxrglue::ColorFormat;
-use crate::IcErr;
+use crate::WmpError;
 use std::ptr::NonNull;
 
 pub const SHIFTZERO: i32 = 1;
@@ -181,7 +181,7 @@ pub unsafe fn remap_qp(pQP: &mut tagCWMIQuantizer, iShift: i32, bScaledArith: i3
 }
 
 /// Original function: `allocatePredInfo` at `original/jxrlib/image/sys/strPredQuant.c:125`.
-pub fn allocate_pred_info(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
+pub fn allocate_pred_info(sc: &mut CWMImageStrCodec) -> Result<(), WmpError> {
     let mb_width = sc.cmbWidth;
     let i_channels = sc.m_param.cNumChannels;
     let b32_bit = std::mem::size_of::<usize>() == 4;
@@ -194,13 +194,13 @@ pub fn allocate_pred_info(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
             & 0xffff0000)
             != 0
     {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
 
     let pred_info_count = mb_width.wrapping_mul(i_channels).wrapping_mul(2);
     let mut pred_info = Vec::new();
     if pred_info.try_reserve_exact(pred_info_count).is_err() {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
     pred_info.resize(pred_info_count, tagCWMIPredInfo::default());
     let mut pred_info = pred_info.into_boxed_slice();
@@ -212,13 +212,13 @@ pub fn allocate_pred_info(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
             sc.PredInfo = [None; MAX_CHANNELS];
             sc.PredInfoPrevRow = [None; MAX_CHANNELS];
             sc.cPredInfoMemory = 0;
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         let Some(pred_info_row) = NonNull::new(row.as_mut_ptr()) else {
             sc.PredInfo = [None; MAX_CHANNELS];
             sc.PredInfoPrevRow = [None; MAX_CHANNELS];
             sc.cPredInfoMemory = 0;
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         sc.PredInfo[i] = Some(pred_info_row);
 
@@ -226,13 +226,13 @@ pub fn allocate_pred_info(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
             sc.PredInfo = [None; MAX_CHANNELS];
             sc.PredInfoPrevRow = [None; MAX_CHANNELS];
             sc.cPredInfoMemory = 0;
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         let Some(pred_info_prev_row) = NonNull::new(prev_row.as_mut_ptr()) else {
             sc.PredInfo = [None; MAX_CHANNELS];
             sc.PredInfoPrevRow = [None; MAX_CHANNELS];
             sc.cPredInfoMemory = 0;
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         sc.PredInfoPrevRow[i] = Some(pred_info_prev_row);
 

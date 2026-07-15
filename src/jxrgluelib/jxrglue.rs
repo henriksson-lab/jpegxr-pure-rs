@@ -16,10 +16,6 @@ use crate::jxrgluelib::jxrglue_pfc::{
     pk_format_converter_initialize_convert,
 };
 use crate::jxrgluelib::jxrmeta::{tagWmpDEMisc, DESCRIPTIVEMETADATA};
-use crate::{
-    WMP_errAbstractMethod, WMP_errInvalidParameter, WMP_errNotYetImplemented, WMP_errOutOfMemory,
-    WMP_errSuccess, WMP_errUnsupportedFormat,
-};
 use std::ffi::OsStr;
 use std::ops::{BitAnd, BitOr};
 use std::path::Path;
@@ -124,56 +120,111 @@ pub type PKFormatConverterInitializeFn = unsafe fn(
     *mut tagPKImageDecode,
     *const u8,
     PKPixelFormatGUID,
-) -> i32;
-pub type PKFormatConverterInitializeConvertFn =
-    unsafe fn(&mut tagPKFormatConverter, PKPixelFormatGUID, *const u8, PKPixelFormatGUID) -> i32;
-pub type PKFormatConverterGetPixelFormatFn =
-    unsafe fn(&mut tagPKFormatConverter, Option<&mut PKPixelFormatGUID>) -> i32;
-pub type PKFormatConverterGetSizeFn =
-    unsafe fn(&mut tagPKFormatConverter, Option<&mut i32>, Option<&mut i32>) -> i32;
-pub type PKFormatConverterGetResolutionFn =
-    unsafe fn(&mut tagPKFormatConverter, Option<&mut f32>, Option<&mut f32>) -> i32;
-pub type PKFormatConverterCopyFn =
-    unsafe fn(&mut tagPKFormatConverter, Option<&tagPKRect>, &mut [u8], u32) -> i32;
-pub type PKPixelConverterFn =
-    unsafe fn(&mut tagPKFormatConverter, *const tagPKRect, *mut u8, u32) -> i32;
+) -> Result<(), crate::WmpError>;
+pub type PKFormatConverterInitializeConvertFn = unsafe fn(
+    &mut tagPKFormatConverter,
+    PKPixelFormatGUID,
+    *const u8,
+    PKPixelFormatGUID,
+) -> Result<(), crate::WmpError>;
+pub type PKFormatConverterGetPixelFormatFn = unsafe fn(
+    &mut tagPKFormatConverter,
+    Option<&mut PKPixelFormatGUID>,
+) -> Result<(), crate::WmpError>;
+pub type PKFormatConverterGetSizeFn = unsafe fn(
+    &mut tagPKFormatConverter,
+    Option<&mut i32>,
+    Option<&mut i32>,
+) -> Result<(), crate::WmpError>;
+pub type PKFormatConverterGetResolutionFn = unsafe fn(
+    &mut tagPKFormatConverter,
+    Option<&mut f32>,
+    Option<&mut f32>,
+) -> Result<(), crate::WmpError>;
+pub type PKFormatConverterCopyFn = unsafe fn(
+    &mut tagPKFormatConverter,
+    Option<&tagPKRect>,
+    &mut [u8],
+    u32,
+) -> Result<(), crate::WmpError>;
+pub type PKPixelConverterFn = unsafe fn(
+    &mut tagPKFormatConverter,
+    *const tagPKRect,
+    *mut u8,
+    u32,
+) -> Result<(), crate::WmpError>;
 pub type PKImageDecodeGetPixelFormatFn =
-    unsafe fn(&mut tagPKImageDecode, Option<&mut PKPixelFormatGUID>) -> i32;
-pub type PKImageDecodeInitializeFn = unsafe fn(&mut tagPKImageDecode, &mut WMPStream) -> i32;
-pub type PKImageDecodeGetSizeFn =
-    unsafe fn(&mut tagPKImageDecode, Option<&mut i32>, Option<&mut i32>) -> i32;
-pub type PKImageDecodeGetResolutionFn =
-    unsafe fn(&mut tagPKImageDecode, Option<&mut f32>, Option<&mut f32>) -> i32;
-pub type PKImageDecodeGetColorContextFn =
-    unsafe fn(&mut tagPKImageDecode, Option<&mut [u8]>, Option<&mut u32>) -> i32;
-pub type PKImageDecodeGetDescriptiveMetadataFn =
-    unsafe fn(&mut tagPKImageDecode, Option<&mut DESCRIPTIVEMETADATA>) -> i32;
+    unsafe fn(&mut tagPKImageDecode, Option<&mut PKPixelFormatGUID>) -> Result<(), crate::WmpError>;
+pub type PKImageDecodeInitializeFn =
+    unsafe fn(&mut tagPKImageDecode, &mut WMPStream) -> Result<(), crate::WmpError>;
+pub type PKImageDecodeGetSizeFn = unsafe fn(
+    &mut tagPKImageDecode,
+    Option<&mut i32>,
+    Option<&mut i32>,
+) -> Result<(), crate::WmpError>;
+pub type PKImageDecodeGetResolutionFn = unsafe fn(
+    &mut tagPKImageDecode,
+    Option<&mut f32>,
+    Option<&mut f32>,
+) -> Result<(), crate::WmpError>;
+pub type PKImageDecodeGetColorContextFn = unsafe fn(
+    &mut tagPKImageDecode,
+    Option<&mut [u8]>,
+    Option<&mut u32>,
+) -> Result<(), crate::WmpError>;
+pub type PKImageDecodeGetDescriptiveMetadataFn = unsafe fn(
+    &mut tagPKImageDecode,
+    Option<&mut DESCRIPTIVEMETADATA>,
+) -> Result<(), crate::WmpError>;
 pub type PKImageDecodeGetRawStreamFn =
-    unsafe fn(&mut tagPKImageDecode) -> Result<NonNull<WMPStream>, i32>;
-pub type PKImageDecodeCopyFn =
-    unsafe fn(&mut tagPKImageDecode, Option<&tagPKRect>, &mut [u8], u32) -> i32;
-pub type PKImageDecodeGetFrameCountFn = unsafe fn(&mut tagPKImageDecode, Option<&mut u32>) -> i32;
-pub type PKImageDecodeSelectFrameFn = unsafe fn(&mut tagPKImageDecode, u32) -> i32;
-pub type PKImageEncodeInitializeFn =
-    unsafe fn(&mut tagPKImageEncode, &mut WMPStream, Option<&tagWmpStrCodecParam>, usize) -> i32;
-pub type PKImageEncodeTerminateFn = unsafe fn(&mut tagPKImageEncode) -> i32;
-pub type PKImageEncodeSetPixelFormatFn = unsafe fn(&mut tagPKImageEncode, PKPixelFormatGUID) -> i32;
-pub type PKImageEncodeSetSizeFn = unsafe fn(&mut tagPKImageEncode, i32, i32) -> i32;
-pub type PKImageEncodeSetResolutionFn = unsafe fn(&mut tagPKImageEncode, f32, f32) -> i32;
-pub type PKImageEncodeSetColorContextFn = unsafe fn(&mut tagPKImageEncode, Option<&[u8]>) -> i32;
+    unsafe fn(&mut tagPKImageDecode) -> Result<NonNull<WMPStream>, crate::WmpError>;
+pub type PKImageDecodeCopyFn = unsafe fn(
+    &mut tagPKImageDecode,
+    Option<&tagPKRect>,
+    &mut [u8],
+    u32,
+) -> Result<(), crate::WmpError>;
+pub type PKImageDecodeGetFrameCountFn =
+    unsafe fn(&mut tagPKImageDecode, Option<&mut u32>) -> Result<(), crate::WmpError>;
+pub type PKImageDecodeSelectFrameFn =
+    unsafe fn(&mut tagPKImageDecode, u32) -> Result<(), crate::WmpError>;
+pub type PKImageEncodeInitializeFn = unsafe fn(
+    &mut tagPKImageEncode,
+    &mut WMPStream,
+    Option<&tagWmpStrCodecParam>,
+    usize,
+) -> Result<(), crate::WmpError>;
+pub type PKImageEncodeTerminateFn = unsafe fn(&mut tagPKImageEncode) -> Result<(), crate::WmpError>;
+pub type PKImageEncodeSetPixelFormatFn =
+    unsafe fn(&mut tagPKImageEncode, PKPixelFormatGUID) -> Result<(), crate::WmpError>;
+pub type PKImageEncodeSetSizeFn =
+    unsafe fn(&mut tagPKImageEncode, i32, i32) -> Result<(), crate::WmpError>;
+pub type PKImageEncodeSetResolutionFn =
+    unsafe fn(&mut tagPKImageEncode, f32, f32) -> Result<(), crate::WmpError>;
+pub type PKImageEncodeSetColorContextFn =
+    unsafe fn(&mut tagPKImageEncode, Option<&[u8]>) -> Result<(), crate::WmpError>;
 pub type PKImageEncodeSetDescriptiveMetadataFn =
-    unsafe fn(&mut tagPKImageEncode, Option<&DESCRIPTIVEMETADATA>) -> i32;
-pub type PKImageEncodeWritePixelsFn = unsafe fn(&mut tagPKImageEncode, u32, &[u8], u32) -> i32;
-pub type PKImageEncodeWriteSourceFn =
-    unsafe fn(&mut tagPKImageEncode, *mut tagPKFormatConverter, *mut tagPKRect) -> i32;
+    unsafe fn(&mut tagPKImageEncode, Option<&DESCRIPTIVEMETADATA>) -> Result<(), crate::WmpError>;
+pub type PKImageEncodeWritePixelsFn =
+    unsafe fn(&mut tagPKImageEncode, u32, &[u8], u32) -> Result<(), crate::WmpError>;
+pub type PKImageEncodeWriteSourceFn = unsafe fn(
+    &mut tagPKImageEncode,
+    *mut tagPKFormatConverter,
+    *mut tagPKRect,
+) -> Result<(), crate::WmpError>;
 pub type PKImageEncodeWritePixelsBandedBeginFn =
-    unsafe fn(&mut tagPKImageEncode, Option<&mut WMPStream>) -> i32;
+    unsafe fn(&mut tagPKImageEncode, Option<&mut WMPStream>) -> Result<(), crate::WmpError>;
 pub type PKImageEncodeWritePixelsBandedFn =
-    unsafe fn(&mut tagPKImageEncode, u32, *mut u8, u32, i32) -> i32;
-pub type PKImageEncodeWritePixelsBandedEndFn = unsafe fn(&mut tagPKImageEncode) -> i32;
-pub type PKImageEncodeTranscodeFn =
-    unsafe fn(&mut tagPKImageEncode, *mut tagPKImageDecode, *mut tagCWMTranscodingParam) -> i32;
-pub type PKImageEncodeCreateNewFrameFn = unsafe fn(&mut tagPKImageEncode) -> i32;
+    unsafe fn(&mut tagPKImageEncode, u32, *mut u8, u32, i32) -> Result<(), crate::WmpError>;
+pub type PKImageEncodeWritePixelsBandedEndFn =
+    unsafe fn(&mut tagPKImageEncode) -> Result<(), crate::WmpError>;
+pub type PKImageEncodeTranscodeFn = unsafe fn(
+    &mut tagPKImageEncode,
+    *mut tagPKImageDecode,
+    *mut tagCWMTranscodingParam,
+) -> Result<(), crate::WmpError>;
+pub type PKImageEncodeCreateNewFrameFn =
+    unsafe fn(&mut tagPKImageEncode) -> Result<(), crate::WmpError>;
 
 pub const LOOKUP_FORWARD: u8 = 0;
 pub const LOOKUP_BACKWARD_TIF: u8 = 1;
@@ -1312,34 +1363,37 @@ static PIXEL_INFO: [tagPKPixelInfo; 68] = [
 ];
 
 /// Original function: `PKAlloc` at `original/jxrlib/jxrgluelib/JXRGlue.c:46`.
-pub unsafe fn pk_alloc(cb: usize) -> Result<Box<[u8]>, i32> {
+pub unsafe fn pk_alloc(cb: usize) -> Result<Box<[u8]>, crate::WmpError> {
     let mut storage = Vec::new();
     if storage.try_reserve_exact(cb).is_err() {
-        return Err(WMP_errOutOfMemory);
+        return Err(crate::WmpError::OutOfMemory);
     }
     storage.resize(cb, 0);
     Ok(storage.into_boxed_slice())
 }
 
 /// Original function: `PKFree` at `original/jxrlib/jxrgluelib/JXRGlue.c:53`.
-pub unsafe fn pk_free(ppv: &mut Option<Box<[u8]>>) -> i32 {
+pub unsafe fn pk_free(ppv: &mut Option<Box<[u8]>>) -> Result<(), crate::WmpError> {
     *ppv = None;
-    WMP_errSuccess
+    Ok(())
 }
 
 /// Original function: `PKAllocAligned` at `original/jxrlib/jxrgluelib/JXRGlue.c:64`.
-pub unsafe fn pk_alloc_aligned(cb: usize, iAlign: usize) -> Result<PkAlignedAllocation, i32> {
+pub unsafe fn pk_alloc_aligned(
+    cb: usize,
+    iAlign: usize,
+) -> Result<PkAlignedAllocation, crate::WmpError> {
     if iAlign == 0 {
-        return Err(WMP_errOutOfMemory);
+        return Err(crate::WmpError::OutOfMemory);
     }
 
     let Some(storage_len) = cb.checked_add(iAlign).and_then(|size| size.checked_sub(1)) else {
-        return Err(WMP_errOutOfMemory);
+        return Err(crate::WmpError::OutOfMemory);
     };
 
     let mut storage = Vec::new();
     if storage.try_reserve_exact(storage_len).is_err() {
-        return Err(WMP_errOutOfMemory);
+        return Err(crate::WmpError::OutOfMemory);
     }
     storage.resize(storage_len, 0);
     let mut storage = storage.into_boxed_slice();
@@ -1357,9 +1411,11 @@ pub unsafe fn pk_alloc_aligned(cb: usize, iAlign: usize) -> Result<PkAlignedAllo
 }
 
 /// Original function: `PKFreeAligned` at `original/jxrlib/jxrgluelib/JXRGlue.c:92`.
-pub unsafe fn pk_free_aligned(ppv: &mut Option<PkAlignedAllocation>) -> i32 {
+pub unsafe fn pk_free_aligned(
+    ppv: &mut Option<PkAlignedAllocation>,
+) -> Result<(), crate::WmpError> {
     *ppv = None;
-    WMP_errSuccess
+    Ok(())
 }
 
 /// Original function: `PKStrnicmp` at `original/jxrlib/jxrgluelib/JXRGlue.c:106`.
@@ -1376,12 +1432,15 @@ pub fn pk_strnicmp(s1: &[u8], s2: &[u8], c: usize) -> i32 {
 }
 
 /// Original function: `PixelFormatLookup` at `original/jxrlib/jxrgluelib/JXRGlue.c:217`.
-pub unsafe fn pixel_format_lookup(pixel_info: &mut tagPKPixelInfo, uLookupType: u8) -> i32 {
+pub unsafe fn pixel_format_lookup(
+    pixel_info: &mut tagPKPixelInfo,
+    uLookupType: u8,
+) -> Result<(), crate::WmpError> {
     for candidate in PIXEL_INFO {
         if LOOKUP_FORWARD == uLookupType {
             if pixel_info.pGUIDPixFmt == candidate.pGUIDPixFmt {
                 *pixel_info = candidate;
-                return WMP_errSuccess;
+                return Ok(());
             }
         } else if LOOKUP_BACKWARD_TIF == uLookupType
             && pixel_info.uSamplePerPixel == candidate.uSamplePerPixel
@@ -1393,10 +1452,10 @@ pub unsafe fn pixel_format_lookup(pixel_info: &mut tagPKPixelInfo, uLookupType: 
                     & (PixelFormatFlags::HAS_ALPHA | PixelFormatFlags::PRE_MULTIPLIED))
         {
             *pixel_info = candidate;
-            return WMP_errSuccess;
+            return Ok(());
         }
     }
-    WMP_errUnsupportedFormat
+    Err(crate::WmpError::UnsupportedFormat)
 }
 
 /// Original function: `GetPixelFormatFromHash` at `original/jxrlib/jxrgluelib/JXRGlue.c:256`.
@@ -1415,16 +1474,16 @@ pub unsafe fn get_pixel_format_from_hash(uPFHash: u8) -> Option<&'static PKPixel
 pub unsafe fn get_iid_info(
     extension: Option<&OsStr>,
     ppInfo: Option<&mut *const tagPKIIDInfo>,
-) -> i32 {
+) -> Result<(), crate::WmpError> {
     let Some(out) = ppInfo else {
-        return WMP_errInvalidParameter;
+        return Err(crate::WmpError::InvalidParameter);
     };
     *out = std::ptr::null();
     let Some(extension) = extension else {
-        return WMP_errInvalidParameter;
+        return Err(crate::WmpError::InvalidParameter);
     };
     let Some(extension) = extension.to_str() else {
-        return WMP_errUnsupportedFormat;
+        return Err(crate::WmpError::UnsupportedFormat);
     };
 
     for info in &IID_INFO {
@@ -1432,120 +1491,108 @@ pub unsafe fn get_iid_info(
             && extension[..info.szExt.len()].eq_ignore_ascii_case(info.szExt)
         {
             *out = info;
-            return WMP_errSuccess;
+            return Ok(());
         }
     }
 
-    WMP_errUnsupportedFormat
+    Err(crate::WmpError::UnsupportedFormat)
 }
 
 /// Original function: `GetImageEncodeIID` at `original/jxrlib/jxrgluelib/JXRGlue.c:305`.
 pub unsafe fn get_image_encode_iid(
     extension: Option<&OsStr>,
     ppIID: Option<&mut *const PkIid>,
-) -> i32 {
+) -> Result<(), crate::WmpError> {
     let Some(out) = ppIID else {
-        return WMP_errInvalidParameter;
+        return Err(crate::WmpError::InvalidParameter);
     };
     *out = std::ptr::null();
     let mut info = std::ptr::null();
 
-    let err = get_iid_info(extension, Some(&mut info));
-    if err < 0 {
-        return err;
-    }
+    get_iid_info(extension, Some(&mut info))?;
     if info.is_null() {
-        return WMP_errUnsupportedFormat;
+        return Err(crate::WmpError::UnsupportedFormat);
     }
     *out = std::ptr::addr_of!((*info).pIIDEnc);
 
-    err
+    Ok(())
 }
 
 /// Original function: `GetImageDecodeIID` at `original/jxrlib/jxrgluelib/JXRGlue.c:318`.
 pub unsafe fn get_image_decode_iid(
     extension: Option<&OsStr>,
     ppIID: Option<&mut *const PkIid>,
-) -> i32 {
+) -> Result<(), crate::WmpError> {
     let Some(out) = ppIID else {
-        return WMP_errInvalidParameter;
+        return Err(crate::WmpError::InvalidParameter);
     };
     *out = std::ptr::null();
     let mut info = std::ptr::null();
 
-    let err = get_iid_info(extension, Some(&mut info));
-    if err < 0 {
-        return err;
-    }
+    get_iid_info(extension, Some(&mut info))?;
     if info.is_null() {
-        return WMP_errUnsupportedFormat;
+        return Err(crate::WmpError::UnsupportedFormat);
     }
     *out = std::ptr::addr_of!((*info).pIIDDec);
 
-    err
+    Ok(())
 }
 
 /// Original function: `PKCodecFactory_CreateCodec` at `original/jxrlib/jxrgluelib/JXRGlue.c:380`.
-pub unsafe fn pk_codec_factory_create_codec(iid: *const PkIid, ppv: &mut Option<PKCodec>) -> i32 {
+pub unsafe fn pk_codec_factory_create_codec(
+    iid: *const PkIid,
+    ppv: &mut Option<PKCodec>,
+) -> Result<(), crate::WmpError> {
     *ppv = None;
     let Some(iid) = iid.as_ref() else {
-        return WMP_errInvalidParameter;
+        return Err(crate::WmpError::InvalidParameter);
     };
     let iid = *iid;
 
     if IID_PKImageWmpEncode == iid {
         *ppv = Some(PKCodec::Encode(pk_image_encode_create_wmp_owned()));
-        WMP_errSuccess
+        Ok(())
     } else if IID_PKImageWmpDecode == iid {
         *ppv = Some(PKCodec::Decode(pk_image_decode_create_wmp_owned()));
-        WMP_errSuccess
+        Ok(())
     } else {
-        WMP_errUnsupportedFormat
+        Err(crate::WmpError::UnsupportedFormat)
     }
 }
 
 /// Original function: `PKCodecFactory_CreateDecoderFromFile` at `original/jxrlib/jxrgluelib/JXRGlue.c:401`.
 pub unsafe fn pk_codec_factory_create_decoder_from_file(
     filename: Option<&Path>,
-) -> Result<Box<tagPKImageDecode>, i32> {
+) -> Result<Box<tagPKImageDecode>, crate::WmpError> {
     let Some(filename) = filename else {
-        return Err(WMP_errInvalidParameter);
+        return Err(crate::WmpError::InvalidParameter);
     };
     let Some(extension) = filename.extension() else {
-        return Err(WMP_errUnsupportedFormat);
+        return Err(crate::WmpError::UnsupportedFormat);
     };
 
     let mut iid_ptr: *const PkIid = std::ptr::null();
-    let mut err = get_image_decode_iid(Some(extension), Some(&mut iid_ptr));
-    if err != WMP_errSuccess {
-        return Err(err);
-    }
+    get_image_decode_iid(Some(extension), Some(&mut iid_ptr))?;
     if iid_ptr.is_null() {
-        return Err(WMP_errUnsupportedFormat);
+        return Err(crate::WmpError::UnsupportedFormat);
     }
 
     let Ok(mut stream) = create_ws_file_owned(filename, WsFileMode::Read) else {
-        return Err(WMP_errInvalidParameter);
+        return Err(crate::WmpError::InvalidParameter);
     };
     let mut codec: Option<PKCodec> = None;
-    err = pk_codec_factory_create_codec(iid_ptr, &mut codec);
-    if err != WMP_errSuccess {
-        return Err(err);
-    }
+    pk_codec_factory_create_codec(iid_ptr, &mut codec)?;
     let decoder = match codec {
         Some(PKCodec::Decode(decoder)) => decoder,
-        Some(PKCodec::Encode(_encoder)) => return Err(WMP_errUnsupportedFormat),
-        None => return Err(WMP_errUnsupportedFormat),
+        Some(PKCodec::Encode(_encoder)) => return Err(crate::WmpError::UnsupportedFormat),
+        None => return Err(crate::WmpError::UnsupportedFormat),
     };
 
     let mut decoder = decoder;
     let Some(initialize) = decoder.Initialize else {
-        return Err(WMP_errAbstractMethod);
+        return Err(crate::WmpError::AbstractMethod);
     };
-    err = initialize(&mut *decoder, stream.as_mut());
-    if err != WMP_errSuccess {
-        return Err(err);
-    }
+    initialize(&mut *decoder, stream.as_mut())?;
     decoder.pStreamMemory = Some(stream);
 
     Ok(decoder)
@@ -1572,7 +1619,7 @@ pub unsafe fn pk_image_encode_initialize(
     pStream: &mut WMPStream,
     _param: Option<&tagWmpStrCodecParam>,
     _cbParam: usize,
-) -> i32 {
+) -> Result<(), crate::WmpError> {
     encoder.pStream = Some(NonNull::from(&mut *pStream));
     let mut stream = NonNull::from(pStream);
     encoder.guidPixFormat = GUID_PKPixelFormatDontCare;
@@ -1581,24 +1628,26 @@ pub unsafe fn pk_image_encode_initialize(
     encoder.cFrame = 1;
 
     let Some(get_pos) = (*stream.as_ptr()).GetPos else {
-        return WMP_errAbstractMethod;
+        return Err(crate::WmpError::AbstractMethod);
     };
     get_pos(stream.as_mut(), &mut encoder.offStart)
 }
 
 /// Original function: `PKImageEncode_Terminate` at `original/jxrlib/jxrgluelib/JXRGlue.c:512`.
-pub unsafe fn pk_image_encode_terminate(_encoder: &mut tagPKImageEncode) -> i32 {
-    WMP_errSuccess
+pub unsafe fn pk_image_encode_terminate(
+    _encoder: &mut tagPKImageEncode,
+) -> Result<(), crate::WmpError> {
+    Ok(())
 }
 
 /// Original function: `PKImageEncode_SetPixelFormat` at `original/jxrlib/jxrgluelib/JXRGlue.c:519`.
 pub unsafe fn pk_image_encode_set_pixel_format(
     encoder: &mut tagPKImageEncode,
     enPixelFormat: PKPixelFormatGUID,
-) -> i32 {
+) -> Result<(), crate::WmpError> {
     encoder.guidPixFormat = enPixelFormat;
 
-    WMP_errSuccess
+    Ok(())
 }
 
 /// Original function: `PKImageEncode_SetSize` at `original/jxrlib/jxrgluelib/JXRGlue.c:528`.
@@ -1606,11 +1655,14 @@ pub unsafe fn pk_image_encode_set_size(
     encoder: &mut tagPKImageEncode,
     iWidth: i32,
     iHeight: i32,
-) -> i32 {
+) -> Result<(), crate::WmpError> {
+    if iWidth <= 0 || iHeight <= 0 {
+        return Err(crate::WmpError::InvalidParameter);
+    }
     encoder.uWidth = iWidth as u32;
     encoder.uHeight = iHeight as u32;
 
-    WMP_errSuccess
+    Ok(())
 }
 
 /// Original function: `PKImageEncode_SetResolution` at `original/jxrlib/jxrgluelib/JXRGlue.c:541`.
@@ -1618,27 +1670,27 @@ pub unsafe fn pk_image_encode_set_resolution(
     encoder: &mut tagPKImageEncode,
     fResX: f32,
     fResY: f32,
-) -> i32 {
+) -> Result<(), crate::WmpError> {
     encoder.fResX = fResX;
     encoder.fResY = fResY;
 
-    WMP_errSuccess
+    Ok(())
 }
 
 /// Original function: `PKImageEncode_SetColorContext` at `original/jxrlib/jxrgluelib/JXRGlue.c:552`.
 pub unsafe fn pk_image_encode_set_color_context(
     _encoder: &mut tagPKImageEncode,
     _colorContext: Option<&[u8]>,
-) -> i32 {
-    WMP_errNotYetImplemented
+) -> Result<(), crate::WmpError> {
+    Err(crate::WmpError::NotYetImplemented)
 }
 
 /// Original function: `PKImageEncode_SetDescriptiveMetadata` at `original/jxrlib/jxrgluelib/JXRGlue.c:563`.
 pub unsafe fn pk_image_encode_set_descriptive_metadata(
     _encoder: &mut tagPKImageEncode,
     _pDescMetadata: Option<&DESCRIPTIVEMETADATA>,
-) -> i32 {
-    WMP_errNotYetImplemented
+) -> Result<(), crate::WmpError> {
+    Err(crate::WmpError::NotYetImplemented)
 }
 
 /// Original function: `PKImageEncode_WritePixels` at `original/jxrlib/jxrgluelib/JXRGlue.c:570`.
@@ -1647,8 +1699,8 @@ pub unsafe fn pk_image_encode_write_pixels(
     _cLine: u32,
     _pbPixels: &[u8],
     _cbStride: u32,
-) -> i32 {
-    WMP_errAbstractMethod
+) -> Result<(), crate::WmpError> {
+    Err(crate::WmpError::AbstractMethod)
 }
 
 /// Original function: `PKImageEncode_WriteSource` at `original/jxrlib/jxrgluelib/JXRGlue.c:583`.
@@ -1656,7 +1708,10 @@ pub unsafe fn pk_image_encode_write_source(
     encoder: &mut tagPKImageEncode,
     pFC: *mut tagPKFormatConverter,
     pRect: *mut tagPKRect,
-) -> i32 {
+) -> Result<(), crate::WmpError> {
+    if pFC.is_null() || pRect.is_null() {
+        return Err(crate::WmpError::InvalidParameter);
+    }
     let converter = &mut *pFC;
     let rect = &*pRect;
     let mut enPFFrom = GUID_PKPixelFormatDontCare;
@@ -1676,41 +1731,35 @@ pub unsafe fn pk_image_encode_write_source(
     let cbStride: u32;
 
     let Some(get_source_pixel_format) = converter.GetSourcePixelFormat else {
-        return WMP_errAbstractMethod;
+        return Err(crate::WmpError::AbstractMethod);
     };
     let Some(get_pixel_format) = converter.GetPixelFormat else {
-        return WMP_errAbstractMethod;
+        return Err(crate::WmpError::AbstractMethod);
     };
     let Some(copy) = converter.Copy else {
-        return WMP_errAbstractMethod;
+        return Err(crate::WmpError::AbstractMethod);
     };
     let Some(write_pixels) = encoder.WritePixels else {
-        return WMP_errAbstractMethod;
+        return Err(crate::WmpError::AbstractMethod);
     };
 
     let mut err = get_source_pixel_format(converter, Some(&mut enPFFrom));
-    if err != WMP_errSuccess {
+    if err.is_err() {
         return err;
     }
     err = get_pixel_format(converter, Some(&mut enPFTo));
-    if err != WMP_errSuccess {
+    if err.is_err() {
         return err;
     }
     if encoder.guidPixFormat != enPFTo {
-        return WMP_errUnsupportedFormat;
+        return Err(crate::WmpError::UnsupportedFormat);
     }
 
     pixel_info_from.pGUIDPixFmt = Some(enPFFrom);
-    err = pixel_format_lookup(&mut pixel_info_from, LOOKUP_FORWARD);
-    if err != WMP_errSuccess {
-        return err;
-    }
+    pixel_format_lookup(&mut pixel_info_from, LOOKUP_FORWARD)?;
 
     pixel_info_to.pGUIDPixFmt = Some(enPFTo);
-    err = pixel_format_lookup(&mut pixel_info_to, LOOKUP_FORWARD);
-    if err != WMP_errSuccess {
-        return err;
-    }
+    pixel_format_lookup(&mut pixel_info_to, LOOKUP_FORWARD)?;
 
     let shift_from = u32::from(
         pixel_info_from.pGUIDPixFmt == Some(GUID_PKPixelFormat12bppYUV420)
@@ -1740,41 +1789,41 @@ pub unsafe fn pk_image_encode_write_source(
     struct AlignedBlock([u8; 128]);
 
     let Some(cb_buffer) = (cbStride as usize).checked_mul(rect.Height as usize) else {
-        return WMP_errOutOfMemory;
+        return Err(crate::WmpError::OutOfMemory);
     };
     let Some(block_count) = cb_buffer
         .checked_add(127)
         .map(|cb_buffer| (cb_buffer / 128).max(1))
     else {
-        return WMP_errOutOfMemory;
+        return Err(crate::WmpError::OutOfMemory);
     };
     let mut buffer = Vec::new();
     if buffer.try_reserve_exact(block_count).is_err() {
-        return WMP_errOutOfMemory;
+        return Err(crate::WmpError::OutOfMemory);
     }
     buffer.resize(block_count, AlignedBlock([0; 128]));
     let pb = buffer.as_mut_ptr().cast::<u8>();
     let pixels = std::slice::from_raw_parts_mut(pb, cb_buffer);
 
     err = copy(converter, Some(rect), pixels, cbStride);
-    if err != WMP_errSuccess {
+    if err.is_err() {
         return err;
     }
 
     err = write_pixels(encoder, rect.Height as u32, pixels, cbStride);
-    if err != WMP_errSuccess {
+    if err.is_err() {
         return err;
     }
 
-    WMP_errSuccess
+    Ok(())
 }
 
 /// Original function: `PKImageEncode_WritePixelsBandedBegin` at `original/jxrlib/jxrgluelib/JXRGlue.c:644`.
 pub unsafe fn pk_image_encode_write_pixels_banded_begin(
     _encoder: &mut tagPKImageEncode,
     _pPATempFile: Option<&mut WMPStream>,
-) -> i32 {
-    WMP_errAbstractMethod
+) -> Result<(), crate::WmpError> {
+    Err(crate::WmpError::AbstractMethod)
 }
 
 /// Original function: `PKImageEncode_WritePixelsBanded` at `original/jxrlib/jxrgluelib/JXRGlue.c:651`.
@@ -1784,13 +1833,15 @@ pub unsafe fn pk_image_encode_write_pixels_banded(
     _pbPixels: *mut u8,
     _cbStride: u32,
     _fLastCall: i32,
-) -> i32 {
-    WMP_errAbstractMethod
+) -> Result<(), crate::WmpError> {
+    Err(crate::WmpError::AbstractMethod)
 }
 
 /// Original function: `PKImageEncode_WritePixelsBandedEnd` at `original/jxrlib/jxrgluelib/JXRGlue.c:661`.
-pub unsafe fn pk_image_encode_write_pixels_banded_end(_encoder: &mut tagPKImageEncode) -> i32 {
-    WMP_errAbstractMethod
+pub unsafe fn pk_image_encode_write_pixels_banded_end(
+    _encoder: &mut tagPKImageEncode,
+) -> Result<(), crate::WmpError> {
+    Err(crate::WmpError::AbstractMethod)
 }
 
 /// Original function: `PKImageEncode_Transcode` at `original/jxrlib/jxrgluelib/JXRGlue.c:668`.
@@ -1798,7 +1849,10 @@ pub unsafe fn pk_image_encode_transcode(
     encoder: &mut tagPKImageEncode,
     pFC: *mut tagPKFormatConverter,
     pRect: *mut tagPKRect,
-) -> i32 {
+) -> Result<(), crate::WmpError> {
+    if pFC.is_null() || pRect.is_null() {
+        return Err(crate::WmpError::InvalidParameter);
+    }
     let converter = &mut *pFC;
     let rect = &*pRect;
     let mut enPFFrom = GUID_PKPixelFormatDontCare;
@@ -1819,41 +1873,35 @@ pub unsafe fn pk_image_encode_transcode(
     let mut cParam = tagCWMTranscodingParam::default();
 
     let Some(get_source_pixel_format) = converter.GetSourcePixelFormat else {
-        return WMP_errAbstractMethod;
+        return Err(crate::WmpError::AbstractMethod);
     };
     let Some(get_pixel_format) = converter.GetPixelFormat else {
-        return WMP_errAbstractMethod;
+        return Err(crate::WmpError::AbstractMethod);
     };
     let Some(copy) = converter.Copy else {
-        return WMP_errAbstractMethod;
+        return Err(crate::WmpError::AbstractMethod);
     };
     let Some(write_pixels) = encoder.WritePixels else {
-        return WMP_errAbstractMethod;
+        return Err(crate::WmpError::AbstractMethod);
     };
 
     let mut err = get_source_pixel_format(converter, Some(&mut enPFFrom));
-    if err != WMP_errSuccess {
+    if err.is_err() {
         return err;
     }
     err = get_pixel_format(converter, Some(&mut enPFTo));
-    if err != WMP_errSuccess {
+    if err.is_err() {
         return err;
     }
     if encoder.guidPixFormat != enPFTo {
-        return WMP_errUnsupportedFormat;
+        return Err(crate::WmpError::UnsupportedFormat);
     }
 
     pixel_info_from.pGUIDPixFmt = Some(enPFFrom);
-    err = pixel_format_lookup(&mut pixel_info_from, LOOKUP_FORWARD);
-    if err != WMP_errSuccess {
-        return err;
-    }
+    pixel_format_lookup(&mut pixel_info_from, LOOKUP_FORWARD)?;
 
     pixel_info_to.pGUIDPixFmt = Some(enPFTo);
-    err = pixel_format_lookup(&mut pixel_info_to, LOOKUP_FORWARD);
-    if err != WMP_errSuccess {
-        return err;
-    }
+    pixel_format_lookup(&mut pixel_info_to, LOOKUP_FORWARD)?;
 
     let shift_from = u32::from(
         pixel_info_from.pGUIDPixFmt == Some(GUID_PKPixelFormat12bppYUV420)
@@ -1880,7 +1928,7 @@ pub unsafe fn pk_image_encode_transcode(
 
     if encoder.bWMP {
         let Some(decoder) = converter.pDecoder else {
-            return WMP_errInvalidParameter;
+            return Err(crate::WmpError::InvalidParameter);
         };
         let decoder = decoder.as_ptr();
         let decoder_wmp = &(*decoder).WMP;
@@ -1895,10 +1943,10 @@ pub unsafe fn pk_image_encode_transcode(
         cParam.bIgnoreOverlap = decoder_wmp.bIgnoreOverlap;
 
         let Some(transcode) = encoder.Transcode else {
-            return WMP_errAbstractMethod;
+            return Err(crate::WmpError::AbstractMethod);
         };
         err = transcode(encoder, decoder, &mut cParam);
-        if err != WMP_errSuccess {
+        if err.is_err() {
             return err;
         }
     } else {
@@ -1907,39 +1955,41 @@ pub unsafe fn pk_image_encode_transcode(
         struct AlignedBlock([u8; 128]);
 
         let Some(cb_buffer) = (cbStride as usize).checked_mul(rect.Height as usize) else {
-            return WMP_errOutOfMemory;
+            return Err(crate::WmpError::OutOfMemory);
         };
         let Some(block_count) = cb_buffer
             .checked_add(127)
             .map(|cb_buffer| (cb_buffer / 128).max(1))
         else {
-            return WMP_errOutOfMemory;
+            return Err(crate::WmpError::OutOfMemory);
         };
         let mut buffer = Vec::new();
         if buffer.try_reserve_exact(block_count).is_err() {
-            return WMP_errOutOfMemory;
+            return Err(crate::WmpError::OutOfMemory);
         }
         buffer.resize(block_count, AlignedBlock([0; 128]));
         let pb = buffer.as_mut_ptr().cast::<u8>();
         let pixels = std::slice::from_raw_parts_mut(pb, cb_buffer);
 
         err = copy(converter, Some(rect), pixels, cbStride);
-        if err != WMP_errSuccess {
+        if err.is_err() {
             return err;
         }
 
         err = write_pixels(encoder, rect.Height as u32, pixels, cbStride);
-        if err != WMP_errSuccess {
+        if err.is_err() {
             return err;
         }
     }
 
-    WMP_errSuccess
+    Ok(())
 }
 
 /// Original function: `PKImageEncode_CreateNewFrame` at `original/jxrlib/jxrgluelib/JXRGlue.c:744`.
-pub unsafe fn pk_image_encode_create_new_frame(_encoder: &mut tagPKImageEncode) -> i32 {
-    WMP_errSuccess
+pub unsafe fn pk_image_encode_create_new_frame(
+    _encoder: &mut tagPKImageEncode,
+) -> Result<(), crate::WmpError> {
+    Ok(())
 }
 
 /// Original function: `PKImageEncode_Create` at `original/jxrlib/jxrgluelib/JXRGlue.c:765`.
@@ -1966,7 +2016,7 @@ pub unsafe fn pk_image_encode_create_owned() -> Box<tagPKImageEncode> {
 pub unsafe fn pk_image_decode_initialize(
     pID: &mut tagPKImageDecode,
     pStream: &mut WMPStream,
-) -> i32 {
+) -> Result<(), crate::WmpError> {
     let decoder = &mut *pID;
 
     decoder.pStream = Some(NonNull::from(&mut *pStream));
@@ -1977,29 +2027,29 @@ pub unsafe fn pk_image_decode_initialize(
     decoder.cFrame = 1;
 
     let Some(get_pos) = (*stream.as_ptr()).GetPos else {
-        return WMP_errAbstractMethod;
+        return Err(crate::WmpError::AbstractMethod);
     };
     let err = get_pos(stream.as_mut(), &mut decoder.offStart);
-    if err != WMP_errSuccess {
-        return WMP_errSuccess;
+    if err.is_err() {
+        return Ok(());
     }
 
     decoder.WMP.wmiDEMisc = tagWmpDEMisc::default();
 
-    WMP_errSuccess
+    Ok(())
 }
 
 /// Original function: `PKImageDecode_GetPixelFormat` at `original/jxrlib/jxrgluelib/JXRGlue.c:819`.
 pub unsafe fn pk_image_decode_get_pixel_format(
     pID: &mut tagPKImageDecode,
     pPF: Option<&mut PKPixelFormatGUID>,
-) -> i32 {
+) -> Result<(), crate::WmpError> {
     let Some(pixel_format) = pPF else {
-        return WMP_errInvalidParameter;
+        return Err(crate::WmpError::InvalidParameter);
     };
     *pixel_format = (&*pID).guidPixFormat;
 
-    WMP_errSuccess
+    Ok(())
 }
 
 /// Original function: `PKImageDecode_GetSize` at `original/jxrlib/jxrgluelib/JXRGlue.c:828`.
@@ -2007,18 +2057,18 @@ pub unsafe fn pk_image_decode_get_size(
     pID: &mut tagPKImageDecode,
     piWidth: Option<&mut i32>,
     piHeight: Option<&mut i32>,
-) -> i32 {
+) -> Result<(), crate::WmpError> {
     let decoder = &*pID;
     let Some(width) = piWidth else {
-        return WMP_errInvalidParameter;
+        return Err(crate::WmpError::InvalidParameter);
     };
     let Some(height) = piHeight else {
-        return WMP_errInvalidParameter;
+        return Err(crate::WmpError::InvalidParameter);
     };
     *width = decoder.uWidth as i32;
     *height = decoder.uHeight as i32;
 
-    WMP_errSuccess
+    Ok(())
 }
 
 /// Original function: `PKImageDecode_GetResolution` at `original/jxrlib/jxrgluelib/JXRGlue.c:839`.
@@ -2026,18 +2076,18 @@ pub unsafe fn pk_image_decode_get_resolution(
     pID: &mut tagPKImageDecode,
     pfResX: Option<&mut f32>,
     pfResY: Option<&mut f32>,
-) -> i32 {
+) -> Result<(), crate::WmpError> {
     let decoder = &*pID;
     let Some(res_x) = pfResX else {
-        return WMP_errInvalidParameter;
+        return Err(crate::WmpError::InvalidParameter);
     };
     let Some(res_y) = pfResY else {
-        return WMP_errInvalidParameter;
+        return Err(crate::WmpError::InvalidParameter);
     };
     *res_x = decoder.fResX;
     *res_y = decoder.fResY;
 
-    WMP_errSuccess
+    Ok(())
 }
 
 /// Original function: `PKImageDecode_GetColorContext` at `original/jxrlib/jxrgluelib/JXRGlue.c:850`.
@@ -2045,16 +2095,16 @@ pub unsafe fn pk_image_decode_get_color_context(
     _pID: &mut tagPKImageDecode,
     _pbColorContext: Option<&mut [u8]>,
     _pcbColorContext: Option<&mut u32>,
-) -> i32 {
-    WMP_errNotYetImplemented
+) -> Result<(), crate::WmpError> {
+    Err(crate::WmpError::NotYetImplemented)
 }
 
 /// Original function: `PKImageDecode_GetDescriptiveMetadata` at `original/jxrlib/jxrgluelib/JXRGlue.c:858`.
 pub unsafe fn pk_image_decode_get_descriptive_metadata(
     _pIE: &mut tagPKImageDecode,
     _pDescMetadata: Option<&mut DESCRIPTIVEMETADATA>,
-) -> i32 {
-    WMP_errNotYetImplemented
+) -> Result<(), crate::WmpError> {
+    Err(crate::WmpError::NotYetImplemented)
 }
 
 /// Original function: `PKImageDecode_Copy` at `original/jxrlib/jxrgluelib/JXRGlue.c:865`.
@@ -2063,26 +2113,29 @@ pub unsafe fn pk_image_decode_copy(
     _pRect: Option<&tagPKRect>,
     _pb: &mut [u8],
     _cbStride: u32,
-) -> i32 {
-    WMP_errAbstractMethod
+) -> Result<(), crate::WmpError> {
+    Err(crate::WmpError::AbstractMethod)
 }
 
 /// Original function: `PKImageDecode_GetFrameCount` at `original/jxrlib/jxrgluelib/JXRGlue.c:878`.
 pub unsafe fn pk_image_decode_get_frame_count(
     pID: &mut tagPKImageDecode,
     puCount: Option<&mut u32>,
-) -> i32 {
+) -> Result<(), crate::WmpError> {
     let Some(count) = puCount else {
-        return WMP_errInvalidParameter;
+        return Err(crate::WmpError::InvalidParameter);
     };
     *count = (&*pID).cFrame;
 
-    WMP_errSuccess
+    Ok(())
 }
 
 /// Original function: `PKImageDecode_SelectFrame` at `original/jxrlib/jxrgluelib/JXRGlue.c:887`.
-pub unsafe fn pk_image_decode_select_frame(_pID: &mut tagPKImageDecode, _uFrame: u32) -> i32 {
-    WMP_errSuccess
+pub unsafe fn pk_image_decode_select_frame(
+    _pID: &mut tagPKImageDecode,
+    _uFrame: u32,
+) -> Result<(), crate::WmpError> {
+    Ok(())
 }
 
 /// Original function: `PKImageDecode_Create` at `original/jxrlib/jxrgluelib/JXRGlue.c:907`.
@@ -2109,10 +2162,6 @@ mod tests {
     static PFC_COPY_CALLS: AtomicU32 = AtomicU32::new(0);
     static PFC_CONVERT_CALLS: AtomicU32 = AtomicU32::new(0);
     use crate::image::sys::strcodec::create_ws_memory_owned;
-    use crate::{
-        WMP_errAbstractMethod, WMP_errNotYetImplemented, WMP_errOutOfMemory, WMP_errSuccess,
-        WMP_errUnsupportedFormat,
-    };
 
     #[test]
     fn pkalloc_zero_initializes_and_pkfree_clears_owned_storage() {
@@ -2133,7 +2182,7 @@ mod tests {
                 .iter()
                 .all(|&byte| byte == 0));
 
-            assert_eq!(pk_free(&mut storage), WMP_errSuccess);
+            assert_eq!(pk_free(&mut storage), Ok(()));
             assert!(storage.is_none());
         }
     }
@@ -2160,7 +2209,7 @@ mod tests {
                     .all(|&byte| byte == 0)
             );
 
-            assert_eq!(pk_free_aligned(&mut allocation), WMP_errSuccess);
+            assert_eq!(pk_free_aligned(&mut allocation), Ok(()));
             assert!(allocation.is_none());
         }
     }
@@ -2182,7 +2231,7 @@ mod tests {
     #[test]
     fn pkalloc_reports_out_of_memory_for_impossible_size() {
         unsafe {
-            assert_eq!(pk_alloc(usize::MAX), Err(WMP_errOutOfMemory));
+            assert_eq!(pk_alloc(usize::MAX), Err(crate::WmpError::OutOfMemory));
         }
     }
 
@@ -2212,32 +2261,32 @@ mod tests {
             Initialize: None,
             GetPixelFormat: Some(|_pID, pPF| {
                 let Some(pixel_format) = pPF else {
-                    return WMP_errInvalidParameter;
+                    return Err(crate::WmpError::InvalidParameter);
                 };
                 *pixel_format = GUID_PKPixelFormat24bppRGB;
-                WMP_errSuccess
+                Ok(())
             }),
             GetSize: Some(|_pID, piWidth, piHeight| {
                 let Some(width) = piWidth else {
-                    return WMP_errInvalidParameter;
+                    return Err(crate::WmpError::InvalidParameter);
                 };
                 let Some(height) = piHeight else {
-                    return WMP_errInvalidParameter;
+                    return Err(crate::WmpError::InvalidParameter);
                 };
                 *width = 640;
                 *height = 480;
-                WMP_errSuccess
+                Ok(())
             }),
             GetResolution: Some(|_pID, pfrX, pfrY| {
                 let Some(res_x) = pfrX else {
-                    return WMP_errInvalidParameter;
+                    return Err(crate::WmpError::InvalidParameter);
                 };
                 let Some(res_y) = pfrY else {
-                    return WMP_errInvalidParameter;
+                    return Err(crate::WmpError::InvalidParameter);
                 };
                 *res_x = 72.0;
                 *res_y = 96.0;
-                WMP_errSuccess
+                Ok(())
             }),
             GetColorContext: None,
             GetDescriptiveMetadata: None,
@@ -2245,7 +2294,7 @@ mod tests {
             Copy: Some(|_pID, _pRect, pb, cbStride| {
                 PFC_COPY_CALLS.fetch_add(1, Ordering::SeqCst);
                 pb[0] = cbStride as u8;
-                WMP_errSuccess
+                Ok(())
             }),
             GetFrameCount: None,
             SelectFrame: None,
@@ -2274,7 +2323,7 @@ mod tests {
                 unsafe {
                     *pb = (*pb).wrapping_add(1);
                 }
-                WMP_errSuccess
+                Ok(())
             }),
             pDecoder: Some(NonNull::from(&mut decoder)),
             enPixelFormat: GUID_PKPixelFormat32bppBGRA,
@@ -2284,13 +2333,18 @@ mod tests {
         let mut height = 0;
         let mut res_x = 0.0;
         let mut res_y = 0.0;
-        let rect = tagPKRect::default();
-        let mut byte = 0;
+        let rect = tagPKRect {
+            X: 0,
+            Y: 0,
+            Width: 1,
+            Height: 1,
+        };
+        let mut bytes = [0_u8; 7];
 
         unsafe {
             assert_eq!(
                 pk_format_converter_get_pixel_format(&mut converter, Some(&mut pixel_format)),
-                WMP_errSuccess
+                Ok(())
             );
             assert!(is_equal_guid(&pixel_format, &GUID_PKPixelFormat32bppBGRA));
 
@@ -2299,13 +2353,13 @@ mod tests {
                     &mut converter,
                     Some(&mut pixel_format)
                 ),
-                WMP_errSuccess
+                Ok(())
             );
             assert!(is_equal_guid(&pixel_format, &GUID_PKPixelFormat24bppRGB));
 
             assert_eq!(
                 pk_format_converter_get_size(&mut converter, Some(&mut width), Some(&mut height)),
-                WMP_errSuccess
+                Ok(())
             );
             assert_eq!((width, height), (640, 480));
 
@@ -2315,26 +2369,47 @@ mod tests {
                     Some(&mut res_x),
                     Some(&mut res_y),
                 ),
-                WMP_errSuccess
+                Ok(())
             );
             assert_eq!((res_x, res_y), (72.0, 96.0));
 
             assert_eq!(
-                pk_format_converter_copy(
-                    &mut converter,
-                    Some(&rect),
-                    std::slice::from_mut(&mut byte),
-                    7,
-                ),
-                WMP_errSuccess
+                pk_format_converter_copy(&mut converter, Some(&rect), &mut bytes, 7,),
+                Ok(())
             );
-            assert_eq!(byte, 8);
+            assert_eq!(bytes[0], 8);
             assert_eq!(PFC_COPY_CALLS.load(Ordering::SeqCst), 1);
             assert_eq!(PFC_CONVERT_CALLS.load(Ordering::SeqCst), 1);
 
             assert_eq!(
-                pk_format_converter_convert(&mut converter, &rect, &mut byte, 7),
-                WMP_errSuccess
+                pk_format_converter_convert(&mut converter, &rect, bytes.as_mut_ptr(), 7),
+                Ok(())
+            );
+        }
+    }
+
+    #[test]
+    fn encode_glue_entry_points_reject_null_converter_or_rect() {
+        let mut encoder = tagPKImageEncode::default();
+        let mut converter = tagPKFormatConverter::default();
+        let mut rect = tagPKRect::default();
+
+        unsafe {
+            assert_eq!(
+                pk_image_encode_write_source(&mut encoder, std::ptr::null_mut(), &mut rect),
+                Err(crate::WmpError::InvalidParameter)
+            );
+            assert_eq!(
+                pk_image_encode_write_source(&mut encoder, &mut converter, std::ptr::null_mut()),
+                Err(crate::WmpError::InvalidParameter)
+            );
+            assert_eq!(
+                pk_image_encode_transcode(&mut encoder, std::ptr::null_mut(), &mut rect),
+                Err(crate::WmpError::InvalidParameter)
+            );
+            assert_eq!(
+                pk_image_encode_transcode(&mut encoder, &mut converter, std::ptr::null_mut()),
+                Err(crate::WmpError::InvalidParameter)
             );
         }
     }
@@ -2347,7 +2422,7 @@ mod tests {
         unsafe {
             let mut stream = create_ws_memory_owned(Some(&mut backing));
             let set_pos = stream.SetPos.expect("SetPos callback is present");
-            assert_eq!(set_pos(&mut *stream, 5), WMP_errSuccess);
+            assert_eq!(set_pos(&mut *stream, 5), Ok(()));
 
             let mut encoder = pk_image_encode_create_owned();
             assert!(encoder.Initialize.is_some());
@@ -2368,10 +2443,7 @@ mod tests {
 
             let stream_ptr = NonNull::from(&mut *stream);
             let initialize = encoder.Initialize.expect("Initialize callback is present");
-            assert_eq!(
-                initialize(&mut *encoder, &mut *stream, None, 0),
-                WMP_errSuccess
-            );
+            assert_eq!(initialize(&mut *encoder, &mut *stream, None, 0), Ok(()));
             assert_eq!(encoder.pStream, Some(stream_ptr));
             assert_eq!(encoder.offStart, 5);
             assert!(is_equal_guid(
@@ -2387,7 +2459,7 @@ mod tests {
                 .expect("SetPixelFormat callback is present");
             assert_eq!(
                 set_pixel_format(&mut *encoder, GUID_PKPixelFormat24bppRGB),
-                WMP_errSuccess
+                Ok(())
             );
             assert!(is_equal_guid(
                 &encoder.guidPixFormat,
@@ -2395,65 +2467,69 @@ mod tests {
             ));
 
             let set_size = encoder.SetSize.expect("SetSize callback is present");
-            assert_eq!(set_size(&mut *encoder, -1, 240), WMP_errSuccess);
-            assert_eq!(encoder.uWidth, u32::MAX);
+            assert_eq!(
+                set_size(&mut *encoder, -1, 240),
+                Err(crate::WmpError::InvalidParameter)
+            );
+            assert_eq!(set_size(&mut *encoder, 320, 240), Ok(()));
+            assert_eq!(encoder.uWidth, 320);
             assert_eq!(encoder.uHeight, 240);
 
             let set_resolution = encoder
                 .SetResolution
                 .expect("SetResolution callback is present");
-            assert_eq!(set_resolution(&mut *encoder, 72.0, 144.0), WMP_errSuccess);
+            assert_eq!(set_resolution(&mut *encoder, 72.0, 144.0), Ok(()));
             assert_eq!(encoder.fResX, 72.0);
             assert_eq!(encoder.fResY, 144.0);
 
             let terminate = encoder.Terminate.expect("Terminate callback is present");
-            assert_eq!(terminate(&mut *encoder), WMP_errSuccess);
+            assert_eq!(terminate(&mut *encoder), Ok(()));
             let set_color_context = encoder
                 .SetColorContext
                 .expect("SetColorContext callback is present");
             assert_eq!(
                 set_color_context(&mut *encoder, Some(std::slice::from_ref(&pixel))),
-                WMP_errNotYetImplemented
+                Err(crate::WmpError::NotYetImplemented)
             );
             let set_descriptive_metadata = encoder
                 .SetDescriptiveMetadata
                 .expect("SetDescriptiveMetadata callback is present");
             assert_eq!(
                 set_descriptive_metadata(&mut *encoder, None),
-                WMP_errNotYetImplemented
+                Err(crate::WmpError::NotYetImplemented)
             );
             let write_pixels = encoder
                 .WritePixels
                 .expect("WritePixels callback is present");
             assert_eq!(
                 write_pixels(&mut *encoder, 1, std::slice::from_ref(&pixel), 1),
-                WMP_errAbstractMethod
+                Err(crate::WmpError::AbstractMethod)
             );
             let write_pixels_banded_begin = encoder
                 .WritePixelsBandedBegin
                 .expect("WritePixelsBandedBegin callback is present");
             assert_eq!(
                 write_pixels_banded_begin(&mut *encoder, Some(&mut *stream)),
-                WMP_errAbstractMethod
+                Err(crate::WmpError::AbstractMethod)
             );
             let write_pixels_banded = encoder
                 .WritePixelsBanded
                 .expect("WritePixelsBanded callback is present");
             assert_eq!(
                 write_pixels_banded(&mut *encoder, 1, &mut pixel, 1, 1),
-                WMP_errAbstractMethod
+                Err(crate::WmpError::AbstractMethod)
             );
             let write_pixels_banded_end = encoder
                 .WritePixelsBandedEnd
                 .expect("WritePixelsBandedEnd callback is present");
             assert_eq!(
                 write_pixels_banded_end(&mut *encoder),
-                WMP_errAbstractMethod
+                Err(crate::WmpError::AbstractMethod)
             );
             let create_new_frame = encoder
                 .CreateNewFrame
                 .expect("CreateNewFrame callback is present");
-            assert_eq!(create_new_frame(&mut *encoder), WMP_errSuccess);
+            assert_eq!(create_new_frame(&mut *encoder), Ok(()));
 
             drop(encoder);
             drop(stream);
@@ -2473,7 +2549,7 @@ mod tests {
         unsafe {
             let mut stream = create_ws_memory_owned(Some(&mut backing));
             let set_pos = stream.SetPos.expect("SetPos callback is present");
-            assert_eq!(set_pos(&mut *stream, 3), WMP_errSuccess);
+            assert_eq!(set_pos(&mut *stream, 3), Ok(()));
 
             let mut decoder = pk_image_decode_create_owned();
             assert!(decoder.Initialize.is_some());
@@ -2493,7 +2569,7 @@ mod tests {
 
             let stream_ptr = NonNull::from(&mut *stream);
             let initialize = decoder.Initialize.expect("Initialize callback is present");
-            assert_eq!(initialize(&mut *decoder, &mut *stream), WMP_errSuccess);
+            assert_eq!(initialize(&mut *decoder, &mut *stream), Ok(()));
             assert_eq!(decoder.pStream, Some(stream_ptr));
             assert_eq!(decoder.offStart, 3);
             assert_eq!(decoder.fResX, 96.0);
@@ -2506,14 +2582,14 @@ mod tests {
                 .expect("GetPixelFormat callback is present");
             assert_eq!(
                 get_pixel_format(&mut *decoder, Some(&mut pixel_format)),
-                WMP_errSuccess
+                Ok(())
             );
             assert!(is_equal_guid(&pixel_format, &GUID_PKPixelFormatDontCare));
 
             let get_size = decoder.GetSize.expect("GetSize callback is present");
             assert_eq!(
                 get_size(&mut *decoder, Some(&mut width), Some(&mut height)),
-                WMP_errSuccess
+                Ok(())
             );
             assert_eq!((width, height), (320, 240));
 
@@ -2522,7 +2598,7 @@ mod tests {
                 .expect("GetResolution callback is present");
             assert_eq!(
                 get_resolution(&mut *decoder, Some(&mut res_x), Some(&mut res_y)),
-                WMP_errSuccess
+                Ok(())
             );
             assert_eq!((res_x, res_y), (96.0, 96.0));
 
@@ -2531,7 +2607,7 @@ mod tests {
                 .expect("GetFrameCount callback is present");
             assert_eq!(
                 get_frame_count(&mut *decoder, Some(&mut frame_count)),
-                WMP_errSuccess
+                Ok(())
             );
             assert_eq!(frame_count, 1);
 
@@ -2540,21 +2616,24 @@ mod tests {
                 .expect("GetColorContext callback is present");
             assert_eq!(
                 get_color_context(&mut *decoder, None, None),
-                WMP_errNotYetImplemented
+                Err(crate::WmpError::NotYetImplemented)
             );
             let get_descriptive_metadata = decoder
                 .GetDescriptiveMetadata
                 .expect("GetDescriptiveMetadata callback is present");
             assert_eq!(
                 get_descriptive_metadata(&mut *decoder, None),
-                WMP_errNotYetImplemented
+                Err(crate::WmpError::NotYetImplemented)
             );
             let copy = decoder.Copy.expect("Copy callback is present");
-            assert_eq!(copy(&mut *decoder, None, &mut [], 0), WMP_errAbstractMethod);
+            assert_eq!(
+                copy(&mut *decoder, None, &mut [], 0),
+                Err(crate::WmpError::AbstractMethod)
+            );
             let select_frame = decoder
                 .SelectFrame
                 .expect("SelectFrame callback is present");
-            assert_eq!(select_frame(&mut *decoder, 7), WMP_errSuccess);
+            assert_eq!(select_frame(&mut *decoder, 7), Ok(()));
 
             drop(decoder);
             drop(stream);
@@ -2567,7 +2646,7 @@ mod tests {
         let mut info: *const tagPKIIDInfo = std::ptr::null();
 
         unsafe {
-            assert_eq!(get_iid_info(Some(ext), Some(&mut info)), WMP_errSuccess);
+            assert_eq!(get_iid_info(Some(ext), Some(&mut info)), Ok(()));
             assert!(!info.is_null());
             assert_eq!((*info).pIIDEnc, IID_PKImageWmpEncode);
             assert_eq!((*info).pIIDDec, IID_PKImageWmpDecode);
@@ -2581,16 +2660,10 @@ mod tests {
         let mut iid: *const PkIid = std::ptr::null();
 
         unsafe {
-            assert_eq!(
-                get_image_encode_iid(Some(wdp), Some(&mut iid)),
-                WMP_errSuccess
-            );
+            assert_eq!(get_image_encode_iid(Some(wdp), Some(&mut iid)), Ok(()));
             assert_eq!(*iid, IID_PKImageUnsupported);
 
-            assert_eq!(
-                get_image_decode_iid(Some(hdp), Some(&mut iid)),
-                WMP_errSuccess
-            );
+            assert_eq!(get_image_decode_iid(Some(hdp), Some(&mut iid)), Ok(()));
             assert_eq!(*iid, IID_PKImageWmpDecode);
         }
     }
@@ -2604,12 +2677,12 @@ mod tests {
         unsafe {
             assert_eq!(
                 get_iid_info(Some(ext), Some(&mut info)),
-                WMP_errUnsupportedFormat
+                Err(crate::WmpError::UnsupportedFormat)
             );
             assert!(info.is_null());
             assert_eq!(
                 get_image_decode_iid(Some(ext), Some(&mut iid)),
-                WMP_errUnsupportedFormat
+                Err(crate::WmpError::UnsupportedFormat)
             );
         }
     }
@@ -2630,10 +2703,7 @@ mod tests {
         };
 
         unsafe {
-            assert_eq!(
-                pixel_format_lookup(&mut info, LOOKUP_FORWARD),
-                WMP_errSuccess
-            );
+            assert_eq!(pixel_format_lookup(&mut info, LOOKUP_FORWARD), Ok(()));
             assert_eq!(info.pGUIDPixFmt, Some(GUID_PKPixelFormat24bppBGR));
             assert_eq!(info.cChannel, 3);
             assert_eq!(info.cfColorFormat, ColorFormat::Rgb);
@@ -2674,7 +2744,7 @@ mod tests {
         unsafe {
             assert_eq!(
                 pixel_format_lookup(&mut black_white, LOOKUP_BACKWARD_TIF),
-                WMP_errSuccess
+                Ok(())
             );
             assert_eq!(black_white.pGUIDPixFmt, Some(GUID_PKPixelFormatBlackWhite));
             assert_eq!(
@@ -2684,7 +2754,7 @@ mod tests {
 
             assert_eq!(
                 pixel_format_lookup(&mut premul, LOOKUP_BACKWARD_TIF),
-                WMP_errSuccess
+                Ok(())
             );
             assert_eq!(premul.pGUIDPixFmt, Some(GUID_PKPixelFormat32bppPBGRA));
             assert_eq!(
@@ -2714,7 +2784,7 @@ mod tests {
         unsafe {
             assert_eq!(
                 pixel_format_lookup(&mut unsupported, LOOKUP_BACKWARD_TIF),
-                WMP_errUnsupportedFormat
+                Err(crate::WmpError::UnsupportedFormat)
             );
             assert!(is_equal_guid(
                 get_pixel_format_from_hash(0x0d).expect("hash 0x0d maps to a known pixel format"),
@@ -2725,6 +2795,36 @@ mod tests {
                 &GUID_PKPixelFormatBlackWhite
             ));
             assert!(get_pixel_format_from_hash(0xfe).is_none());
+        }
+    }
+
+    #[test]
+    fn decoder_from_file_returns_err_for_truncated_jxr_inputs() {
+        let cases: &[&[u8]] = &[
+            b"",
+            b"I",
+            b"II",
+            b"II\xbc",
+            b"II\xbc\x01",
+            b"II\xbc\x01\x08",
+        ];
+
+        for (idx, input) in cases.iter().enumerate() {
+            let path = std::env::temp_dir().join(format!(
+                "jpegxr-pure-rs-truncated-decoder-{}-{}.jxr",
+                std::process::id(),
+                idx
+            ));
+            std::fs::write(&path, input).expect("temporary truncated input should be written");
+
+            unsafe {
+                assert!(
+                    pk_codec_factory_create_decoder_from_file(Some(path.as_path())).is_err(),
+                    "truncated case {idx} unexpectedly decoded"
+                );
+            }
+
+            let _ = std::fs::remove_file(path);
         }
     }
 }

@@ -31,7 +31,7 @@ use crate::image::sys::windowsmediaphoto::{
     BitstreamFormat, Overlap, Subband, WMPStream,
 };
 use crate::jxrgluelib::jxrglue::{BitDepth, ColorFormat};
-use crate::IcErr;
+use crate::WmpError;
 
 pub const LOG_MAX_TILES: u32 = 12;
 pub const MAX_TILES: u32 = 1 << LOG_MAX_TILES;
@@ -100,7 +100,7 @@ pub unsafe fn write_packet_header(p_io: *mut tagBitIOInfo, pt_packet_type: u8, p
 pub unsafe fn write_tile_header_dc(
     sc: &mut CWMImageStrCodec,
     p_io: *mut tagBitIOInfo,
-) -> Result<(), IcErr> {
+) -> Result<(), WmpError> {
     let codecs = [
         Some(sc as *mut CWMImageStrCodec),
         sc.m_pNextSC.map(NonNull::as_ptr),
@@ -116,7 +116,7 @@ pub unsafe fn write_tile_header_dc(
                 .as_deref_mut()
                 .and_then(|tiles| tiles.get_mut((*p_sc).cTileColumn))
             else {
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             };
             let p_tile = tile as *mut CWMITile;
 
@@ -132,7 +132,7 @@ pub unsafe fn write_tile_header_dc(
                         .as_deref_mut()
                         .and_then(|tiles| tiles.get_mut(i_tile as usize))
                     else {
-                        return Err(IcErr::Error);
+                        return Err(WmpError::Fail);
                     };
                     if allocate_quantizer(
                         &mut tile.pQuantizerDC,
@@ -143,7 +143,7 @@ pub unsafe fn write_tile_header_dc(
                     )
                     .is_err()
                     {
-                        return Err(IcErr::Error);
+                        return Err(WmpError::Fail);
                     }
                 }
             }
@@ -153,7 +153,7 @@ pub unsafe fn write_tile_header_dc(
                     .wrapping_mul(1_103_515_245)
                     .wrapping_add(12_345);
                 let Some(quantizer) = (*p_tile).pQuantizerDC[i] else {
-                    return Err(IcErr::Error);
+                    return Err(WmpError::Fail);
                 };
                 (*quantizer.as_ptr()).iIndex = (((qp_random_state >> 16) & 0x2f) + 1) as u8;
             }
@@ -169,7 +169,7 @@ pub unsafe fn write_tile_header_dc(
 
             for i in 0..(*p_sc).m_param.cNumChannels {
                 let Some(quantizer) = (*p_tile).pQuantizerDC[i] else {
-                    return Err(IcErr::Error);
+                    return Err(WmpError::Fail);
                 };
                 (*quantizer.as_ptr()).iOffset = (*quantizer.as_ptr()).iQP >> 1;
             }
@@ -191,7 +191,7 @@ pub unsafe fn write_tile_header_dc(
 pub unsafe fn write_tile_header_lp(
     sc: &mut CWMImageStrCodec,
     p_io: *mut tagBitIOInfo,
-) -> Result<(), IcErr> {
+) -> Result<(), WmpError> {
     let codecs = [
         Some(sc as *mut CWMImageStrCodec),
         sc.m_pNextSC.map(NonNull::as_ptr),
@@ -207,7 +207,7 @@ pub unsafe fn write_tile_header_lp(
                 .as_deref_mut()
                 .and_then(|tiles| tiles.get_mut((*p_sc).cTileColumn))
             else {
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             };
             let p_tile = tile as *mut CWMITile;
 
@@ -245,7 +245,7 @@ pub unsafe fn write_tile_header_lp(
             )
             .is_err()
             {
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             }
 
             if (*p_tile).bUseDC == 1 {
@@ -266,7 +266,7 @@ pub unsafe fn write_tile_header_lp(
                             .wrapping_mul(1_103_515_245)
                             .wrapping_add(12_345);
                         let Some(quantizer) = (*p_tile).pQuantizerLP[j] else {
-                            return Err(IcErr::Error);
+                            return Err(WmpError::Fail);
                         };
                         (*quantizer.as_ptr().add(i as usize)).iIndex =
                             (((qp_random_state >> 16) & 0xfe) + 1) as u8;
@@ -298,7 +298,7 @@ pub unsafe fn write_tile_header_lp(
 pub unsafe fn write_tile_header_hp(
     sc: &mut CWMImageStrCodec,
     p_io: *mut tagBitIOInfo,
-) -> Result<(), IcErr> {
+) -> Result<(), WmpError> {
     let codecs = [
         Some(sc as *mut CWMImageStrCodec),
         sc.m_pNextSC.map(NonNull::as_ptr),
@@ -317,7 +317,7 @@ pub unsafe fn write_tile_header_hp(
                 .as_deref_mut()
                 .and_then(|tiles| tiles.get_mut((*p_sc).cTileColumn))
             else {
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             };
             let p_tile = tile as *mut CWMITile;
 
@@ -356,7 +356,7 @@ pub unsafe fn write_tile_header_hp(
             )
             .is_err()
             {
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             }
 
             if (*p_tile).bUseLP == 1 {
@@ -376,7 +376,7 @@ pub unsafe fn write_tile_header_hp(
                             .wrapping_mul(1_103_515_245)
                             .wrapping_add(12_345);
                         let Some(quantizer) = (*p_tile).pQuantizerHP[j] else {
-                            return Err(IcErr::Error);
+                            return Err(WmpError::Fail);
                         };
                         (*quantizer.as_ptr().add(i as usize)).iIndex =
                             (((qp_random_state >> 16) & 0xfe) + 1) as u8;
@@ -405,13 +405,13 @@ pub unsafe fn write_tile_header_hp(
 }
 
 /// Original function: `encodeMB` at `original/jxrlib/image/encode/strenc.c:212`.
-pub unsafe fn encode_mb(sc: &mut CWMImageStrCodec, iMBX: i32, iMBY: i32) -> Result<(), IcErr> {
+pub unsafe fn encode_mb(sc: &mut CWMImageStrCodec, iMBX: i32, iMBY: i32) -> Result<(), WmpError> {
     let p_context = {
         let Some(contexts) = sc.pCodingContextMemory.as_deref_mut() else {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         let Some(context) = contexts.get_mut(sc.cTileColumn) else {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         context as *mut CCodingContext
     };
@@ -462,18 +462,18 @@ pub unsafe fn encode_mb(sc: &mut CWMImageStrCodec, iMBX: i32, iMBY: i32) -> Resu
     }
 
     if encode_macroblock_dc(sc, &mut *p_context, iMBX, iMBY).is_err() {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
 
     if sc.WMISCP.sbSubband != Subband::DcOnly {
         if encode_macroblock_lowpass(sc, &mut *p_context, iMBX, iMBY).is_err() {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         }
     }
 
     if sc.WMISCP.sbSubband != Subband::DcOnly && sc.WMISCP.sbSubband != Subband::NoHighpass {
         if encode_macroblock_highpass(sc, &mut *p_context, iMBX, iMBY).is_err() {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         }
     }
 
@@ -484,35 +484,35 @@ pub unsafe fn encode_mb(sc: &mut CWMImageStrCodec, iMBX: i32, iMBY: i32) -> Resu
     {
         if sc.m_pNextSC.is_none() || sc.m_bSecondary != 0 {
             let Some(bit_io_base) = sc.m_ppBitIO else {
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             };
             let Some(pp_wstream) = sc.ppWStream.map(NonNull::as_ptr) else {
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             };
             let bit_ios = std::slice::from_raw_parts(bit_io_base.as_ptr(), sc.cNumBitIO);
             let streams = std::slice::from_raw_parts(pp_wstream, sc.cNumBitIO);
             let Some(index_table) = sc.pIndexTableMemory.as_deref_mut() else {
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             };
             let Some(index_table) = index_table.get_mut(..sc.cNumBitIO * (sc.cTileRow + 1)) else {
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             };
 
             for (k, (&p_io, &p_ws)) in bit_ios.iter().zip(streams.iter()).enumerate() {
                 let Some(p_io) = p_io else {
-                    return Err(IcErr::Error);
+                    return Err(WmpError::Fail);
                 };
                 let p_io = p_io.as_ptr();
                 let Some(p_ws) = p_ws else {
-                    return Err(IcErr::Error);
+                    return Err(WmpError::Fail);
                 };
                 let p_ws = p_ws.as_ptr();
                 fill_to_byte(p_io);
                 let mut l: usize = 0;
                 let Some(get_pos) = (*p_ws).GetPos else {
-                    return Err(IcErr::Error);
+                    return Err(WmpError::Fail);
                 };
-                get_pos(&mut *p_ws, &mut l);
+                get_pos(&mut *p_ws, &mut l)?;
                 index_table[sc.cNumBitIO.wrapping_mul(sc.cTileRow).wrapping_add(k)] =
                     l.wrapping_add(get_size_write(p_io) as usize);
             }
@@ -521,7 +521,7 @@ pub unsafe fn encode_mb(sc: &mut CWMImageStrCodec, iMBX: i32, iMBY: i32) -> Resu
         if iMBY + 1 != sc.cmbHeight as i32 {
             let context_count = sc.WMISCP.cNumOfSliceMinus1V as usize + 1;
             let Some(contexts) = sc.pCodingContextMemory.as_deref_mut() else {
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             };
             for context in contexts.iter_mut().take(context_count) {
                 reset_coding_context_enc(context);
@@ -533,7 +533,7 @@ pub unsafe fn encode_mb(sc: &mut CWMImageStrCodec, iMBX: i32, iMBY: i32) -> Resu
 }
 
 /// Original function: `processMacroblock` at `original/jxrlib/image/encode/strenc.c:284`.
-pub unsafe fn process_macroblock(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
+pub unsafe fn process_macroblock(sc: &mut CWMImageStrCodec) -> Result<(), WmpError> {
     let mut sc = sc;
     let top_or_left = sc.cColumn == 0 || sc.cRow == 0;
     let jend = sc.m_pNextSC.is_some() as usize;
@@ -631,7 +631,7 @@ pub unsafe fn forward_half(mut h_half: i32) -> i32 {
 }
 
 /// Original function: `StrIOEncInit` at `original/jxrlib/image/encode/strenc.c:421`.
-pub unsafe fn str_io_enc_init(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
+pub unsafe fn str_io_enc_init(sc: &mut CWMImageStrCodec) -> Result<(), WmpError> {
     sc.m_param.bIndexTable = !(sc.WMISCP.bfBitstreamFormat == BitstreamFormat::Spatial
         && sc
             .WMISCP
@@ -639,26 +639,27 @@ pub unsafe fn str_io_enc_init(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
             .wrapping_add(sc.WMISCP.cNumOfSliceMinus1V)
             == 0) as i32;
     if allocate_bit_io_info(sc).is_err() {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
 
     let Some(header_io) = sc.pIOHeader else {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     };
     let Some(p_wstream) = sc.WMISCP.pWStream.map(NonNull::as_ptr) else {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     };
-    attach_is_write(header_io.as_ptr(), p_wstream);
+    // Faithful to C `attachISWrite(pSC->pIOHeader, pSC->WMISCP.pWStream)` (bare call), discarded.
+    let _ = attach_is_write(header_io.as_ptr(), p_wstream);
 
     if sc.cNumBitIO > 0 {
         let mut streams = Vec::new();
         if streams.try_reserve_exact(sc.cNumBitIO).is_err() {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         }
         streams.resize(sc.cNumBitIO, None);
         let mut streams = streams.into_boxed_slice();
         let Some(streams_ptr) = NonNull::new(streams.as_mut_ptr()) else {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         sc.ppWStream = Some(streams_ptr);
         sc.cWStreamMemory = sc.cNumBitIO;
@@ -673,19 +674,19 @@ pub unsafe fn str_io_enc_init(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
             sc.cTempFileMemory = sc.cNumBitIO;
             let mut temp_file_names = Vec::new();
             if temp_file_names.try_reserve_exact(sc.cNumBitIO).is_err() {
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             }
             sc.ppTempFileNameMemory = Some(temp_file_names);
             let mut file_streams = Vec::new();
             if file_streams.try_reserve_exact(sc.cNumBitIO).is_err() {
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             }
             file_streams.resize_with(sc.cNumBitIO, || None);
             sc.ppWStreamFileMemory = Some(file_streams);
         } else {
             let mut list_streams = Vec::new();
             if list_streams.try_reserve_exact(sc.cNumBitIO).is_err() {
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             }
             list_streams.resize_with(sc.cNumBitIO, || None);
             sc.ppWStreamListMemory = Some(list_streams);
@@ -693,14 +694,14 @@ pub unsafe fn str_io_enc_init(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
 
         for i in 0..sc.cNumBitIO {
             let Some(pp_wstream) = sc.ppWStream.map(NonNull::as_ptr) else {
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             };
             if use_temp_files {
                 let temp_dir = std::env::temp_dir();
                 let mut filename = None;
                 for attempt in 0..1024 {
                     let path = temp_dir.join(format!(
-                        "jpegxr-translated-{}-{i}-{attempt}",
+                        "jpegxr-pure-rs-{}-{i}-{attempt}",
                         std::process::id()
                     ));
                     match std::fs::OpenOptions::new()
@@ -714,47 +715,48 @@ pub unsafe fn str_io_enc_init(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
                             break;
                         }
                         Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
-                        Err(_) => return Err(IcErr::Error),
+                        Err(_) => return Err(WmpError::Fail),
                     }
                 }
                 let Some(filename) = filename else {
-                    return Err(IcErr::Error);
+                    return Err(WmpError::Fail);
                 };
                 let Some(temp_file_names) = sc.ppTempFileNameMemory.as_mut() else {
-                    return Err(IcErr::Error);
+                    return Err(WmpError::Fail);
                 };
                 temp_file_names.push(filename);
                 let filename_path = temp_file_names.last().map(|filename| filename.as_path());
 
                 let Some(filename_path) = filename_path else {
-                    return Err(IcErr::Error);
+                    return Err(WmpError::Fail);
                 };
                 let Ok(mut stream) =
                     create_ws_file_owned(filename_path, WsFileMode::ReadWriteTruncate)
                 else {
-                    return Err(IcErr::Error);
+                    return Err(WmpError::Fail);
                 };
                 let stream_ptr = NonNull::from(stream.as_mut());
                 *pp_wstream.add(i) = Some(stream_ptr);
                 let Some(file_streams) = sc.ppWStreamFileMemory.as_mut() else {
-                    return Err(IcErr::Error);
+                    return Err(WmpError::Fail);
                 };
                 file_streams[i] = Some(stream);
             } else {
                 let Ok(mut stream) = create_ws_list_owned() else {
-                    return Err(IcErr::Error);
+                    return Err(WmpError::Fail);
                 };
                 let stream_ptr = NonNull::from(&mut stream.stream);
                 *pp_wstream.add(i) = Some(stream_ptr);
                 let Some(list_streams) = sc.ppWStreamListMemory.as_mut() else {
-                    return Err(IcErr::Error);
+                    return Err(WmpError::Fail);
                 };
                 list_streams[i] = Some(stream);
             }
             let Some(bit_io_base) = sc.m_ppBitIO else {
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             };
-            attach_is_write(
+            // Faithful to C `attachISWrite(pSC->m_ppBitIO[i], pSC->ppWStream[i])` (bare call), discarded.
+            let _ = attach_is_write(
                 (*bit_io_base.as_ptr().add(i))
                     .map_or(std::ptr::null_mut(), std::ptr::NonNull::as_ptr),
                 (*pp_wstream.add(i)).map_or(std::ptr::null_mut(), NonNull::as_ptr),
@@ -788,10 +790,10 @@ pub unsafe fn put_vlword_esc(pIO: *mut tagBitIOInfo, iEscape: i32, s: usize) {
 }
 
 /// Original function: `writeIndexTableNull` at `original/jxrlib/image/encode/strenc.c:534`.
-pub unsafe fn write_index_table_null(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
+pub unsafe fn write_index_table_null(sc: &mut CWMImageStrCodec) -> Result<(), WmpError> {
     if sc.cNumBitIO == 0 {
         let Some(header_io) = sc.pIOHeader else {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         let p_io = header_io.as_ptr();
         fill_to_byte(p_io);
@@ -806,10 +808,10 @@ pub unsafe fn write_index_table_null(sc: &mut CWMImageStrCodec) -> Result<(), Ic
 }
 
 /// Original function: `writeIndexTable` at `original/jxrlib/image/encode/strenc.c:553`.
-pub unsafe fn write_index_table(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
+pub unsafe fn write_index_table(sc: &mut CWMImageStrCodec) -> Result<(), WmpError> {
     if sc.cNumBitIO > 0 {
         let Some(header_io) = sc.pIOHeader else {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         let p_io = header_io.as_ptr();
         let mut i_size = [0usize; 4];
@@ -817,10 +819,10 @@ pub unsafe fn write_index_table(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> 
             .cNumBitIO
             .wrapping_mul(sc.WMISCP.cNumOfSliceMinus1H as usize + 1);
         let Some(index_table) = sc.pIndexTableMemory.as_deref_mut() else {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         let Some(index_table) = index_table.get_mut(..i_entry) else {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
 
         put_bit16(p_io, 1, 16);
@@ -865,8 +867,7 @@ pub unsafe fn write_index_table(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> 
             };
             let mut l = 0usize;
             while l < loop_count {
-                // C discards this return (faithful to writeIndexTable / writeIS_L1)
-                let _ = write_is(p_io);
+                write_is(p_io)?;
                 let packet_len = index_table[i];
                 put_vlword_esc(
                     p_io,
@@ -887,8 +888,7 @@ pub unsafe fn write_index_table(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> 
             }
         }
 
-        // C discards this return (faithful to writeIndexTable / writeIS_L1)
-        let _ = write_is(p_io);
+        write_is(p_io)?;
         put_vlword_esc(p_io, 0xff, 0);
         fill_to_byte(p_io);
     }
@@ -901,36 +901,43 @@ pub unsafe fn copy_to(
     pSrc: *mut WMPStream,
     pDst: *mut WMPStream,
     mut iBytes: usize,
-) -> Result<(), IcErr> {
+) -> Result<(), WmpError> {
     let mut pData = [0_u8; PACKETLENGTH];
+    let Some(pSrc) = NonNull::new(pSrc) else {
+        return Err(WmpError::Fail);
+    };
+    let Some(pDst) = NonNull::new(pDst) else {
+        return Err(WmpError::Fail);
+    };
+    let pSrc = pSrc.as_ptr();
+    let pDst = pDst.as_ptr();
     let Some(read) = (*pSrc).Read else {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     };
     let Some(write) = (*pDst).Write else {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     };
 
     if iBytes <= MINIMUM_PACKET_LENGTH {
-        read(&mut *pSrc, &mut pData[..iBytes]);
         return Ok(());
     }
 
     while iBytes > PACKETLENGTH {
-        read(&mut *pSrc, &mut pData);
-        write(&mut *pDst, &pData);
+        read(&mut *pSrc, &mut pData)?;
+        write(&mut *pDst, &pData)?;
         iBytes -= PACKETLENGTH;
     }
-    read(&mut *pSrc, &mut pData[..iBytes]);
-    write(&mut *pDst, &pData[..iBytes]);
+    read(&mut *pSrc, &mut pData[..iBytes])?;
+    write(&mut *pDst, &pData[..iBytes])?;
 
     Ok(())
 }
 
 /// Original function: `StrIOEncTerm` at `original/jxrlib/image/encode/strenc.c:616`.
-pub unsafe fn str_io_enc_term(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
+pub unsafe fn str_io_enc_term(sc: &mut CWMImageStrCodec) -> Result<(), WmpError> {
     let pSC = sc as *mut CWMImageStrCodec;
     let Some(header_io) = (*pSC).pIOHeader else {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     };
     let pIO = header_io.as_ptr();
 
@@ -970,7 +977,7 @@ pub unsafe fn str_io_enc_term(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
             for j in 0..=(*pSC).WMISCP.cNumOfSliceMinus1H {
                 for i in 0..=(*pSC).WMISCP.cNumOfSliceMinus1V {
                     let Some(index_table) = (*pSC).pIndexTableMemory.as_deref() else {
-                        return Err(IcErr::Error);
+                        return Err(WmpError::Fail);
                     };
                     let index =
                         j as usize * ((*pSC).WMISCP.cNumOfSliceMinus1V as usize + 1) + i as usize;
@@ -984,7 +991,7 @@ pub unsafe fn str_io_enc_term(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
             for j in 0..=(*pSC).WMISCP.cNumOfSliceMinus1H {
                 for i in 0..=(*pSC).WMISCP.cNumOfSliceMinus1V {
                     let Some(index_table) = (*pSC).pIndexTableMemory.as_deref() else {
-                        return Err(IcErr::Error);
+                        return Err(WmpError::Fail);
                     };
                     let base = (j as usize * ((*pSC).WMISCP.cNumOfSliceMinus1V as usize + 1)
                         + i as usize)
@@ -1003,30 +1010,29 @@ pub unsafe fn str_io_enc_term(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
         }
     }
 
-    // C discards this return (faithful to StrIOEncTerm / writeIndexTable)
-    let _ = write_index_table(sc);
+    write_index_table(sc)?;
 
-    detach_is_write(pIO);
+    detach_is_write(pIO)?;
 
     if (*pSC).cNumBitIO > 0 {
         let Some(bit_io_base) = (*pSC).m_ppBitIO else {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         let Some(pDst) = (*pSC).WMISCP.pWStream.map(NonNull::as_ptr) else {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         let Some(index_table) = (*pSC).pIndexTableMemory.as_deref() else {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         let Some(pp_wstream) = (*pSC).ppWStream.map(NonNull::as_ptr) else {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
 
         for i in 0..(*pSC).cNumBitIO {
             detach_is_write(
                 (*bit_io_base.as_ptr().add(i))
                     .map_or(std::ptr::null_mut(), std::ptr::NonNull::as_ptr),
-            );
+            )?;
         }
 
         if let Some(streams) = (*pSC).ppWStreamMemory.as_mut() {
@@ -1035,9 +1041,9 @@ pub unsafe fn str_io_enc_term(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
                     continue;
                 };
                 let Some(set_pos) = (*stream.as_ptr()).SetPos else {
-                    return Err(IcErr::Error);
+                    return Err(WmpError::Fail);
                 };
-                set_pos(&mut *stream.as_ptr(), 0);
+                set_pos(&mut *stream.as_ptr(), 0)?;
             }
         } else {
             for i in 0..(*pSC).cNumBitIO {
@@ -1045,9 +1051,9 @@ pub unsafe fn str_io_enc_term(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
                     continue;
                 };
                 let Some(set_pos) = (*stream.as_ptr()).SetPos else {
-                    return Err(IcErr::Error);
+                    return Err(WmpError::Fail);
                 };
-                set_pos(&mut *stream.as_ptr(), 0);
+                set_pos(&mut *stream.as_ptr(), 0)?;
             }
         }
 
@@ -1063,60 +1069,54 @@ pub unsafe fn str_io_enc_term(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
             for _i in 0..=(*pSC).WMISCP.cNumOfSliceMinus1H as usize {
                 for j in 0..=(*pSC).WMISCP.cNumOfSliceMinus1V as usize {
                     if (*pSC).WMISCP.bfBitstreamFormat == BitstreamFormat::Spatial {
-                        // C discards this return (faithful to StrIOEncTerm / copyTo)
-                        let _ = copy_to(
+                        copy_to(
                             (*pp_wstream.add(j)).map_or(std::ptr::null_mut(), NonNull::as_ptr),
                             pDst,
                             index_table[k],
-                        );
+                        )?;
                         k += 1;
                     } else if (*pSC).WMISCP.bProgressiveMode == 0 {
-                        // C discards this return (faithful to StrIOEncTerm / copyTo)
-                        let _ = copy_to(
+                        copy_to(
                             (*pp_wstream.add(j * (*pSC).cSB as usize))
                                 .map_or(std::ptr::null_mut(), NonNull::as_ptr),
                             pDst,
                             index_table[k],
-                        );
+                        )?;
                         k += 1;
                         if (*pSC).cSB > 1 {
-                            // C discards this return (faithful to StrIOEncTerm / copyTo)
-                            let _ = copy_to(
+                            copy_to(
                                 (*pp_wstream.add(j * (*pSC).cSB as usize + 1))
                                     .map_or(std::ptr::null_mut(), NonNull::as_ptr),
                                 pDst,
                                 index_table[k],
-                            );
+                            )?;
                             k += 1;
                         }
                         if (*pSC).cSB > 2 {
-                            // C discards this return (faithful to StrIOEncTerm / copyTo)
-                            let _ = copy_to(
+                            copy_to(
                                 (*pp_wstream.add(j * (*pSC).cSB as usize + 2))
                                     .map_or(std::ptr::null_mut(), NonNull::as_ptr),
                                 pDst,
                                 index_table[k],
-                            );
+                            )?;
                             k += 1;
                         }
                         if (*pSC).cSB > 3 {
-                            // C discards this return (faithful to StrIOEncTerm / copyTo)
-                            let _ = copy_to(
+                            copy_to(
                                 (*pp_wstream.add(j * (*pSC).cSB as usize + 3))
                                     .map_or(std::ptr::null_mut(), NonNull::as_ptr),
                                 pDst,
                                 index_table[k],
-                            );
+                            )?;
                             k += 1;
                         }
                     } else {
-                        // C discards this return (faithful to StrIOEncTerm / copyTo)
-                        let _ = copy_to(
+                        copy_to(
                             (*pp_wstream.add(j * (*pSC).cSB as usize + l))
                                 .map_or(std::ptr::null_mut(), NonNull::as_ptr),
                             pDst,
                             index_table[k],
-                        );
+                        )?;
                         k += (*pSC).cSB as usize;
                     }
                 }
@@ -1129,7 +1129,7 @@ pub unsafe fn str_io_enc_term(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
             .wrapping_mul((*pSC).WMISCP.cChannel)
             >= MAX_MEMORY_SIZE_IN_WORDS
         {
-            let mut cleanup_result: Result<(), IcErr> = Ok(());
+            let mut cleanup_result: Result<(), WmpError> = Ok(());
             if let (Some(file_streams), Some(temp_file_names)) = (
                 (*pSC).ppWStreamFileMemory.as_mut(),
                 (*pSC).ppTempFileNameMemory.as_ref(),
@@ -1138,12 +1138,12 @@ pub unsafe fn str_io_enc_term(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
                     if let Some(stream) = file_streams[i].take() {
                         drop(stream);
                         if std::fs::remove_file(&temp_file_names[i]).is_err() {
-                            cleanup_result = Err(IcErr::Error);
+                            cleanup_result = Err(WmpError::Fail);
                         }
                     }
                 }
             } else {
-                cleanup_result = Err(IcErr::Error);
+                cleanup_result = Err(WmpError::Fail);
             }
 
             (*pSC).ppTempFileNameMemory = None;
@@ -1175,12 +1175,12 @@ pub unsafe fn str_io_enc_term(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
 }
 
 /// Original function: `WriteImagePlaneHeader` at `original/jxrlib/image/encode/strenc.c:748`.
-pub unsafe fn write_image_plane_header(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
+pub unsafe fn write_image_plane_header(sc: &mut CWMImageStrCodec) -> Result<(), WmpError> {
     let pSC = sc as *mut CWMImageStrCodec;
     let p_ii = std::ptr::addr_of_mut!((*pSC).WMII);
     let p_scp = std::ptr::addr_of_mut!((*pSC).WMISCP);
     let Some(header_io) = (*pSC).pIOHeader else {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     };
     let p_io = header_io.as_ptr();
 
@@ -1236,7 +1236,7 @@ pub unsafe fn write_image_plane_header(sc: &mut CWMImageStrCodec) -> Result<(), 
             .as_deref_mut()
             .and_then(|tiles| tiles.get_mut(0))
         else {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         write_quantizer(
             tile.pQuantizerDC.as_mut_ptr(),
@@ -1273,7 +1273,7 @@ pub unsafe fn write_image_plane_header(sc: &mut CWMImageStrCodec) -> Result<(), 
                     .as_deref_mut()
                     .and_then(|tiles| tiles.get_mut(0))
                 else {
-                    return Err(IcErr::Error);
+                    return Err(WmpError::Fail);
                 };
                 write_quantizer(
                     tile.pQuantizerLP.as_mut_ptr(),
@@ -1311,7 +1311,7 @@ pub unsafe fn write_image_plane_header(sc: &mut CWMImageStrCodec) -> Result<(), 
                         .as_deref_mut()
                         .and_then(|tiles| tiles.get_mut(0))
                     else {
-                        return Err(IcErr::Error);
+                        return Err(WmpError::Fail);
                     };
                     write_quantizer(
                         tile.pQuantizerHP.as_mut_ptr(),
@@ -1330,13 +1330,13 @@ pub unsafe fn write_image_plane_header(sc: &mut CWMImageStrCodec) -> Result<(), 
 }
 
 /// Original function: `WriteWMIHeader` at `original/jxrlib/image/encode/strenc.c:827`.
-pub unsafe fn write_wmi_header(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
+pub unsafe fn write_wmi_header(sc: &mut CWMImageStrCodec) -> Result<(), WmpError> {
     let pSC = sc as *mut CWMImageStrCodec;
     let p_ii = std::ptr::addr_of_mut!((*pSC).WMII);
     let p_scp = std::ptr::addr_of_mut!((*pSC).WMISCP);
     let p_core_param = std::ptr::addr_of_mut!((*pSC).m_param);
     let Some(header_io) = (*pSC).pIOHeader else {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     };
     let p_io = header_io.as_ptr();
     let b_abbreviated_header: i32 =
@@ -1356,7 +1356,7 @@ pub unsafe fn write_wmi_header(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
 
     for byte in G_GDI_SIGNATURE {
         let Some(header_io) = (*pSC).pIOHeader else {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         put_bit16(header_io.as_ptr(), byte as u32, 8);
     }
@@ -1436,14 +1436,13 @@ pub unsafe fn write_wmi_header(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
     }
     fill_to_byte(p_io);
 
-    // C discards this return (faithful to WriteWMIHeader)
-    let _ = write_image_plane_header(sc);
+    write_image_plane_header(sc)?;
 
     Ok(())
 }
 
 /// Original function: `StrEncInit` at `original/jxrlib/image/encode/strenc.c:915`.
-pub unsafe fn str_enc_init(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
+pub unsafe fn str_enc_init(sc: &mut CWMImageStrCodec) -> Result<(), WmpError> {
     let pSC = sc as *mut CWMImageStrCodec;
     let cf = (*pSC).m_param.cfColorFormat;
     let cf_e = (*pSC).WMII.cfColorFormat;
@@ -1485,21 +1484,21 @@ pub unsafe fn str_enc_init(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
                 & 0xffff0000
                 != 0
             {
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             }
             if c_size >= 0x3fffffff {
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             }
         }
         let mut res_u = Vec::new();
         if res_u.try_reserve_exact(c_size).is_err() {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         }
         res_u.resize(c_size, 0);
 
         let mut res_v = Vec::new();
         if res_v.try_reserve_exact(c_size).is_err() {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         }
         res_v.resize(c_size, 0);
 
@@ -1516,7 +1515,7 @@ pub unsafe fn str_enc_init(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
     (*pSC).cTileRow = 0;
 
     if allocate_tile_info(&mut *pSC).is_err() {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
 
     if (*pSC).m_param.bTranscode == 0 {
@@ -1620,7 +1619,7 @@ pub unsafe fn str_enc_init(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
             .as_deref_mut()
             .and_then(|tiles| tiles.get_mut(0))
         else {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         if allocate_quantizer(
             &mut tile.pQuantizerDC,
@@ -1631,7 +1630,7 @@ pub unsafe fn str_enc_init(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
         )
         .is_err()
         {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         }
         set_uniform_quantizer(&mut *pSC, 0);
         for i in 0..(*pSC).m_param.cNumChannels {
@@ -1641,7 +1640,7 @@ pub unsafe fn str_enc_init(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
                 .and_then(|tiles| tiles.get_mut(0))
                 .and_then(|tile| tile.pQuantizerDC[i])
             else {
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             };
             if (*pSC).m_param.bTranscode != 0 {
                 (*quantizer.as_ptr()).iIndex = (*pSC).m_param.uiQPIndexDC[i];
@@ -1662,7 +1661,7 @@ pub unsafe fn str_enc_init(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
             .as_deref_mut()
             .and_then(|tiles| tiles.get_mut(0))
         else {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         format_quantizer(
             tile.pQuantizerDC.as_mut_ptr(),
@@ -1680,7 +1679,7 @@ pub unsafe fn str_enc_init(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
                 .and_then(|tiles| tiles.get_mut(0))
                 .and_then(|tile| tile.pQuantizerDC[i])
             else {
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             };
             (*quantizer.as_ptr()).iOffset = (*quantizer.as_ptr()).iQP >> 1;
         }
@@ -1693,7 +1692,7 @@ pub unsafe fn str_enc_init(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
                 .as_deref_mut()
                 .and_then(|tiles| tiles.get_mut(0))
             else {
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             };
             if allocate_quantizer(
                 &mut tile.pQuantizerLP,
@@ -1704,7 +1703,7 @@ pub unsafe fn str_enc_init(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
             )
             .is_err()
             {
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             }
             set_uniform_quantizer(&mut *pSC, 1);
             for i in 0..(*pSC).m_param.cNumChannels {
@@ -1714,7 +1713,7 @@ pub unsafe fn str_enc_init(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
                     .and_then(|tiles| tiles.get_mut(0))
                     .and_then(|tile| tile.pQuantizerLP[i])
                 else {
-                    return Err(IcErr::Error);
+                    return Err(WmpError::Fail);
                 };
                 if (*pSC).m_param.bTranscode != 0 {
                     (*quantizer.as_ptr()).iIndex = (*pSC).m_param.uiQPIndexLP[i];
@@ -1735,7 +1734,7 @@ pub unsafe fn str_enc_init(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
                 .as_deref_mut()
                 .and_then(|tiles| tiles.get_mut(0))
             else {
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             };
             format_quantizer(
                 tile.pQuantizerLP.as_mut_ptr(),
@@ -1754,7 +1753,7 @@ pub unsafe fn str_enc_init(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
                     .as_deref_mut()
                     .and_then(|tiles| tiles.get_mut(0))
                 else {
-                    return Err(IcErr::Error);
+                    return Err(WmpError::Fail);
                 };
                 if allocate_quantizer(
                     &mut tile.pQuantizerHP,
@@ -1765,7 +1764,7 @@ pub unsafe fn str_enc_init(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
                 )
                 .is_err()
                 {
-                    return Err(IcErr::Error);
+                    return Err(WmpError::Fail);
                 }
                 set_uniform_quantizer(&mut *pSC, 2);
                 for i in 0..(*pSC).m_param.cNumChannels {
@@ -1775,7 +1774,7 @@ pub unsafe fn str_enc_init(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
                         .and_then(|tiles| tiles.get_mut(0))
                         .and_then(|tile| tile.pQuantizerHP[i])
                     else {
-                        return Err(IcErr::Error);
+                        return Err(WmpError::Fail);
                     };
                     if (*pSC).m_param.bTranscode != 0 {
                         (*quantizer.as_ptr()).iIndex = (*pSC).m_param.uiQPIndexHP[i];
@@ -1796,7 +1795,7 @@ pub unsafe fn str_enc_init(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
                     .as_deref_mut()
                     .and_then(|tiles| tiles.get_mut(0))
                 else {
-                    return Err(IcErr::Error);
+                    return Err(WmpError::Fail);
                 };
                 format_quantizer(
                     tile.pQuantizerHP.as_mut_ptr(),
@@ -1811,7 +1810,7 @@ pub unsafe fn str_enc_init(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
     }
 
     if allocate_pred_info(&mut *pSC).is_err() {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
 
     if (*pSC).WMISCP.cNumOfSliceMinus1V >= MAX_TILES
@@ -1822,12 +1821,12 @@ pub unsafe fn str_enc_init(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
         )
         .is_err()
     {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
 
     if (*pSC).m_bSecondary != 0 {
         let Some(next_sc) = (*pSC).m_pNextSC.map(NonNull::as_ptr) else {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         (*pSC).pIOHeader = (*next_sc).pIOHeader;
         (*pSC).m_ppBitIO = (*next_sc).m_ppBitIO;
@@ -1842,26 +1841,24 @@ pub unsafe fn str_enc_init(sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
         (*pSC).cTempFileMemory = 0;
         (*pSC).pIndexTableMemory = None;
         (*pSC).cIndexTableMemory = 0;
-        // C discards this return (faithful to StrEncInit)
-        let _ = set_bit_io_pointers(&mut *pSC);
+        set_bit_io_pointers(&mut *pSC)?;
     } else {
-        // C discards these returns (faithful to StrEncInit)
-        let _ = str_io_enc_init(sc);
-        let _ = set_bit_io_pointers(&mut *pSC);
-        let _ = write_wmi_header(sc);
+        str_io_enc_init(sc)?;
+        set_bit_io_pointers(&mut *pSC)?;
+        write_wmi_header(sc)?;
     }
 
     Ok(())
 }
 
 /// Original function: `StrEncTerm` at `original/jxrlib/image/encode/strenc.c:1091`.
-pub unsafe fn str_enc_term(ctxSC: &mut CWMImageStrCodec) -> Result<(), IcErr> {
+pub unsafe fn str_enc_term(ctxSC: &mut CWMImageStrCodec) -> Result<(), WmpError> {
     let ctxSC = ctxSC as *mut CWMImageStrCodec;
     let codecs = [Some(ctxSC), (*ctxSC).m_pNextSC.map(NonNull::as_ptr)];
 
     for (j, pSC) in codecs.into_iter().flatten().enumerate() {
         if std::mem::size_of::<CWMImageStrCodec>() != (*pSC).cbStruct {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         }
 
         if (*pSC).m_bUVResolutionChange != 0 {
@@ -1881,8 +1878,7 @@ pub unsafe fn str_enc_term(ctxSC: &mut CWMImageStrCodec) -> Result<(), IcErr> {
         (*pSC).PredInfoPrevRow = [None; MAX_CHANNELS];
 
         if j == 0 {
-            // C discards this return (faithful to StrEncTerm)
-            let _ = str_io_enc_term(&mut *pSC);
+            str_io_enc_term(&mut *pSC)?;
         }
 
         (*pSC).pCodingContextMemory = None;
@@ -1961,7 +1957,7 @@ pub unsafe fn validate_tiling(tile: &mut [u32], mut cNumTile: u32, cNumMB: u32) 
 pub unsafe fn validate_args(
     pII: *mut tagCWMImageInfo,
     pSCP: *mut tagCWMIStrCodecParam,
-) -> Result<(), IcErr> {
+) -> Result<(), WmpError> {
     let mut b_too_narrow_tile: i32 = 0;
 
     if (*pII).cWidth > (1 << 28)
@@ -1970,7 +1966,7 @@ pub unsafe fn validate_args(
         || (*pII).cHeight == 0
     {
         println!("Unsurpported image size!");
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
 
     if ((*pSCP).cfColorFormat == ColorFormat::Yuv420
@@ -1981,7 +1977,7 @@ pub unsafe fn validate_args(
         println!(
             "Image width must be at least 2 MB wide for subsampled chroma and two levels of overlap!"
         );
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
 
     if (*pSCP).sbSubband == Subband::Isolated || (*pSCP).sbSubband >= Subband::Max {
@@ -1994,7 +1990,7 @@ pub unsafe fn validate_args(
             || (*pII).cLeadingPadding != 0)
     {
         println!("Unsupported BD_5 image format!");
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
     if (*pII).bdBitDepth == BitDepth::FiveSixFive
         && ((*pII).cfColorFormat != ColorFormat::Rgb
@@ -2002,7 +1998,7 @@ pub unsafe fn validate_args(
             || (*pII).cLeadingPadding != 0)
     {
         println!("Unsupported BD_565 image format!");
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
     if (*pII).bdBitDepth == BitDepth::Ten
         && ((*pII).cfColorFormat != ColorFormat::Rgb
@@ -2010,7 +2006,7 @@ pub unsafe fn validate_args(
             || (*pII).cLeadingPadding != 0)
     {
         println!("Unsupported BD_10 image format!");
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
 
     if ((*pII).bdBitDepth == BitDepth::Five
@@ -2026,7 +2022,7 @@ pub unsafe fn validate_args(
     if BitDepth::One == (*pII).bdBitDepth {
         if (*pII).cfColorFormat != ColorFormat::YOnly {
             println!("BD_1 image must be black-and white!");
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         }
         (*pSCP).cfColorFormat = ColorFormat::YOnly;
     }
@@ -2037,7 +2033,7 @@ pub unsafe fn validate_args(
 
     let Some(alpha_mode) = AlphaMode::from_u8((*pSCP).uAlphaMode) else {
         println!("Invalid alpha mode!");
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     };
 
     if matches!(alpha_mode, AlphaMode::Planar | AlphaMode::Only)
@@ -2048,7 +2044,7 @@ pub unsafe fn validate_args(
             || (*pII).bdBitDepth == BitDepth::One)
     {
         println!("Alpha is not supported for this pixel format!");
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
 
     if ((*pSCP).cfColorFormat == ColorFormat::Yuv420
@@ -2058,7 +2054,7 @@ pub unsafe fn validate_args(
             || (*pII).cfColorFormat == ColorFormat::Rgbe)
     {
         println!("Float or RGBE images must be encoded with YUV 444!");
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
 
     (*pSCP).cNumOfSliceMinus1V = validate_tiling(
@@ -2077,14 +2073,14 @@ pub unsafe fn validate_args(
             || (*pSCP).cfColorFormat == ColorFormat::Yuv422)
         && (*pSCP).olOverlap == Overlap::Two
     {
-        for i in 1..=(*pSCP).cNumOfSliceMinus1H as usize {
-            if ((*pSCP).uiTileY[i].wrapping_sub((*pSCP).uiTileY[i - 1]) as i32) < 2 {
+        for i in 1..=(*pSCP).cNumOfSliceMinus1V as usize {
+            if ((*pSCP).uiTileX[i].wrapping_sub((*pSCP).uiTileX[i - 1]) as i32) < 2 {
                 b_too_narrow_tile = 1;
                 break;
             }
         }
         if (((((*pII).cWidth as u32 + 15) >> 4)
-            .wrapping_sub((*pSCP).uiTileY[(*pSCP).cNumOfSliceMinus1H as usize])) as i32)
+            .wrapping_sub((*pSCP).uiTileX[(*pSCP).cNumOfSliceMinus1V as usize])) as i32)
             < 2
         {
             b_too_narrow_tile = 1;
@@ -2094,11 +2090,14 @@ pub unsafe fn validate_args(
         println!(
             "Tile width must be at least 2 MB wide for hard tiles, subsampled chroma, and two levels of overlap!"
         );
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
 
     if (*pSCP).cChannel > MAX_CHANNELS {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
+    }
+    if (*pII).cfColorFormat == ColorFormat::NComponent && (*pSCP).cChannel == 0 {
+        return Err(WmpError::Fail);
     }
 
     if ((*pII).cfColorFormat == ColorFormat::YOnly && (*pSCP).cfColorFormat != ColorFormat::YOnly)
@@ -2181,7 +2180,7 @@ pub unsafe fn image_str_enc_init(
     pII: *mut tagCWMImageInfo,
     pSCP: *mut tagCWMIStrCodecParam,
     pctxSC: &mut Option<Box<CWMImageStrCodec>>,
-) -> Result<(), IcErr> {
+) -> Result<(), WmpError> {
     static CB_CHANNELS: [usize; BitDepthLayout::Max as usize] = [2, 4];
 
     let cbChannel: usize;
@@ -2198,10 +2197,8 @@ pub unsafe fn image_str_enc_init(
     let b32bit = std::mem::size_of::<usize>() == 4;
     let mut next_sc_storage: Option<Box<CWMImageStrCodec>> = None;
 
-    let err: Result<(), IcErr>;
-
     if validate_args(pII, pSCP).is_err() {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
 
     *pctxSC = None;
@@ -2220,7 +2217,7 @@ pub unsafe fn image_str_enc_init(
     i = cbMacBlockStride + cbMacBlockChroma * ((*pSCP).cChannel - 1);
     if b32bit {
         if (((cMacBlock >> 15) * i) & 0xffff0000) != 0 {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         }
     }
     i *= cMacBlock * 2;
@@ -2229,7 +2226,7 @@ pub unsafe fn image_str_enc_init(
     let codec_words = cb.div_ceil(std::mem::size_of::<usize>());
     let mut codec_vec = Vec::new();
     if codec_vec.try_reserve_exact(codec_words).is_err() {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
     codec_vec.resize(codec_words, 0usize);
     let mut codec_memory = codec_vec.into_boxed_slice();
@@ -2250,7 +2247,7 @@ pub unsafe fn image_str_enc_init(
     }
 
     let Some(alpha_mode) = AlphaMode::from_u8((*pSCP).uAlphaMode) else {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     };
     (*pSC).m_param.cfColorFormat = (*pSCP).cfColorFormat;
     (*pSC).m_param.bAlphaChannel = (alpha_mode == AlphaMode::Only) as i32;
@@ -2280,10 +2277,7 @@ pub unsafe fn image_str_enc_init(
         .add(PACKETLENGTH * 2);
     (*pSC).pIOHeader = NonNull::new(pb.cast::<tagBitIOInfo>());
 
-    err = str_enc_init(&mut *pSC);
-    if err.is_err() {
-        return Err(IcErr::Error);
-    }
+    str_enc_init(&mut *pSC)?;
 
     if (*pSC).m_param.bAlphaChannel != 0 {
         cbMacBlockStride = cbChannel * 16 * 16;
@@ -2292,12 +2286,12 @@ pub unsafe fn image_str_enc_init(
         let next_codec_words = cb.div_ceil(std::mem::size_of::<usize>());
         next_sc_storage = Some(Box::<CWMImageStrCodec>::default());
         let Some(next_sc) = next_sc_storage.as_mut() else {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         let pNextSC = next_sc.as_mut();
         let mut next_codec_vec = Vec::new();
         if next_codec_vec.try_reserve_exact(next_codec_words).is_err() {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         }
         next_codec_vec.resize(next_codec_words, 0usize);
         let mut next_codec_memory = next_codec_vec.into_boxed_slice();
@@ -2322,11 +2316,9 @@ pub unsafe fn image_str_enc_init(
         (*pNextSC).m_pNextSC = NonNull::new(pSC);
         (*pNextSC).m_bSecondary = 1;
 
-        // C discards this return (faithful to ImageStrEncInit)
-        let _ = str_enc_init(pNextSC);
+        str_enc_init(pNextSC)?;
 
-        // C discards this return (faithful to ImageStrEncInit)
-        let _ = write_image_plane_header(pNextSC);
+        write_image_plane_header(pNextSC)?;
     }
 
     if let Some(mut next_sc) = next_sc_storage {
@@ -2335,8 +2327,7 @@ pub unsafe fn image_str_enc_init(
     } else {
         (*pSC).m_pNextSC = None;
     }
-    // C discards this return (faithful to ImageStrEncInit)
-    let _ = write_index_table_null(&mut *pSC);
+    write_index_table_null(&mut *pSC)?;
     str_enc_opt(&mut *pSC);
 
     if (*pSC).m_fMeasurePerf != 0 {
@@ -2350,18 +2341,18 @@ pub unsafe fn image_str_enc_init(
 pub unsafe fn image_str_enc_encode(
     ctxSC: *mut CWMImageStrCodec,
     pBI: *const tagCWMImageBufferInfo,
-) -> Result<(), IcErr> {
+) -> Result<(), WmpError> {
     let pSC = ctxSC;
     let pNextSC = (*pSC).m_pNextSC.map(NonNull::as_ptr);
     let Some(buffer_info) = NonNull::new(pBI as *mut tagCWMImageBufferInfo) else {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     };
     let ProcessLeft: ImageDataProc;
     let ProcessCenter: ImageDataProc;
     let ProcessRight: ImageDataProc;
 
     if std::mem::size_of::<CWMImageStrCodec>() != (*pSC).cbStruct {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
 
     if (*pSC).m_fMeasurePerf != 0 {
@@ -2377,26 +2368,26 @@ pub unsafe fn image_str_enc_encode(
 
     if 0 == (*pSC).cRow {
         let Some(process_left) = (*pSC).ProcessTopLeft else {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         let Some(process_center) = (*pSC).ProcessTop else {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         let Some(process_right) = (*pSC).ProcessTopRight else {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         ProcessLeft = process_left;
         ProcessCenter = process_center;
         ProcessRight = process_right;
     } else {
         let Some(process_left) = (*pSC).ProcessLeft else {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         let Some(process_center) = (*pSC).ProcessCenter else {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         let Some(process_right) = (*pSC).ProcessRight else {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         ProcessLeft = process_left;
         ProcessCenter = process_center;
@@ -2404,27 +2395,27 @@ pub unsafe fn image_str_enc_encode(
     }
 
     let Some(load) = (*pSC).Load else {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     };
     if load(&mut *pSC).is_err() {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
     if ProcessLeft(&mut *pSC).is_err() {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
     advance_mr_ptr(&mut *pSC);
 
     for column in 1..(*pSC).cmbWidth {
         (*pSC).cColumn = column;
         if ProcessCenter(&mut *pSC).is_err() {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         }
         advance_mr_ptr(&mut *pSC);
     }
     (*pSC).cColumn = (*pSC).cmbWidth;
 
     if ProcessRight(&mut *pSC).is_err() {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
     if (*pSC).cRow != 0 {
         advance_one_mb_row(&mut *pSC);
@@ -2440,14 +2431,14 @@ pub unsafe fn image_str_enc_encode(
 }
 
 /// Original function: `ImageStrEncTerm` at `original/jxrlib/image/encode/strenc.c:1561`.
-pub unsafe fn image_str_enc_term(mut ctxSC: Box<CWMImageStrCodec>) -> Result<(), IcErr> {
+pub unsafe fn image_str_enc_term(mut ctxSC: Box<CWMImageStrCodec>) -> Result<(), WmpError> {
     let pSC = ctxSC.as_mut() as *mut CWMImageStrCodec;
 
     if std::mem::size_of::<CWMImageStrCodec>() != (*pSC).cbStruct {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
     if (*pSC).cCodecMemory == 0 {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
 
     if (*pSC).m_fMeasurePerf != 0 {
@@ -2457,32 +2448,28 @@ pub unsafe fn image_str_enc_term(mut ctxSC: Box<CWMImageStrCodec>) -> Result<(),
     init_mr_ptr(&mut *pSC);
 
     let Some(process_bottom_left) = (*pSC).ProcessBottomLeft else {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     };
     let Some(process_bottom) = (*pSC).ProcessBottom else {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     };
     let Some(process_bottom_right) = (*pSC).ProcessBottomRight else {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     };
 
-    // C discards this return (faithful to ImageStrEncTerm)
     let _ = process_bottom_left(&mut *pSC);
     advance_mr_ptr(&mut *pSC);
 
     for column in 1..(*pSC).cmbWidth {
         (*pSC).cColumn = column;
-        // C discards this return (faithful to ImageStrEncTerm)
         let _ = process_bottom(&mut *pSC);
         advance_mr_ptr(&mut *pSC);
     }
     (*pSC).cColumn = (*pSC).cmbWidth;
 
-    // C discards this return (faithful to ImageStrEncTerm)
     let _ = process_bottom_right(&mut *pSC);
 
-    // C discards this return (faithful to ImageStrEncTerm)
-    let _ = str_enc_term(&mut *pSC);
+    str_enc_term(&mut *pSC)?;
 
     if (*pSC).m_fMeasurePerf != 0 {
         perf_timer_stop((*pSC).m_ptEncDecPerf.as_mut());
@@ -2679,7 +2666,7 @@ pub unsafe fn downsample_uv(sc: &mut CWMImageStrCodec) {
 }
 
 /// Original function: `padHorizontally` at `original/jxrlib/image/encode/strenc.c:1686`.
-pub unsafe fn pad_horizontally(sc: &mut CWMImageStrCodec) {
+pub unsafe fn pad_horizontally(sc: &mut CWMImageStrCodec) -> Result<(), WmpError> {
     if sc.WMII.cWidth != sc.cmbWidth * 16 {
         let cfExt = if sc.WMISCP.bYUVData != 0 {
             sc.m_param.cfColorFormat
@@ -2697,9 +2684,9 @@ pub unsafe fn pad_horizontally(sc: &mut CWMImageStrCodec) {
             cFullChannel = 1;
         }
 
-        debug_assert!(cFullChannel <= 16);
-
-        debug_assert!(sc.WMISCP.cChannel <= 16);
+        if cFullChannel > channels.len() || sc.WMISCP.cChannel > channels.len() {
+            return Err(WmpError::Fail);
+        }
         for (i_channel, channel) in channels.iter_mut().take(sc.WMISCP.cChannel).enumerate() {
             *channel = sc.p1MBbuffer[i_channel];
         }
@@ -2714,8 +2701,8 @@ pub unsafe fn pad_horizontally(sc: &mut CWMImageStrCodec) {
             for iColumn in iLast + 1..sc.cmbWidth * 16 {
                 let iPos = ((iColumn >> 4) << 8) + idx_cc[iRow][iColumn & 0xf] as usize;
                 for iChannel in 0..cFullChannel {
-                    let Some(channel) = channels[iChannel & 15] else {
-                        return;
+                    let Some(channel) = channels[iChannel] else {
+                        return Err(WmpError::Fail);
                     };
                     let channel = channel.as_ptr();
                     *channel.add(iPos) = *channel.add(iPosLast);
@@ -2731,7 +2718,7 @@ pub unsafe fn pad_horizontally(sc: &mut CWMImageStrCodec) {
                     let iPos = ((iColumn >> 3) << 7) + idx_cc[iRow][iColumn & 7] as usize;
                     for iChannel in 1..3 {
                         let Some(channel) = channels[iChannel] else {
-                            return;
+                            return Err(WmpError::Fail);
                         };
                         let channel = channel.as_ptr();
                         *channel.add(iPos) = *channel.add(iPosLast);
@@ -2746,7 +2733,7 @@ pub unsafe fn pad_horizontally(sc: &mut CWMImageStrCodec) {
                     let iPos = ((iColumn >> 3) << 6) + idx_cc_420[iRow][iColumn & 7] as usize;
                     for iChannel in 1..3 {
                         let Some(channel) = channels[iChannel] else {
-                            return;
+                            return Err(WmpError::Fail);
                         };
                         let channel = channel.as_ptr();
                         *channel.add(iPos) = *channel.add(iPosLast);
@@ -2755,10 +2742,11 @@ pub unsafe fn pad_horizontally(sc: &mut CWMImageStrCodec) {
             }
         }
     }
+    Ok(())
 }
 
 /// Original function: `inputMBRowAlpha` at `original/jxrlib/image/encode/strenc.c:1740`.
-pub unsafe fn input_mb_row_alpha(pSC: &mut CWMImageStrCodec) -> Result<(), IcErr> {
+pub unsafe fn input_mb_row_alpha(pSC: &mut CWMImageStrCodec) -> Result<(), WmpError> {
     let pSC = pSC as *mut CWMImageStrCodec;
     if (*pSC).m_bSecondary == 0 {
         let Some(next_sc) = (*pSC).m_pNextSC.map(NonNull::as_ptr) else {
@@ -2779,10 +2767,10 @@ pub unsafe fn input_mb_row_alpha(pSC: &mut CWMImageStrCodec) -> Result<(), IcErr
         let cRow = (*pSC).WMIBI.cLine;
         let cColumn = (*pSC).WMII.cWidth;
         let Some(mut src_row) = (*pSC).WMIBI.pv else {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         let Some(pA) = (*next_sc).p1MBbuffer[0] else {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         let pA = pA.as_ptr();
 
@@ -2849,13 +2837,13 @@ pub unsafe fn input_mb_row_alpha(pSC: &mut CWMImageStrCodec) -> Result<(), IcErr
                     pSrc = pSrc.add(cStride);
                 }
             } else {
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             }
 
             if iRow + 1 < cRow {
                 let Some(next_src_row) = NonNull::new(src_row.as_ptr().add((*pSC).WMIBI.cbStride))
                 else {
-                    return Err(IcErr::Error);
+                    return Err(WmpError::Fail);
                 };
                 src_row = next_src_row;
             }
@@ -2871,7 +2859,7 @@ pub unsafe fn input_mb_row_alpha(pSC: &mut CWMImageStrCodec) -> Result<(), IcErr
 }
 
 /// Original function: `inputMBRow` at `original/jxrlib/image/encode/strenc.c:1815`.
-pub unsafe fn input_mb_row(pSC: &mut CWMImageStrCodec) -> Result<(), IcErr> {
+pub unsafe fn input_mb_row(pSC: &mut CWMImageStrCodec) -> Result<(), WmpError> {
     let pSC = pSC as *mut CWMImageStrCodec;
     let cShift = if (*pSC).m_param.bScaledArith != 0 {
         (SHIFTZERO + QPFRACBITS) as usize
@@ -2896,27 +2884,30 @@ pub unsafe fn input_mb_row(pSC: &mut CWMImageStrCodec) -> Result<(), IcErr> {
     let nLen = (*pSC).WMISCP.nLenMantissaOrShift;
     let nExpBias = (*pSC).WMISCP.nExpBias;
 
-    let (Some(pY), Some(pU), Some(pV)) = (
-        (*pSC).p1MBbuffer[0],
-        (*pSC).p1MBbuffer[1],
-        (*pSC).p1MBbuffer[2],
-    ) else {
-        return Err(IcErr::Error);
+    let Some(p_y) = (*pSC).p1MBbuffer[0] else {
+        return Err(WmpError::Fail);
     };
-    let pY = pY.as_ptr();
-    let mut pU = pU.as_ptr();
-    let mut pV = pV.as_ptr();
+    let pY = p_y.as_ptr();
+    let mut pU = std::ptr::null_mut();
+    let mut pV = std::ptr::null_mut();
+    if cfInt != ColorFormat::YOnly {
+        let (Some(p_u), Some(p_v)) = ((*pSC).p1MBbuffer[1], (*pSC).p1MBbuffer[2]) else {
+            return Err(WmpError::Fail);
+        };
+        pU = p_u.as_ptr();
+        pV = p_v.as_ptr();
+    }
 
     if check_image_buffer(pSC, cColumn, cRow).is_err() {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
     let Some(mut src_row) = (*pSC).WMIBI.pv else {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     };
 
     if (*pSC).m_bUVResolutionChange != 0 {
         let (Some(res_u), Some(res_v)) = ((*pSC).pResU, (*pSC).pResV) else {
-            return Err(IcErr::Error);
+            return Err(WmpError::Fail);
         };
         pU = res_u.as_ptr();
         pV = res_v.as_ptr();
@@ -2935,7 +2926,9 @@ pub unsafe fn input_mb_row(pSC: &mut CWMImageStrCodec) -> Result<(), IcErr> {
             {
                 let cChannel = (*pSC).m_param.cNumChannels;
                 let mut channels: [Option<NonNull<i32>>; 16] = [None; 16];
-                debug_assert!(cChannel <= 16);
+                if cChannel > channels.len() {
+                    return Err(WmpError::Fail);
+                }
                 for (i_channel, channel) in channels.iter_mut().take(cChannel).enumerate() {
                     *channel = (*pSC).p1MBbuffer[i_channel];
                 }
@@ -2948,10 +2941,10 @@ pub unsafe fn input_mb_row(pSC: &mut CWMImageStrCodec) -> Result<(), IcErr> {
                 while iColumn < cColumn {
                     let iPos = ((iColumn >> 4) << 8) + idx_cc[iRow][iColumn & 0xf] as usize;
                     for iChannel in 0..cChannel {
-                        let Some(channel) = channels[iChannel & 15] else {
-                            return Err(IcErr::Error);
+                        let Some(channel) = channels[iChannel] else {
+                            return Err(WmpError::Fail);
                         };
-                        *channel.as_ptr().add(iPos) = *pSrc.add(iChannel & 15) as i32;
+                        *channel.as_ptr().add(iPos) = *pSrc.add(iChannel) as i32;
                     }
                     pSrc = pSrc.add(cChannel);
                     iColumn += 1;
@@ -3024,7 +3017,9 @@ pub unsafe fn input_mb_row(pSC: &mut CWMImageStrCodec) -> Result<(), IcErr> {
             {
                 let cChannel = (*pSC).m_param.cNumChannels;
                 let mut channels: [Option<NonNull<i32>>; 16] = [None; 16];
-                debug_assert!(cChannel <= 16);
+                if cChannel > channels.len() {
+                    return Err(WmpError::Fail);
+                }
                 for (i_channel, channel) in channels.iter_mut().take(cChannel).enumerate() {
                     *channel = (*pSC).p1MBbuffer[i_channel];
                 }
@@ -3036,11 +3031,11 @@ pub unsafe fn input_mb_row(pSC: &mut CWMImageStrCodec) -> Result<(), IcErr> {
                 while iColumn < cColumn {
                     let iPos = ((iColumn >> 4) << 8) + idx_cc[iRow][iColumn & 0xf] as usize;
                     for iChannel in 0..cChannel {
-                        let Some(channel) = channels[iChannel & 15] else {
-                            return Err(IcErr::Error);
+                        let Some(channel) = channels[iChannel] else {
+                            return Err(WmpError::Fail);
                         };
                         *channel.as_ptr().add(iPos) =
-                            ((*pSrc.add(iChannel & 15) as i32) << cShift) - iOffset;
+                            ((*pSrc.add(iChannel) as i32) << cShift) - iOffset;
                     }
                     pSrc = pSrc.add(cPixelStride);
                     iColumn += 1;
@@ -3065,7 +3060,7 @@ pub unsafe fn input_mb_row(pSC: &mut CWMImageStrCodec) -> Result<(), IcErr> {
             } else if cfExt == ColorFormat::Cmyk {
                 let pK = if cfInt == ColorFormat::Cmyk {
                     let Some(p_k) = (*pSC).p1MBbuffer[3] else {
-                        return Err(IcErr::Error);
+                        return Err(WmpError::Fail);
                     };
                     p_k.as_ptr()
                 } else {
@@ -3162,7 +3157,7 @@ pub unsafe fn input_mb_row(pSC: &mut CWMImageStrCodec) -> Result<(), IcErr> {
                     let mut iChannel = 0usize;
                     while iChannel < cChannel {
                         let Some(p1_mb_buffer) = (*pSC).p1MBbuffer[iChannel] else {
-                            return Err(IcErr::Error);
+                            return Err(WmpError::Fail);
                         };
                         *p1_mb_buffer.as_ptr().add(iPos) =
                             (((*pSrc.add(iChannel) as i32) >> nLen) << cShift) - iOffset;
@@ -3174,7 +3169,7 @@ pub unsafe fn input_mb_row(pSC: &mut CWMImageStrCodec) -> Result<(), IcErr> {
             } else if cfExt == ColorFormat::Cmyk {
                 let pK = if cfInt == ColorFormat::Cmyk {
                     let Some(p_k) = (*pSC).p1MBbuffer[3] else {
-                        return Err(IcErr::Error);
+                        return Err(WmpError::Fail);
                     };
                     p_k.as_ptr()
                 } else {
@@ -3276,7 +3271,7 @@ pub unsafe fn input_mb_row(pSC: &mut CWMImageStrCodec) -> Result<(), IcErr> {
                         let mut iChannel = 0usize;
                         while iChannel < cChannel {
                             let Some(p1_mb_buffer) = (*pSC).p1MBbuffer[iChannel] else {
-                                return Err(IcErr::Error);
+                                return Err(WmpError::Fail);
                             };
                             *p1_mb_buffer.as_ptr().add(iPos) =
                                 ((*pSrc.add(iChannel) as i32) >> nLen) << cShift;
@@ -3288,7 +3283,7 @@ pub unsafe fn input_mb_row(pSC: &mut CWMImageStrCodec) -> Result<(), IcErr> {
                 } else if cfExt == ColorFormat::Cmyk {
                     let pK = if cfInt == ColorFormat::Cmyk {
                         let Some(p_k) = (*pSC).p1MBbuffer[3] else {
-                            return Err(IcErr::Error);
+                            return Err(WmpError::Fail);
                         };
                         p_k.as_ptr()
                     } else {
@@ -3345,7 +3340,7 @@ pub unsafe fn input_mb_row(pSC: &mut CWMImageStrCodec) -> Result<(), IcErr> {
                         let mut iChannel = 0usize;
                         while iChannel < cChannel {
                             let Some(p1_mb_buffer) = (*pSC).p1MBbuffer[iChannel] else {
-                                return Err(IcErr::Error);
+                                return Err(WmpError::Fail);
                             };
                             *p1_mb_buffer.as_ptr().add(iPos) =
                                 forward_half(*pSrc.add(iChannel) as i32) << cShift;
@@ -3388,7 +3383,7 @@ pub unsafe fn input_mb_row(pSC: &mut CWMImageStrCodec) -> Result<(), IcErr> {
                         let mut iChannel = 0usize;
                         while iChannel < cChannel {
                             let Some(p1_mb_buffer) = (*pSC).p1MBbuffer[iChannel] else {
-                                return Err(IcErr::Error);
+                                return Err(WmpError::Fail);
                             };
                             *p1_mb_buffer.as_ptr().add(iPos) =
                                 ((*pSrc.add(iChannel) as i32) >> nLen) << cShift;
@@ -3430,7 +3425,7 @@ pub unsafe fn input_mb_row(pSC: &mut CWMImageStrCodec) -> Result<(), IcErr> {
                         let mut iChannel = 0usize;
                         while iChannel < cChannel {
                             let Some(p1_mb_buffer) = (*pSC).p1MBbuffer[iChannel] else {
-                                return Err(IcErr::Error);
+                                return Err(WmpError::Fail);
                             };
                             *p1_mb_buffer.as_ptr().add(iPos) =
                                 ((*pSrc.add(iChannel) as i32) >> nLen) << cShift;
@@ -3472,7 +3467,7 @@ pub unsafe fn input_mb_row(pSC: &mut CWMImageStrCodec) -> Result<(), IcErr> {
                         let mut iChannel = 0usize;
                         while iChannel < cChannel {
                             let Some(p1_mb_buffer) = (*pSC).p1MBbuffer[iChannel] else {
-                                return Err(IcErr::Error);
+                                return Err(WmpError::Fail);
                             };
                             *p1_mb_buffer.as_ptr().add(iPos) =
                                 float2pixel(*pSrc.add(iChannel), nExpBias, nLen) << cShift;
@@ -3565,13 +3560,13 @@ pub unsafe fn input_mb_row(pSC: &mut CWMImageStrCodec) -> Result<(), IcErr> {
         if iRow + iRowStride < cRow {
             let Some(next_src_row) = NonNull::new(src_row.as_ptr().add((*pSC).WMIBI.cbStride))
             else {
-                return Err(IcErr::Error);
+                return Err(WmpError::Fail);
             };
             src_row = next_src_row;
         }
     }
 
-    pad_horizontally(&mut *pSC);
+    pad_horizontally(&mut *pSC)?;
 
     if (*pSC).m_bUVResolutionChange != 0 {
         downsample_uv(&mut *pSC);
@@ -3580,8 +3575,140 @@ pub unsafe fn input_mb_row(pSC: &mut CWMImageStrCodec) -> Result<(), IcErr> {
     if AlphaMode::from_u8((*pSC).WMISCP.uAlphaMode) == Some(AlphaMode::Only)
         && input_mb_row_alpha(&mut *pSC).is_err()
     {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    unsafe fn fail_read(_: &mut WMPStream, _: &mut [u8]) -> Result<(), WmpError> {
+        Err(WmpError::FileIO)
+    }
+
+    unsafe fn ok_read(_: &mut WMPStream, buf: &mut [u8]) -> Result<(), WmpError> {
+        buf.fill(0xa5);
+        Ok(())
+    }
+
+    unsafe fn fail_write(_: &mut WMPStream, _: &[u8]) -> Result<(), WmpError> {
+        Err(WmpError::FileIO)
+    }
+
+    unsafe fn ok_write(_: &mut WMPStream, _: &[u8]) -> Result<(), WmpError> {
+        Ok(())
+    }
+
+    #[test]
+    fn copy_to_propagates_stream_read_and_write_errors() {
+        unsafe {
+            let mut src = WMPStream {
+                Read: Some(fail_read),
+                ..Default::default()
+            };
+            let mut dst = WMPStream {
+                Write: Some(ok_write),
+                ..Default::default()
+            };
+            assert_eq!(
+                copy_to(&mut src, &mut dst, PACKETLENGTH + 1),
+                Err(WmpError::FileIO)
+            );
+
+            src.Read = Some(ok_read);
+            dst.Write = Some(fail_write);
+            assert_eq!(
+                copy_to(&mut src, &mut dst, PACKETLENGTH + 1),
+                Err(WmpError::FileIO)
+            );
+        }
+    }
+
+    #[test]
+    fn image_str_enc_init_rejects_zero_channel_ncomponent() {
+        let mut image_info = tagCWMImageInfo {
+            cWidth: 1,
+            cHeight: 1,
+            cfColorFormat: ColorFormat::NComponent,
+            bdBitDepth: BitDepth::Eight,
+            cBitsPerUnit: 8,
+            cLeadingPadding: 0,
+            bRGB: 0,
+            cChromaCenteringX: 0,
+            cChromaCenteringY: 0,
+            cROILeftX: 0,
+            cROIWidth: 0,
+            cROITopY: 0,
+            cROIHeight: 0,
+            bSkipFlexbits: 0,
+            cThumbnailWidth: 0,
+            cThumbnailHeight: 0,
+            oOrientation: crate::image::sys::windowsmediaphoto::Orientation::None,
+            cPostProcStrength: 0,
+            fPaddedUserBuffer: 0,
+        };
+        let mut scp = tagCWMIStrCodecParam {
+            cfColorFormat: ColorFormat::NComponent,
+            cChannel: 0,
+            ..Default::default()
+        };
+        let mut ctx = None;
+
+        unsafe {
+            assert_eq!(
+                image_str_enc_init(&mut image_info, &mut scp, &mut ctx),
+                Err(WmpError::Fail)
+            );
+        }
+        assert!(ctx.is_none());
+    }
+
+    fn yuv420_two_overlap_hard_tile_case(
+        width_mb: usize,
+        first_tile_width_mb: u32,
+    ) -> (tagCWMImageInfo, tagCWMIStrCodecParam) {
+        let image_info = tagCWMImageInfo {
+            cWidth: width_mb * 16,
+            cHeight: 16,
+            cfColorFormat: ColorFormat::Yuv420,
+            bdBitDepth: BitDepth::Eight,
+            cBitsPerUnit: 8,
+            ..Default::default()
+        };
+        let mut scp = tagCWMIStrCodecParam {
+            cfColorFormat: ColorFormat::Yuv420,
+            olOverlap: Overlap::Two,
+            bUseHardTileBoundaries: 1,
+            cNumOfSliceMinus1V: 1,
+            cNumOfSliceMinus1H: 0,
+            ..Default::default()
+        };
+        scp.uiTileX[0] = first_tile_width_mb;
+
+        (image_info, scp)
+    }
+
+    #[test]
+    fn validate_args_rejects_one_mb_vertical_hard_tile_for_yuv420_two_overlap() {
+        let (mut image_info, mut scp) = yuv420_two_overlap_hard_tile_case(4, 1);
+
+        unsafe {
+            assert_eq!(
+                validate_args(&mut image_info, &mut scp),
+                Err(WmpError::Fail)
+            );
+        }
+    }
+
+    #[test]
+    fn validate_args_accepts_two_mb_vertical_hard_tile_for_yuv420_two_overlap() {
+        let (mut image_info, mut scp) = yuv420_two_overlap_hard_tile_case(4, 2);
+
+        unsafe {
+            assert_eq!(validate_args(&mut image_info, &mut scp), Ok(()));
+        }
+    }
 }

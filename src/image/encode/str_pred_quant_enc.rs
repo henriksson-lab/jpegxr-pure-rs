@@ -11,7 +11,7 @@ use crate::image::sys::strcodec::{
 };
 use crate::image::sys::windowsmediaphoto::Subband;
 use crate::jxrgluelib::jxrglue::ColorFormat;
-use crate::IcErr;
+use crate::WmpError;
 
 /// Original function: `QUANT_Mulless` at `original/jxrlib/image/encode/strPredQuantEnc.c:32`.
 pub unsafe fn quant_mulless(v: i32, o: i32, r: i32) -> i32 {
@@ -36,14 +36,14 @@ pub unsafe fn quant(v: i32, o: i32, man: i32, exp: i32) -> i32 {
 }
 
 /// Original function: `quantizeMacroblock` at `original/jxrlib/image/encode/strPredQuantEnc.c:53`.
-pub unsafe fn quantize_macroblock(p_sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
+pub unsafe fn quantize_macroblock(p_sc: &mut CWMImageStrCodec) -> Result<(), WmpError> {
     let p_sc = p_sc as *mut CWMImageStrCodec;
     let Some(tile) = (*p_sc)
         .pTileMemory
         .as_deref_mut()
         .and_then(|tiles| tiles.get_mut((*p_sc).cTileColumn))
     else {
-        return Ok(());
+        return Err(WmpError::Fail);
     };
     let p_tile = tile as *mut CWMITile;
     let p_mb_info = std::ptr::addr_of_mut!((*p_sc).MBInfo);
@@ -74,13 +74,13 @@ pub unsafe fn quantize_macroblock(p_sc: &mut CWMImageStrCodec) -> Result<(), IcE
                 blk_offset.as_ptr()
             };
             let Some(p_qpdc) = (*p_tile).pQuantizerDC[i_channel] else {
-                return Ok(());
+                return Err(WmpError::Fail);
             };
             let Some(p_qplp_base) = (*p_tile).pQuantizerLP[i_channel] else {
-                return Ok(());
+                return Err(WmpError::Fail);
             };
             let Some(p_qphp_base) = (*p_tile).pQuantizerHP[i_channel] else {
-                return Ok(());
+                return Err(WmpError::Fail);
             };
             let p_qpdc = p_qpdc.as_ptr();
             let p_qplp = p_qplp_base.as_ptr().add((*p_mb_info).iQIndexLP as usize);

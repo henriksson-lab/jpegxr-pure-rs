@@ -8,7 +8,7 @@ use crate::image::sys::str_transform::{fourbutterfly_hardcoded1, str_dct2x2dn, s
 use crate::image::sys::strcodec::{CWMITile, CWMImageStrCodec, MAX_CHANNELS};
 use crate::image::sys::windowsmediaphoto::{Overlap, Subband};
 use crate::jxrgluelib::jxrglue::ColorFormat;
-use crate::IcErr;
+use crate::WmpError;
 
 /// Original function: `strIDCT4x4Stage1` at `original/jxrlib/image/decode/strInvTransform.c:58`.
 pub unsafe fn str_idct4x4_stage1(p: &mut [i32]) {
@@ -831,7 +831,7 @@ pub fn inv_odd(pa: &mut i32, pb: &mut i32, pc: &mut i32, pd: &mut i32) {
 }
 
 /// Original function: `invTransformMacroblock` at `original/jxrlib/image/decode/strInvTransform.c:689`.
-pub unsafe fn inv_transform_macroblock(p_sc: &mut CWMImageStrCodec) -> Result<(), IcErr> {
+pub unsafe fn inv_transform_macroblock(p_sc: &mut CWMImageStrCodec) -> Result<(), WmpError> {
     let p_sc = p_sc as *mut CWMImageStrCodec;
     let ol_overlap = (*p_sc).WMISCP.olOverlap;
     let cf_color_format = (*p_sc).m_param.cfColorFormat;
@@ -1548,7 +1548,7 @@ pub unsafe fn inv_transform_macroblock(p_sc: &mut CWMImageStrCodec) -> Result<()
 /// Original function: `invTransformMacroblock_alteredOperators_hard` at `original/jxrlib/image/decode/strInvTransform.c:1169`.
 pub unsafe fn inv_transform_macroblock_altered_operators_hard(
     p_sc: &mut CWMImageStrCodec,
-) -> Result<(), IcErr> {
+) -> Result<(), WmpError> {
     let p_sc = p_sc as *mut CWMImageStrCodec;
     let ol_overlap = (*p_sc).WMISCP.olOverlap;
     let cf_color_format = (*p_sc).m_param.cfColorFormat;
@@ -1590,39 +1590,39 @@ pub unsafe fn inv_transform_macroblock_altered_operators_hard(
     if (*p_sc).WMISCP.bUseHardTileBoundaries != 0 {
         if (*p_sc).cColumn == 0 {
             (*p_sc).bVertTileBoundary = 0;
-            (*p_sc).tileY = 0;
+            (*p_sc).tileX = 0;
         }
         (*p_sc).bOneMBLeftVertTB = 0;
         (*p_sc).bOneMBRightVertTB = 0;
-        if (*p_sc).tileY > 0
-            && (*p_sc).tileY <= (*p_sc).WMISCP.cNumOfSliceMinus1H as usize
-            && (*p_sc).cColumn - 1 == (*p_sc).WMISCP.uiTileY[(*p_sc).tileY] as usize
+        if (*p_sc).tileX > 0
+            && (*p_sc).tileX <= (*p_sc).WMISCP.cNumOfSliceMinus1V as usize
+            && (*p_sc).cColumn - 1 == (*p_sc).WMISCP.uiTileX[(*p_sc).tileX] as usize
         {
             (*p_sc).bOneMBRightVertTB = 1;
         }
-        if (*p_sc).tileY < (*p_sc).WMISCP.cNumOfSliceMinus1H as usize
-            && (*p_sc).cColumn == (*p_sc).WMISCP.uiTileY[(*p_sc).tileY + 1] as usize
+        if (*p_sc).tileX < (*p_sc).WMISCP.cNumOfSliceMinus1V as usize
+            && (*p_sc).cColumn == (*p_sc).WMISCP.uiTileX[(*p_sc).tileX + 1] as usize
         {
             (*p_sc).bVertTileBoundary = 1;
-            (*p_sc).tileY += 1;
+            (*p_sc).tileX += 1;
         } else {
             (*p_sc).bVertTileBoundary = 0;
         }
-        if (*p_sc).tileY < (*p_sc).WMISCP.cNumOfSliceMinus1H as usize
-            && (*p_sc).cColumn + 1 == (*p_sc).WMISCP.uiTileY[(*p_sc).tileY + 1] as usize
+        if (*p_sc).tileX < (*p_sc).WMISCP.cNumOfSliceMinus1V as usize
+            && (*p_sc).cColumn + 1 == (*p_sc).WMISCP.uiTileX[(*p_sc).tileX + 1] as usize
         {
             (*p_sc).bOneMBLeftVertTB = 1;
         }
 
         if (*p_sc).cRow == 0 {
             (*p_sc).bHoriTileBoundary = 0;
-            (*p_sc).tileX = 0;
+            (*p_sc).tileY = 0;
         } else if (*p_sc).mbY != (*p_sc).cRow
-            && (*p_sc).tileX < (*p_sc).WMISCP.cNumOfSliceMinus1V as usize
-            && (*p_sc).cRow == (*p_sc).WMISCP.uiTileX[(*p_sc).tileX + 1] as usize
+            && (*p_sc).tileY < (*p_sc).WMISCP.cNumOfSliceMinus1H as usize
+            && (*p_sc).cRow == (*p_sc).WMISCP.uiTileY[(*p_sc).tileY + 1] as usize
         {
             (*p_sc).bHoriTileBoundary = 1;
-            (*p_sc).tileX += 1;
+            (*p_sc).tileY += 1;
         } else if (*p_sc).mbY != (*p_sc).cRow {
             (*p_sc).bHoriTileBoundary = 0;
         }

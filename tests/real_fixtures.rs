@@ -1,22 +1,15 @@
-use jpegxr_translated::common::include::guiddef::is_equal_guid;
-use jpegxr_translated::image::sys::strcodec::{create_ws_file_owned, WsFileMode};
-use jpegxr_translated::image::sys::windowsmediaphoto::{
-    tagCWMIStrCodecParam, tagCWMTranscodingParam,
+use jpegxr::{
+    decode_bytes, decode_file, decode_reader, encode_to_path, transcode_file_to_path, Decoder,
 };
-use jpegxr_translated::jxrgluelib::jxrglue::{
-    pixel_format_lookup, pk_codec_factory_create_decoder_from_file, tagPKImageDecode,
-    tagPKPixelInfo, tagPKRect, ColorFormat, GUID_PKPixelFormatDontCare, LOOKUP_FORWARD,
-};
-use jpegxr_translated::jxrgluelib::jxrglue_jxr::pk_image_encode_create_wmp_owned;
-use jpegxr_translated::WMP_errSuccess;
 use std::fs::{self, File};
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 fn collect_jxr_paths(dir: &Path, paths: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir)
         .unwrap_or_else(|err| panic!("failed to read fixture directory {}: {err}", dir.display()))
     {
-        let path = entry.unwrap().path();
+        let path = entry.expect("directory entry is readable").path();
         if path.is_dir() {
             collect_jxr_paths(&path, paths);
         } else if path.extension().is_some_and(|ext| ext == "jxr") {
@@ -40,21 +33,12 @@ fn all_fixture_paths() -> Vec<PathBuf> {
 
 fn top_level_fixture_paths() -> Vec<PathBuf> {
     let mut paths = fs::read_dir(fixture_root())
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
+        .expect("fixture directory is readable")
+        .map(|entry| entry.expect("directory entry is readable").path())
         .filter(|path| path.extension().is_some_and(|ext| ext == "jxr"))
         .collect::<Vec<_>>();
     paths.sort();
     paths
-}
-
-unsafe fn open_decoder(path: &Path) -> Box<tagPKImageDecode> {
-    pk_codec_factory_create_decoder_from_file(Some(path)).unwrap_or_else(|err| {
-        panic!(
-            "decoder create/init failed for {} (err {err})",
-            path.display()
-        )
-    })
 }
 
 #[test]
@@ -63,38 +47,50 @@ fn real_jxr_fixtures_open_and_publish_metadata() {
     assert!(!fixtures.is_empty(), "expected real JPEG-XR fixtures");
 
     for path in fixtures {
-        unsafe {
-            let mut decoder = open_decoder(&path);
-
-            let mut width = 0;
-            let mut height = 0;
-            let get_size = decoder.GetSize.unwrap();
-            assert_eq!(
-                get_size(&mut *decoder, Some(&mut width), Some(&mut height)),
-                WMP_errSuccess,
-                "GetSize failed for {}",
-                path.display()
-            );
-            assert!(width > 0, "zero width for {}", path.display());
-            assert!(height > 0, "zero height for {}", path.display());
-
-            let mut pixel_format = GUID_PKPixelFormatDontCare;
-            let get_pixel_format = decoder.GetPixelFormat.unwrap();
-            assert_eq!(
-                get_pixel_format(&mut *decoder, Some(&mut pixel_format)),
-                WMP_errSuccess,
-                "GetPixelFormat failed for {}",
-                path.display()
-            );
-            assert!(
-                !is_equal_guid(&pixel_format, &GUID_PKPixelFormatDontCare),
-                "pixel format was not populated for {}",
-                path.display()
-            );
-
-            drop(decoder);
-        }
+        let mut decoder = Decoder::open(&path).unwrap_or_else(|err| {
+            panic!("decoder create/init failed for {}: {err}", path.display())
+        });
+        let (width, height) = decoder
+            .dimensions()
+            .unwrap_or_else(|err| panic!("dimensions failed for {}: {err}", path.display()));
+        assert!(width > 0, "zero width for {}", path.display());
+        assert!(height > 0, "zero height for {}", path.display());
+        let pixel_format = decoder
+            .pixel_format()
+            .unwrap_or_else(|err| panic!("pixel format failed for {}: {err}", path.display()));
+        assert!(
+            pixel_format.bits_per_pixel() > 0,
+            "pixel format was not populated for {}",
+            path.display()
+        );
     }
+}
+
+#[test]
+fn decode_accepts_borrowed_slices_owned_bytes_and_readers() {
+    let source = fixture_root().join("sample.jxr");
+    let bytes = fs::read(&source).expect("fixture readable");
+
+    let borrowed = Decoder::from_slice(&bytes)
+        .expect("borrowed slice decoder")
+        .decode()
+        .expect("borrowed slice decode");
+    let convenience = decode_bytes(&bytes).expect("borrowed bytes convenience decode");
+    let owned = Decoder::from_bytes(bytes.clone())
+        .expect("owned bytes decoder")
+        .decode()
+        .expect("owned bytes decode");
+    let reader = decode_reader(Cursor::new(bytes)).expect("reader decode");
+
+    assert_eq!(borrowed.dimensions(), convenience.dimensions());
+    assert_eq!(borrowed.dimensions(), owned.dimensions());
+    assert_eq!(borrowed.dimensions(), reader.dimensions());
+    assert_eq!(borrowed.pixel_format(), convenience.pixel_format());
+    assert_eq!(borrowed.pixel_format(), owned.pixel_format());
+    assert_eq!(borrowed.pixel_format(), reader.pixel_format());
+    assert_eq!(borrowed.pixels(), convenience.pixels());
+    assert_eq!(borrowed.pixels(), owned.pixels());
+    assert_eq!(borrowed.pixels(), reader.pixels());
 }
 
 #[test]
@@ -134,67 +130,17 @@ fn czi_extracted_real_fixtures_match_upstream_jxrlib_decode_bytes() {
 fn translated_transcode_output_decodes_like_source_with_upstream_jxrlib() {
     let source = fixture_root().join("sample.jxr");
     let output = std::env::temp_dir().join(format!(
-        "jpegxr-translated-transcode-{}-{}.jxr",
+        "jpegxr-pure-rs-transcode-{}-{}.jxr",
         std::process::id(),
-        source.file_stem().unwrap().to_string_lossy()
+        source
+            .file_stem()
+            .expect("fixture path has a file stem")
+            .to_string_lossy()
     ));
     let _ = fs::remove_file(&output);
 
-    unsafe {
-        let mut decoder = open_decoder(&source);
-        let mut width = 0;
-        let mut height = 0;
-        let get_size = decoder.GetSize.unwrap();
-        assert_eq!(
-            get_size(&mut *decoder, Some(&mut width), Some(&mut height)),
-            WMP_errSuccess,
-            "GetSize failed for {}",
-            source.display()
-        );
-
-        let mut stream = create_ws_file_owned(output.as_path(), WsFileMode::ReadWriteTruncate)
-            .unwrap_or_else(|err| {
-                panic!(
-                    "failed to create output stream {} (err {err})",
-                    output.display()
-                )
-            });
-
-        let mut encoder = pk_image_encode_create_wmp_owned();
-        let params = tagCWMIStrCodecParam::default();
-        let initialize = encoder.Initialize.unwrap();
-        assert_eq!(
-            initialize(
-                &mut *encoder,
-                &mut *stream,
-                Some(&params),
-                std::mem::size_of::<tagCWMIStrCodecParam>(),
-            ),
-            WMP_errSuccess,
-            "encoder Initialize failed"
-        );
-
-        let mut transcode = tagCWMTranscodingParam {
-            cLeftX: 0,
-            cWidth: width as usize,
-            cTopY: 0,
-            cHeight: height as usize,
-            bfBitstreamFormat: decoder.WMP.wmiSCP.bfBitstreamFormat,
-            uAlphaMode: decoder.WMP.wmiSCP.uAlphaMode,
-            sbSubband: decoder.WMP.wmiSCP.sbSubband,
-            oOrientation: decoder.WMP.wmiI.oOrientation,
-            bIgnoreOverlap: decoder.WMP.bIgnoreOverlap,
-        };
-        let transcode_fn = encoder.Transcode.unwrap();
-        assert_eq!(
-            transcode_fn(&mut *encoder, &mut *decoder, &mut transcode),
-            WMP_errSuccess,
-            "encoder Transcode failed"
-        );
-        drop(encoder);
-        drop(stream);
-        drop(decoder);
-    }
+    transcode_file_to_path(&source, &output)
+        .unwrap_or_else(|err| panic!("transcode failed for {}: {err}", source.display()));
 
     let (source_size, source_bits, source_pixels) = decode_with_upstream(&source);
     let (output_size, output_bits, output_pixels) = decode_with_upstream(&output);
@@ -215,168 +161,62 @@ fn translated_transcode_output_decodes_like_source_with_upstream_jxrlib() {
 fn translated_encode_output_decodes_with_upstream_jxrlib() {
     let source = fixture_root().join("red.jxr");
     let output = std::env::temp_dir().join(format!(
-        "jpegxr-translated-encode-{}-{}.jxr",
+        "jpegxr-pure-rs-encode-{}-{}.jxr",
         std::process::id(),
-        source.file_stem().unwrap().to_string_lossy()
+        source
+            .file_stem()
+            .expect("fixture path has a file stem")
+            .to_string_lossy()
     ));
     let _ = fs::remove_file(&output);
 
     let (source_size, source_bits, source_pixels) = decode_with_upstream(&source);
     let (width, height) = source_size;
-    let stride = width as usize * source_bits.div_ceil(8);
-    let encoded_pixels = source_pixels.clone();
 
-    unsafe {
-        let mut decoder = open_decoder(&source);
-        let mut pixel_format = GUID_PKPixelFormatDontCare;
-        let get_pixel_format = decoder.GetPixelFormat.unwrap();
-        assert_eq!(
-            get_pixel_format(&mut *decoder, Some(&mut pixel_format)),
-            WMP_errSuccess,
-            "GetPixelFormat failed for {}",
-            source.display()
-        );
-        drop(decoder);
-
-        let mut stream = create_ws_file_owned(output.as_path(), WsFileMode::ReadWriteTruncate)
-            .unwrap_or_else(|err| {
-                panic!(
-                    "failed to create output stream {} (err {err})",
-                    output.display()
-                )
-            });
-
-        let mut encoder = pk_image_encode_create_wmp_owned();
-        let params = tagCWMIStrCodecParam {
-            cfColorFormat: ColorFormat::Yuv444,
-            ..tagCWMIStrCodecParam::default()
-        };
-        let initialize = encoder.Initialize.unwrap();
-        assert_eq!(
-            initialize(
-                &mut *encoder,
-                &mut *stream,
-                Some(&params),
-                std::mem::size_of::<tagCWMIStrCodecParam>(),
-            ),
-            WMP_errSuccess,
-            "encoder Initialize failed"
-        );
-        let set_pixel_format = encoder.SetPixelFormat.unwrap();
-        assert_eq!(
-            set_pixel_format(&mut *encoder, pixel_format),
-            WMP_errSuccess,
-            "encoder SetPixelFormat failed"
-        );
-        let set_size = encoder.SetSize.unwrap();
-        assert_eq!(
-            set_size(&mut *encoder, width, height),
-            WMP_errSuccess,
-            "encoder SetSize failed"
-        );
-        let write_pixels = encoder.WritePixels.unwrap();
-        assert_eq!(
-            write_pixels(&mut *encoder, height as u32, &encoded_pixels, stride as u32),
-            WMP_errSuccess,
-            "encoder WritePixels failed"
-        );
-        drop(encoder);
-        drop(stream);
-    }
+    let source_image = decode_file(&source).expect("source decodes through translated API");
+    assert_eq!(source_image.dimensions(), (width as u32, height as u32));
+    encode_to_path(&source_image, &output)
+        .unwrap_or_else(|err| panic!("encode failed for {}: {err}", output.display()));
 
     let (output_size, output_bits, output_pixels) = decode_with_upstream(&output);
     assert_eq!(source_size, output_size, "encoded output size changed");
     assert_eq!(source_bits, output_bits, "encoded output bit depth changed");
+    assert_eq!(
+        output_pixels.len(),
+        source_pixels.len(),
+        "encoded output pixel buffer length changed"
+    );
     assert!(
-        !output_pixels.is_empty(),
-        "encoded output decoded to no pixels"
+        output_pixels.iter().any(|&pixel| pixel != 0),
+        "encoded output decoded to all-zero pixels"
     );
 
     let _ = fs::remove_file(output);
 }
 
 fn assert_decode_matches_upstream(path: &Path) {
-    unsafe {
-        let mut decoder = open_decoder(path);
-        let mut width = 0;
-        let mut height = 0;
-        let get_size = decoder.GetSize.unwrap();
-        assert_eq!(
-            get_size(&mut *decoder, Some(&mut width), Some(&mut height)),
-            WMP_errSuccess,
-            "GetSize failed for {}",
-            path.display()
-        );
-        assert!(width > 0 && height > 0, "empty fixture {}", path.display());
-
-        let mut pixel_format = GUID_PKPixelFormatDontCare;
-        let get_pixel_format = decoder.GetPixelFormat.unwrap();
-        assert_eq!(
-            get_pixel_format(&mut *decoder, Some(&mut pixel_format)),
-            WMP_errSuccess,
-            "GetPixelFormat failed for {}",
-            path.display()
-        );
-
-        let mut pixel_info = tagPKPixelInfo {
-            pGUIDPixFmt: Some(pixel_format),
-            cChannel: 0,
-            cfColorFormat: jpegxr_translated::jxrgluelib::jxrglue::ColorFormat::YOnly,
-            bdBitDepth: jpegxr_translated::jxrgluelib::jxrglue::BitDepth::One,
-            cbitUnit: 0,
-            grBit: jpegxr_translated::jxrgluelib::jxrglue::PixelFormatFlags::NONE,
-            uInterpretation:
-                jpegxr_translated::jxrgluelib::jxrglue::PixelFormatInterpretation::WhiteIsZero,
-            uSamplePerPixel: 0,
-            uBitsPerSample: 0,
-            uSampleFormat: 0,
-        };
-        assert_eq!(
-            pixel_format_lookup(&mut pixel_info, LOOKUP_FORWARD),
-            WMP_errSuccess,
-            "pixel format lookup failed for {}",
-            path.display()
-        );
-        let bytes_per_pixel = (pixel_info.cbitUnit as usize).div_ceil(8);
-        let stride = width as usize * bytes_per_pixel;
-        let mut pixels = vec![0u8; stride * height as usize];
-        let rect = tagPKRect {
-            X: 0,
-            Y: 0,
-            Width: width,
-            Height: height,
-        };
-        let copy = decoder.Copy.unwrap();
-        assert_eq!(
-            copy(&mut *decoder, Some(&rect), &mut pixels, stride as u32),
-            WMP_errSuccess,
-            "Copy failed for {}",
-            path.display()
-        );
-
-        let (oracle_size, oracle_bits, oracle_pixels) = decode_with_upstream(path);
-        let (oracle_width, oracle_height) = oracle_size;
-        assert_eq!(
-            (width, height),
-            (oracle_width, oracle_height),
-            "{}",
-            path.display()
-        );
-        assert_eq!(
-            pixel_info.cbitUnit as usize,
-            oracle_bits,
-            "{}",
-            path.display()
-        );
-        assert_eq!(pixels, oracle_pixels, "{}", path.display());
-
-        drop(decoder);
-    }
+    let image = decode_file(path)
+        .unwrap_or_else(|err| panic!("translated decode failed for {}: {err}", path.display()));
+    let (oracle_size, oracle_bits, oracle_pixels) = decode_with_upstream(path);
+    let (oracle_width, oracle_height) = oracle_size;
+    assert_eq!(
+        image.dimensions(),
+        (oracle_width as u32, oracle_height as u32),
+        "{}",
+        path.display()
+    );
+    assert_eq!(
+        image.pixel_format().bits_per_pixel(),
+        oracle_bits,
+        "{}",
+        path.display()
+    );
+    assert_eq!(image.pixels(), oracle_pixels, "{}", path.display());
 }
 
 fn decode_with_upstream(path: &Path) -> ((i32, i32), usize, Vec<u8>) {
     let mut oracle =
-        jpegxr::ImageDecode::with_reader(File::open(path).unwrap_or_else(|err| {
+        original_jpegxr::ImageDecode::with_reader(File::open(path).unwrap_or_else(|err| {
             panic!("failed to open oracle fixture {}: {err}", path.display())
         }))
         .unwrap_or_else(|err| panic!("oracle decode init failed for {}: {err}", path.display()));
@@ -384,7 +224,7 @@ fn decode_with_upstream(path: &Path) -> ((i32, i32), usize, Vec<u8>) {
         .get_size()
         .unwrap_or_else(|err| panic!("oracle GetSize failed for {}: {err}", path.display()));
     let oracle_info =
-        jpegxr::PixelInfo::from_format(oracle.get_pixel_format().unwrap_or_else(|err| {
+        original_jpegxr::PixelInfo::from_format(oracle.get_pixel_format().unwrap_or_else(|err| {
             panic!("oracle GetPixelFormat failed for {}: {err}", path.display())
         }));
     let bits_per_pixel = oracle_info.bits_per_pixel();

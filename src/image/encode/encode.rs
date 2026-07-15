@@ -8,7 +8,7 @@ use crate::image::sys::common::NUMVLCTABLES;
 use crate::image::sys::image::{init_zigzag_scan, reset_coding_context};
 use crate::image::sys::strcodec::{CCodingContext, CWMImageStrCodec};
 use crate::jxrgluelib::jxrglue::ColorFormat;
-use crate::IcErr;
+use crate::WmpError;
 
 use super::segenc::{adapt_highpass_enc, adapt_lowpass_enc};
 
@@ -17,7 +17,7 @@ pub unsafe fn allocate_coding_context_enc(
     sc: &mut CWMImageStrCodec,
     i_num_contexts: i32,
     mut i_trim_flex_bits: i32,
-) -> Result<(), IcErr> {
+) -> Result<(), WmpError> {
     const A_ALPHABET: [i32; NUMVLCTABLES as usize] = [
         5, 4, 8, 7, 7, 12, 6, 6, 12, 6, 6, 7, 7, 12, 6, 6, 12, 6, 6, 7, 7,
     ];
@@ -27,14 +27,14 @@ pub unsafe fn allocate_coding_context_enc(
 
     if i_num_contexts < 1 || i_num_contexts > crate::image::sys::windowsmediaphoto::MAX_TILES as i32
     {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
 
     let context_count = i_num_contexts as usize;
     let mut contexts = Vec::new();
     if contexts.try_reserve_exact(context_count).is_err() {
         sc.cNumCodingContext = 0;
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
     contexts.resize_with(context_count, CCodingContext::default);
     let contexts = contexts.into_boxed_slice();
@@ -51,7 +51,7 @@ pub unsafe fn allocate_coding_context_enc(
 
     let Some(contexts) = sc.pCodingContextMemory.as_mut() else {
         sc.cNumCodingContext = 0;
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     };
 
     let mut allocation_failed = false;
@@ -86,7 +86,7 @@ pub unsafe fn allocate_coding_context_enc(
     if allocation_failed {
         sc.pCodingContextMemory = None;
         sc.cNumCodingContext = 0;
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
 
     Ok(())

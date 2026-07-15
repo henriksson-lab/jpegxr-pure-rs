@@ -8,7 +8,7 @@ use crate::image::sys::common::{CAdaptiveHuffman, NUMVLCTABLES};
 use crate::image::sys::image::{init_zigzag_scan, reset_coding_context};
 use crate::image::sys::strcodec::{CCodingContext, CWMImageStrCodec};
 use crate::jxrgluelib::jxrglue::ColorFormat;
-use crate::IcErr;
+use crate::WmpError;
 
 use super::segdec::{adapt_highpass_dec, adapt_lowpass_dec};
 
@@ -34,12 +34,12 @@ pub unsafe fn initialize_ah(
     pp_ad_huff: &mut Option<NonNull<CAdaptiveHuffman>>,
     p_ad_huff_owner: &mut Option<Box<CAdaptiveHuffman>>,
     i_sym: i32,
-) -> Result<(), IcErr> {
+) -> Result<(), WmpError> {
     *p_ad_huff_owner = allocate(i_sym, CodingMode::Decoder);
     if p_ad_huff_owner.is_none() {
         *pp_ad_huff = None;
         println!("Insufficient memory to init decoder.");
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
 
     *pp_ad_huff = p_ad_huff_owner.as_deref_mut().map(NonNull::from);
@@ -50,21 +50,21 @@ pub unsafe fn initialize_ah(
 pub unsafe fn allocate_coding_context_dec(
     sc: &mut CWMImageStrCodec,
     i_num_contexts: i32,
-) -> Result<(), IcErr> {
+) -> Result<(), WmpError> {
     const A_ALPHABET: [i32; NUMVLCTABLES as usize] = [
         5, 4, 8, 7, 7, 12, 6, 6, 12, 6, 6, 7, 7, 12, 6, 6, 12, 6, 6, 7, 7,
     ];
 
     if i_num_contexts > crate::image::sys::windowsmediaphoto::MAX_TILES as i32 || i_num_contexts < 1
     {
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
 
     let context_count = i_num_contexts as usize;
     let mut contexts = Vec::new();
     if contexts.try_reserve_exact(context_count).is_err() {
         sc.cNumCodingContext = 0;
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
     contexts.resize_with(context_count, CCodingContext::default);
     let contexts = contexts.into_boxed_slice();
@@ -81,7 +81,7 @@ pub unsafe fn allocate_coding_context_dec(
 
     let Some(contexts) = sc.pCodingContextMemory.as_mut() else {
         sc.cNumCodingContext = 0;
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     };
     let mut allocation_failed = false;
     'context_loop: for context in contexts.iter_mut() {
@@ -124,7 +124,7 @@ pub unsafe fn allocate_coding_context_dec(
     if allocation_failed {
         sc.pCodingContextMemory = None;
         sc.cNumCodingContext = 0;
-        return Err(IcErr::Error);
+        return Err(WmpError::Fail);
     }
 
     Ok(())

@@ -154,11 +154,12 @@ impl Shr<i32> for Orientation {
 pub const LOG_MAX_TILES: u32 = 12;
 pub const MAX_TILES: u32 = 1 << LOG_MAX_TILES;
 
+// Returns a boolean EOS flag (0/1), not a WMP error.
 pub type WMPStreamEosFn = unsafe fn(&WMPStream) -> i32;
-pub type WMPStreamReadFn = unsafe fn(&mut WMPStream, &mut [u8]) -> i32;
-pub type WMPStreamWriteFn = unsafe fn(&mut WMPStream, &[u8]) -> i32;
-pub type WMPStreamSetPosFn = unsafe fn(&mut WMPStream, usize) -> i32;
-pub type WMPStreamGetPosFn = unsafe fn(&mut WMPStream, &mut usize) -> i32;
+pub type WMPStreamReadFn = unsafe fn(&mut WMPStream, &mut [u8]) -> Result<(), crate::WmpError>;
+pub type WMPStreamWriteFn = unsafe fn(&mut WMPStream, &[u8]) -> Result<(), crate::WmpError>;
+pub type WMPStreamSetPosFn = unsafe fn(&mut WMPStream, usize) -> Result<(), crate::WmpError>;
+pub type WMPStreamGetPosFn = unsafe fn(&mut WMPStream, &mut usize) -> Result<(), crate::WmpError>;
 
 #[derive(Debug, Default)]
 pub struct WMPStreamState {

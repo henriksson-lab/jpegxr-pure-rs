@@ -2,10 +2,9 @@
 // Keep one Rust item per original C item; replace stubs bottom-up.
 
 use crate::image::sys::strcodec::CWMImageStrCodec;
-use crate::PixelI;
 
 /// Original function: `strDCT2x2up_OPT` at `original/jxrlib/image/decode/strdec_x86.c:1103`.
-pub unsafe fn str_dct2x2up_opt(pa: *mut PixelI, pb: *mut PixelI, pc: *mut PixelI, pd: *mut PixelI) {
+pub unsafe fn str_dct2x2up_opt(pa: *mut i32, pb: *mut i32, pc: *mut i32, pd: *mut i32) {
     let mut a = *pa;
     let mut b = *pb;
     let c_in = *pc;
@@ -26,7 +25,7 @@ pub unsafe fn str_dct2x2up_opt(pa: *mut PixelI, pb: *mut PixelI, pc: *mut PixelI
 }
 
 /// Original function: `invOdd_OPT` at `original/jxrlib/image/decode/strdec_x86.c:1125`.
-pub unsafe fn inv_odd_opt(pa: *mut PixelI, pb: *mut PixelI, pc: *mut PixelI, pd: *mut PixelI) {
+pub unsafe fn inv_odd_opt(pa: *mut i32, pb: *mut i32, pc: *mut i32, pd: *mut i32) {
     let mut a = *pa;
     let mut b = *pb;
     let mut c = *pc;
@@ -54,7 +53,7 @@ pub unsafe fn inv_odd_opt(pa: *mut PixelI, pb: *mut PixelI, pc: *mut PixelI, pd:
 }
 
 /// Original function: `invOddOdd_OPT` at `original/jxrlib/image/decode/strdec_x86.c:1156`.
-pub unsafe fn inv_odd_odd_opt(pa: *mut PixelI, pb: *mut PixelI, pc: *mut PixelI, pd: *mut PixelI) {
+pub unsafe fn inv_odd_odd_opt(pa: *mut i32, pb: *mut i32, pc: *mut i32, pd: *mut i32) {
     let mut a = *pa;
     let mut b = *pb;
     let mut c = *pc;
@@ -83,7 +82,7 @@ pub unsafe fn inv_odd_odd_opt(pa: *mut PixelI, pb: *mut PixelI, pc: *mut PixelI,
 }
 
 /// Original function: `strDCT2x2dn_SSE2_1` at `original/jxrlib/image/decode/strdec_x86.c:1188`.
-pub unsafe fn str_dct2x2dn_sse2_1(p: *mut PixelI) {
+pub unsafe fn str_dct2x2dn_sse2_1(p: *mut i32) {
     let mut i = 0;
     while i < 4 {
         let mut a = *p.add(i);
@@ -108,7 +107,7 @@ pub unsafe fn str_dct2x2dn_sse2_1(p: *mut PixelI) {
 }
 
 /// Original function: `strIDCT4x4Stage1_OPT_H1` at `original/jxrlib/image/decode/strdec_x86.c:1213`.
-pub unsafe fn str_idct4x4_stage1_opt_h1(p: *mut PixelI) {
+pub unsafe fn str_idct4x4_stage1_opt_h1(p: *mut i32) {
     str_dct2x2up_opt(p.add(0), p.add(1), p.add(2), p.add(3));
     inv_odd_opt(p.add(5), p.add(4), p.add(7), p.add(6));
     inv_odd_opt(p.add(10), p.add(8), p.add(11), p.add(9));
@@ -116,12 +115,12 @@ pub unsafe fn str_idct4x4_stage1_opt_h1(p: *mut PixelI) {
 }
 
 /// Original function: `strIDCT4x4Stage1_OPT_H2` at `original/jxrlib/image/decode/strdec_x86.c:1228`.
-pub unsafe fn str_idct4x4_stage1_opt_h2(p: *mut PixelI) {
+pub unsafe fn str_idct4x4_stage1_opt_h2(p: *mut i32) {
     str_dct2x2dn_sse2_1(p);
 }
 
 /// Original function: `strIDCT4x4Stage1_OPT5` at `original/jxrlib/image/decode/strdec_x86.c:1234`.
-pub unsafe fn str_idct4x4_stage1_opt5(p0: *mut PixelI, p1: *mut PixelI) {
+pub unsafe fn str_idct4x4_stage1_opt5(p0: *mut i32, p1: *mut i32) {
     str_idct4x4_stage1_opt_h1(p0.offset(-96));
     str_idct4x4_stage1_opt_h1(p0.offset(-80));
     str_idct4x4_stage1_opt_h1(p0.offset(-32));

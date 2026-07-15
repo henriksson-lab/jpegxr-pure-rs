@@ -2,10 +2,9 @@
 // Keep one Rust item per original C item; replace stubs bottom-up.
 
 use crate::common::include::guiddef::{is_equal_guid, GUID};
-use crate::image::sys::strcodec::{create_ws_file, create_ws_memory};
+use crate::image::sys::strcodec::{create_ws_file, create_ws_memory, CWMImageStrCodec, WsFileMode};
 use crate::image::sys::windowsmediaphoto::{
-    tagCWMIStrCodecParam, tagCWMImageInfo, tagCWMTranscodingParam, WMPStream, BITSTREAMFORMAT,
-    ORIENTATION, SUBBAND,
+    tagCWMImageInfo, tagCWMTranscodingParam, BitstreamFormat, Orientation, Subband, WMPStream,
 };
 use crate::jxrgluelib::jxrglue_jxr::{pk_image_decode_create_wmp, pk_image_encode_create_wmp};
 use crate::jxrgluelib::jxrglue_pfc::{
@@ -16,171 +15,205 @@ use crate::jxrgluelib::jxrglue_pfc::{
 };
 use crate::jxrgluelib::jxrmeta::{tagWmpDEMisc, DESCRIPTIVEMETADATA};
 use crate::{
-    Bool, CccOpaque, CccTodo, WMP_errAbstractMethod, WMP_errNotYetImplemented, WMP_errOutOfMemory,
-    WMP_errSuccess, WMP_errUnsupportedFormat, ERR, FALSE, I32, TRUE, U32, U8,
+    WMP_errAbstractMethod, WMP_errInvalidParameter, WMP_errNotYetImplemented, WMP_errOutOfMemory,
+    WMP_errSuccess, WMP_errUnsupportedFormat, FALSE, TRUE,
 };
+use std::ffi::OsStr;
+use std::ops::{BitAnd, BitOr};
+use std::path::Path;
+use std::ptr::NonNull;
 
-pub type PKIID = U32;
-pub type ULong = crate::ULong;
-pub type Long = libc::c_long;
-pub type BANDEDENCSTATE = libc::c_int;
+#[repr(u32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PkIid {
+    ImageScanEncode = 1,
+    ImageFrameEncode = 2,
+    ImageUnsupported = 100,
+    ImageWmpEncode = 101,
+    ImageWmpDecode = 201,
+}
 
-pub const BANDEDENCSTATE_UNINITIALIZED: BANDEDENCSTATE = 0;
-pub const BANDEDENCSTATE_INIT: BANDEDENCSTATE = 1;
-pub const BANDEDENCSTATE_ENCODING: BANDEDENCSTATE = 2;
-pub const BANDEDENCSTATE_TERMINATED: BANDEDENCSTATE = 3;
-pub const BANDEDENCSTATE_NONBANDEDENCODE: BANDEDENCSTATE = 4;
-pub type Float = f32;
-pub type PKPixelFormatGUID = GUID;
-pub type WMP_GRBIT = libc::c_ulong;
-pub type COLORFORMAT = libc::c_int;
-pub type BITDEPTH_BITS = libc::c_int;
-pub type PKCreateStreamFn = unsafe fn(*mut *mut tagPKStream) -> ERR;
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum BandedEncodeState {
+    #[default]
+    Uninitialized = 0,
+    Init = 1,
+    Encoding = 2,
+    Terminated = 3,
+    NonBandedEncode = 4,
+}
+pub use crate::common::include::guiddef::GUID as PKPixelFormatGUID;
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PixelFormatFlags(pub u64);
+
+impl PixelFormatFlags {
+    pub const NONE: Self = Self(0x00000000);
+    pub const HAS_ALPHA: Self = Self(0x00000010);
+    pub const PRE_MULTIPLIED: Self = Self(0x00000020);
+    pub const BGR: Self = Self(0x00000040);
+    pub const HAS_ALPHA_BGR: Self = Self(Self::HAS_ALPHA.0 | Self::BGR.0);
+    pub const HAS_ALPHA_PRE_MULTIPLIED: Self = Self(Self::HAS_ALPHA.0 | Self::PRE_MULTIPLIED.0);
+    pub const HAS_ALPHA_PRE_MULTIPLIED_BGR: Self =
+        Self(Self::HAS_ALPHA.0 | Self::PRE_MULTIPLIED.0 | Self::BGR.0);
+}
+
+impl BitOr for PixelFormatFlags {
+    type Output = Self;
+
+    fn bitor(self, rhs: Self) -> Self::Output {
+        Self(self.0 | rhs.0)
+    }
+}
+
+impl BitAnd for PixelFormatFlags {
+    type Output = Self;
+
+    fn bitand(self, rhs: Self) -> Self::Output {
+        Self(self.0 & rhs.0)
+    }
+}
+
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ColorFormat {
+    #[default]
+    YOnly = 0,
+    Yuv420 = 1,
+    Yuv422 = 2,
+    Yuv444 = 3,
+    Cmyk = 4,
+    NComponent = 6,
+    Rgb = 7,
+    Rgbe = 8,
+    Max = 9,
+}
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum BitDepth {
+    One = 0,
+    #[default]
+    Eight = 1,
+    Sixteen = 2,
+    SixteenS = 3,
+    SixteenF = 4,
+    ThirtyTwo = 5,
+    ThirtyTwoS = 6,
+    ThirtyTwoF = 7,
+    Five = 8,
+    Ten = 9,
+    FiveSixFive = 10,
+    OneAlt = 0xf,
+}
+#[repr(u32)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PixelFormatInterpretation {
+    #[default]
+    WhiteIsZero = 0,
+    BlackIsZero = 1,
+    Rgb = 2,
+    Cmyk = 5,
+    NChannel = 100,
+    Rgbe = 101,
+}
+pub type PKCreateStreamFn = unsafe fn(&mut *mut tagPKStream) -> i32;
 pub type PKCreateStreamFromFilenameFn =
-    unsafe fn(*mut *mut WMPStream, *const libc::c_char, *const libc::c_char) -> ERR;
-pub type PKCreateStreamFromMemoryFn =
-    unsafe fn(*mut *mut WMPStream, *mut libc::c_void, usize) -> ERR;
-pub type PKFactoryReleaseFn = unsafe fn(*mut *mut tagPKFactory) -> ERR;
-pub type PKStreamInitializeFromFilenameFn = unsafe fn(*const libc::c_char, ULong) -> ERR;
-pub type PKStreamReleaseFn = unsafe fn() -> ERR;
-pub type PKCodecFactoryCreateCodecFn = unsafe fn(*const PKIID, *mut *mut libc::c_void) -> ERR;
+    unsafe fn(&mut *mut WMPStream, Option<&Path>, Option<WsFileMode>) -> i32;
+pub type PKCreateStreamFromMemoryFn = unsafe fn(&mut *mut WMPStream, Option<&mut [u8]>) -> i32;
+pub type PKFactoryReleaseFn = unsafe fn(&mut *mut tagPKFactory) -> i32;
+pub type PKStreamInitializeFromFilenameFn = unsafe fn(*const u8, u64) -> i32;
+pub type PKStreamReleaseFn = unsafe fn() -> i32;
+pub type PKCodecFactoryCreateCodecFn = unsafe fn(*const PkIid, &mut Option<PKCodec>) -> i32;
 pub type PKCodecFactoryCreateDecoderFromFileFn =
-    unsafe fn(*const libc::c_char, *mut *mut tagPKImageDecode) -> ERR;
-pub type PKCodecFactoryCreateFormatConverterFn = unsafe fn(*mut *mut tagPKFormatConverter) -> ERR;
-pub type PKCodecFactoryReleaseFn = unsafe fn(*mut *mut tagPKCodecFactory) -> ERR;
+    unsafe fn(Option<&Path>, &mut *mut tagPKImageDecode) -> i32;
+pub type PKCodecFactoryCreateFormatConverterFn = unsafe fn(&mut *mut tagPKFormatConverter) -> i32;
+pub type PKCodecFactoryReleaseFn = unsafe fn(&mut *mut tagPKCodecFactory) -> i32;
 pub type PKFormatConverterInitializeFn = unsafe fn(
     *mut tagPKFormatConverter,
     *mut tagPKImageDecode,
-    *mut libc::c_char,
+    *const u8,
     PKPixelFormatGUID,
-) -> ERR;
-pub type PKFormatConverterInitializeConvertFn = unsafe fn(
-    *mut tagPKFormatConverter,
-    PKPixelFormatGUID,
-    *mut libc::c_char,
-    PKPixelFormatGUID,
-) -> ERR;
+) -> i32;
+pub type PKFormatConverterInitializeConvertFn =
+    unsafe fn(*mut tagPKFormatConverter, PKPixelFormatGUID, *const u8, PKPixelFormatGUID) -> i32;
 pub type PKFormatConverterGetPixelFormatFn =
-    unsafe fn(*mut tagPKFormatConverter, *mut PKPixelFormatGUID) -> ERR;
+    unsafe fn(*mut tagPKFormatConverter, Option<&mut PKPixelFormatGUID>) -> i32;
 pub type PKFormatConverterGetSizeFn =
-    unsafe fn(*mut tagPKFormatConverter, *mut I32, *mut I32) -> ERR;
+    unsafe fn(*mut tagPKFormatConverter, Option<&mut i32>, Option<&mut i32>) -> i32;
 pub type PKFormatConverterGetResolutionFn =
-    unsafe fn(*mut tagPKFormatConverter, *mut Float, *mut Float) -> ERR;
+    unsafe fn(*mut tagPKFormatConverter, Option<&mut f32>, Option<&mut f32>) -> i32;
 pub type PKFormatConverterCopyFn =
-    unsafe fn(*mut tagPKFormatConverter, *const tagPKRect, *mut U8, U32) -> ERR;
-pub type PKFormatConverterReleaseFn = unsafe fn(*mut *mut tagPKFormatConverter) -> ERR;
+    unsafe fn(*mut tagPKFormatConverter, Option<&tagPKRect>, &mut [u8], u32) -> i32;
+pub type PKPixelConverterFn =
+    unsafe fn(*mut tagPKFormatConverter, *const tagPKRect, *mut u8, u32) -> i32;
+pub type PKFormatConverterReleaseFn = unsafe fn(&mut *mut tagPKFormatConverter) -> i32;
 pub type PKImageDecodeGetPixelFormatFn =
-    unsafe fn(*mut tagPKImageDecode, *mut PKPixelFormatGUID) -> ERR;
-pub type PKImageDecodeInitializeFn = unsafe fn(*mut tagPKImageDecode, *mut WMPStream) -> ERR;
-pub type PKImageDecodeGetSizeFn = unsafe fn(*mut tagPKImageDecode, *mut I32, *mut I32) -> ERR;
+    unsafe fn(*mut tagPKImageDecode, Option<&mut PKPixelFormatGUID>) -> i32;
+pub type PKImageDecodeInitializeFn = unsafe fn(*mut tagPKImageDecode, *mut WMPStream) -> i32;
+pub type PKImageDecodeGetSizeFn =
+    unsafe fn(*mut tagPKImageDecode, Option<&mut i32>, Option<&mut i32>) -> i32;
 pub type PKImageDecodeGetResolutionFn =
-    unsafe fn(*mut tagPKImageDecode, *mut Float, *mut Float) -> ERR;
+    unsafe fn(*mut tagPKImageDecode, Option<&mut f32>, Option<&mut f32>) -> i32;
 pub type PKImageDecodeGetColorContextFn =
-    unsafe fn(*mut tagPKImageDecode, *mut U8, *mut U32) -> ERR;
+    unsafe fn(*mut tagPKImageDecode, Option<&mut [u8]>, Option<&mut u32>) -> i32;
 pub type PKImageDecodeGetDescriptiveMetadataFn =
-    unsafe fn(*mut tagPKImageDecode, *mut DESCRIPTIVEMETADATA) -> ERR;
-pub type PKImageDecodeGetRawStreamFn = unsafe fn(*mut tagPKImageDecode, *mut *mut WMPStream) -> ERR;
+    unsafe fn(*mut tagPKImageDecode, Option<&mut DESCRIPTIVEMETADATA>) -> i32;
+pub type PKImageDecodeGetRawStreamFn =
+    unsafe fn(*mut tagPKImageDecode, Option<&mut *mut WMPStream>) -> i32;
 pub type PKImageDecodeCopyFn =
-    unsafe fn(*mut tagPKImageDecode, *const tagPKRect, *mut U8, U32) -> ERR;
-pub type PKImageDecodeGetFrameCountFn = unsafe fn(*mut tagPKImageDecode, *mut U32) -> ERR;
-pub type PKImageDecodeSelectFrameFn = unsafe fn(*mut tagPKImageDecode, U32) -> ERR;
-pub type PKImageDecodeReleaseFn = unsafe fn(*mut *mut tagPKImageDecode) -> ERR;
+    unsafe fn(*mut tagPKImageDecode, Option<&tagPKRect>, &mut [u8], u32) -> i32;
+pub type PKImageDecodeGetFrameCountFn = unsafe fn(*mut tagPKImageDecode, Option<&mut u32>) -> i32;
+pub type PKImageDecodeSelectFrameFn = unsafe fn(*mut tagPKImageDecode, u32) -> i32;
+pub type PKImageDecodeReleaseFn = unsafe fn(&mut *mut tagPKImageDecode) -> i32;
 pub type PKImageEncodeInitializeFn =
-    unsafe fn(*mut tagPKImageEncode, *mut WMPStream, *mut libc::c_void, usize) -> ERR;
-pub type PKImageEncodeTerminateFn = unsafe fn(*mut tagPKImageEncode) -> ERR;
-pub type PKImageEncodeSetPixelFormatFn = unsafe fn(*mut tagPKImageEncode, PKPixelFormatGUID) -> ERR;
-pub type PKImageEncodeSetSizeFn = unsafe fn(*mut tagPKImageEncode, I32, I32) -> ERR;
-pub type PKImageEncodeSetResolutionFn = unsafe fn(*mut tagPKImageEncode, Float, Float) -> ERR;
-pub type PKImageEncodeSetColorContextFn = unsafe fn(*mut tagPKImageEncode, *const U8, U32) -> ERR;
+    unsafe fn(*mut tagPKImageEncode, *mut WMPStream, Option<&tagWmpStrCodecParam>, usize) -> i32;
+pub type PKImageEncodeTerminateFn = unsafe fn(*mut tagPKImageEncode) -> i32;
+pub type PKImageEncodeSetPixelFormatFn = unsafe fn(*mut tagPKImageEncode, PKPixelFormatGUID) -> i32;
+pub type PKImageEncodeSetSizeFn = unsafe fn(*mut tagPKImageEncode, i32, i32) -> i32;
+pub type PKImageEncodeSetResolutionFn = unsafe fn(*mut tagPKImageEncode, f32, f32) -> i32;
+pub type PKImageEncodeSetColorContextFn = unsafe fn(*mut tagPKImageEncode, Option<&[u8]>) -> i32;
 pub type PKImageEncodeSetDescriptiveMetadataFn =
-    unsafe fn(*mut tagPKImageEncode, *const DESCRIPTIVEMETADATA) -> ERR;
-pub type PKImageEncodeWritePixelsFn = unsafe fn(*mut tagPKImageEncode, U32, *mut U8, U32) -> ERR;
+    unsafe fn(*mut tagPKImageEncode, Option<&DESCRIPTIVEMETADATA>) -> i32;
+pub type PKImageEncodeWritePixelsFn = unsafe fn(*mut tagPKImageEncode, u32, &[u8], u32) -> i32;
 pub type PKImageEncodeWriteSourceFn =
-    unsafe fn(*mut tagPKImageEncode, *mut tagPKFormatConverter, *mut tagPKRect) -> ERR;
+    unsafe fn(*mut tagPKImageEncode, *mut tagPKFormatConverter, *mut tagPKRect) -> i32;
 pub type PKImageEncodeWritePixelsBandedBeginFn =
-    unsafe fn(*mut tagPKImageEncode, *mut WMPStream) -> ERR;
+    unsafe fn(*mut tagPKImageEncode, *mut WMPStream) -> i32;
 pub type PKImageEncodeWritePixelsBandedFn =
-    unsafe fn(*mut tagPKImageEncode, U32, *mut U8, U32, Bool) -> ERR;
-pub type PKImageEncodeWritePixelsBandedEndFn = unsafe fn(*mut tagPKImageEncode) -> ERR;
+    unsafe fn(*mut tagPKImageEncode, u32, *mut u8, u32, i32) -> i32;
+pub type PKImageEncodeWritePixelsBandedEndFn = unsafe fn(*mut tagPKImageEncode) -> i32;
 pub type PKImageEncodeTranscodeFn =
-    unsafe fn(*mut tagPKImageEncode, *mut tagPKImageDecode, *mut tagCWMTranscodingParam) -> ERR;
-pub type PKImageEncodeCreateNewFrameFn =
-    unsafe fn(*mut tagPKImageEncode, *mut libc::c_void, usize) -> ERR;
-pub type PKImageEncodeReleaseFn = unsafe fn(*mut *mut tagPKImageEncode) -> ERR;
+    unsafe fn(*mut tagPKImageEncode, *mut tagPKImageDecode, *mut tagCWMTranscodingParam) -> i32;
+pub type PKImageEncodeCreateNewFrameFn = unsafe fn(*mut tagPKImageEncode) -> i32;
+pub type PKImageEncodeReleaseFn = unsafe fn(&mut *mut tagPKImageEncode) -> i32;
 
-pub const BD_1: BITDEPTH_BITS = 0;
-pub const BD_8: BITDEPTH_BITS = 1;
-pub const BD_16: BITDEPTH_BITS = 2;
-pub const BD_16S: BITDEPTH_BITS = 3;
-pub const BD_16F: BITDEPTH_BITS = 4;
-pub const BD_32: BITDEPTH_BITS = 5;
-pub const BD_32S: BITDEPTH_BITS = 6;
-pub const BD_32F: BITDEPTH_BITS = 7;
-pub const BD_5: BITDEPTH_BITS = 8;
-pub const BD_10: BITDEPTH_BITS = 9;
-pub const BD_565: BITDEPTH_BITS = 10;
-pub const BD_1alt: BITDEPTH_BITS = 0xf;
+pub const LOOKUP_FORWARD: u8 = 0;
+pub const LOOKUP_BACKWARD_TIF: u8 = 1;
 
-pub const Y_ONLY: COLORFORMAT = 0;
-pub const YUV_420: COLORFORMAT = 1;
-pub const YUV_422: COLORFORMAT = 2;
-pub const YUV_444: COLORFORMAT = 3;
-pub const CMYK: COLORFORMAT = 4;
-pub const NCOMPONENT: COLORFORMAT = 6;
-pub const CF_RGB: COLORFORMAT = 7;
-pub const CF_RGBE: COLORFORMAT = 8;
-pub const CFT_MAX: COLORFORMAT = 9;
+pub static IID_PKImageScanEncode: PkIid = PkIid::ImageScanEncode;
+pub static IID_PKImageFrameEncode: PkIid = PkIid::ImageFrameEncode;
+pub static IID_PKImageUnsupported: PkIid = PkIid::ImageUnsupported;
+pub static IID_PKImageWmpEncode: PkIid = PkIid::ImageWmpEncode;
+pub static IID_PKImageWmpDecode: PkIid = PkIid::ImageWmpDecode;
 
-pub const PK_PI_W0: U32 = 0;
-pub const PK_PI_B0: U32 = 1;
-pub const PK_PI_RGB: U32 = 2;
-pub const PK_PI_CMYK: U32 = 5;
-pub const PK_PI_NCH: U32 = 100;
-pub const PK_PI_RGBE: U32 = 101;
+#[derive(Debug)]
+pub enum PKCodec {
+    Encode(Box<tagPKImageEncode>),
+    Decode(Box<tagPKImageDecode>),
+}
 
-pub const PK_pixfmtNul: WMP_GRBIT = 0x00000000;
-pub const PK_pixfmtHasAlpha: WMP_GRBIT = 0x00000010;
-pub const PK_pixfmtPreMul: WMP_GRBIT = 0x00000020;
-pub const PK_pixfmtBGR: WMP_GRBIT = 0x00000040;
-
-pub const LOOKUP_FORWARD: U8 = 0;
-pub const LOOKUP_BACKWARD_TIF: U8 = 1;
-
-pub static IID_PKImageScanEncode: PKIID = 1;
-pub static IID_PKImageFrameEncode: PKIID = 2;
-pub static IID_PKImageUnsupported: PKIID = 100;
-pub static IID_PKImageWmpEncode: PKIID = 101;
-pub static IID_PKImageWmpDecode: PKIID = 201;
-
-static SZ_EXT_JXR: [libc::c_char; 5] = [
-    b'.' as libc::c_char,
-    b'j' as libc::c_char,
-    b'x' as libc::c_char,
-    b'r' as libc::c_char,
-    0,
-];
-static SZ_EXT_WDP: [libc::c_char; 5] = [
-    b'.' as libc::c_char,
-    b'w' as libc::c_char,
-    b'd' as libc::c_char,
-    b'p' as libc::c_char,
-    0,
-];
-static SZ_EXT_HDP: [libc::c_char; 5] = [
-    b'.' as libc::c_char,
-    b'h' as libc::c_char,
-    b'd' as libc::c_char,
-    b'p' as libc::c_char,
-    0,
-];
+static SZ_EXT_JXR: &str = "jxr";
+static SZ_EXT_WDP: &str = "wdp";
+static SZ_EXT_HDP: &str = "hdp";
 
 macro_rules! guid {
     ($data1:expr, $data2:expr, $data3:expr, $d0:expr, $d1:expr, $d2:expr, $d3:expr, $d4:expr, $d5:expr, $d6:expr, $d7:expr) => {
         GUID {
-            Data1: $data1,
-            Data2: $data2,
-            Data3: $data3,
-            Data4: [$d0, $d1, $d2, $d3, $d4, $d5, $d6, $d7],
+            data1: $data1,
+            data2: $data2,
+            data3: $data3,
+            data4: [$d0, $d1, $d2, $d3, $d4, $d5, $d6, $d7],
         }
     };
 }
@@ -263,55 +296,58 @@ pub static GUID_PKPixelFormat12bppYUV420: GUID = pk_guid!(0x44);
 pub static GUID_PKPixelFormat16bppYUV422: GUID = pk_guid!(0x45);
 pub static GUID_PKPixelFormat24bppYUV444: GUID = pk_guid!(0x48);
 
+#[derive(Debug)]
+pub struct PkAlignedAllocation {
+    storage: Box<[u8]>,
+    offset: usize,
+    len: usize,
+}
+
 /// Original struct: `tagPKRect` at `original/jxrlib/jxrgluelib/JXRGlue.h:55`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct tagPKRect {
-    pub X: I32,
-    pub Y: I32,
-    pub Width: I32,
-    pub Height: I32,
+    pub X: i32,
+    pub Y: i32,
+    pub Width: i32,
+    pub Height: i32,
 }
 
 /// Original struct: `IFDEntry` at `original/jxrlib/jxrgluelib/JXRGlue.h:73`.
 #[derive(Debug, Clone, Default)]
 pub struct IFDEntry {
-    pub uTag: CccOpaque,
-    pub uType: CccOpaque,
-    pub uCount: CccOpaque,
-    pub uValue: CccOpaque,
+    pub uTag: u16,
+    pub uType: u16,
+    pub uCount: u32,
+    pub uValue: u32,
 }
 
 /// Original struct: `tagPKPixelInfo` at `original/jxrlib/jxrgluelib/JXRGlue.h:268`.
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct tagPKPixelInfo {
-    pub pGUIDPixFmt: *const PKPixelFormatGUID,
+    pub pGUIDPixFmt: Option<PKPixelFormatGUID>,
     pub cChannel: usize,
-    pub cfColorFormat: COLORFORMAT,
-    pub bdBitDepth: BITDEPTH_BITS,
-    pub cbitUnit: U32,
-    pub grBit: WMP_GRBIT,
-    pub uInterpretation: U32,
-    pub uSamplePerPixel: U32,
-    pub uBitsPerSample: U32,
-    pub uSampleFormat: U32,
+    pub cfColorFormat: ColorFormat,
+    pub bdBitDepth: BitDepth,
+    pub cbitUnit: u32,
+    pub grBit: PixelFormatFlags,
+    pub uInterpretation: PixelFormatInterpretation,
+    pub uSamplePerPixel: u32,
+    pub uBitsPerSample: u32,
+    pub uSampleFormat: u32,
 }
-
-unsafe impl Sync for tagPKPixelInfo {}
 
 /// Original struct: `tagPKStream` at `original/jxrlib/jxrgluelib/JXRGlue.h:319`.
 #[repr(C)]
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct tagPKStream {
     pub InitializeFromFilename: Option<PKStreamInitializeFromFilenameFn>,
     pub Release: Option<PKStreamReleaseFn>,
-    pub fp: *mut libc::FILE,
 }
 
 /// Original struct: `tagPKFactory` at `original/jxrlib/jxrgluelib/JXRGlue.h:330`.
 #[repr(C)]
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct tagPKFactory {
     pub CreateStream: Option<PKCreateStreamFn>,
     pub CreateStreamFromFilename: Option<PKCreateStreamFromFilenameFn>,
@@ -321,7 +357,7 @@ pub struct tagPKFactory {
 
 /// Original struct: `tagPKCodecFactory` at `original/jxrlib/jxrgluelib/JXRGlue.h:351`.
 #[repr(C)]
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct tagPKCodecFactory {
     pub CreateCodec: Option<PKCodecFactoryCreateCodecFn>,
     pub CreateDecoderFromFile: Option<PKCodecFactoryCreateDecoderFromFileFn>,
@@ -331,7 +367,7 @@ pub struct tagPKCodecFactory {
 
 /// Original struct: `tagPKImageEncode` at `original/jxrlib/jxrgluelib/JXRGlue.h:380`.
 #[repr(C)]
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub struct tagPKImageEncode {
     pub Initialize: Option<PKImageEncodeInitializeFn>,
     pub Terminate: Option<PKImageEncodeTerminateFn>,
@@ -348,59 +384,59 @@ pub struct tagPKImageEncode {
     pub Transcode: Option<PKImageEncodeTranscodeFn>,
     pub CreateNewFrame: Option<PKImageEncodeCreateNewFrameFn>,
     pub Release: Option<PKImageEncodeReleaseFn>,
-    pub pStream: *mut WMPStream,
+    pub pStream: Option<NonNull<WMPStream>>,
     pub offStart: usize,
     pub guidPixFormat: PKPixelFormatGUID,
-    pub uWidth: U32,
-    pub uHeight: U32,
-    pub idxCurrentLine: U32,
-    pub fResX: Float,
-    pub fResY: Float,
-    pub cFrame: U32,
-    pub fHeaderDone: Bool,
+    pub uWidth: u32,
+    pub uHeight: u32,
+    pub idxCurrentLine: u32,
+    pub fResX: f32,
+    pub fResY: f32,
+    pub cFrame: u32,
+    pub fHeaderDone: bool,
     pub offPixel: usize,
     pub cbPixel: usize,
-    pub pbColorContext: *mut U8,
-    pub cbColorContext: U32,
-    pub pbEXIFMetadata: *mut U8,
-    pub cbEXIFMetadataByteCount: U32,
-    pub pbGPSInfoMetadata: *mut U8,
-    pub cbGPSInfoMetadataByteCount: U32,
-    pub pbIPTCNAAMetadata: *mut U8,
-    pub cbIPTCNAAMetadataByteCount: U32,
-    pub pbXMPMetadata: *mut U8,
-    pub cbXMPMetadataByteCount: U32,
-    pub pbPhotoshopMetadata: *mut U8,
-    pub cbPhotoshopMetadataByteCount: U32,
+    pub cbColorContext: u32,
+    pub colorContextMemory: Option<Box<[u8]>>,
+    pub cbEXIFMetadataByteCount: u32,
+    pub exifMetadataMemory: Option<Box<[u8]>>,
+    pub cbGPSInfoMetadataByteCount: u32,
+    pub gpsInfoMetadataMemory: Option<Box<[u8]>>,
+    pub cbIPTCNAAMetadataByteCount: u32,
+    pub iptcNAAMetadataMemory: Option<Box<[u8]>>,
+    pub cbXMPMetadataByteCount: u32,
+    pub xmpMetadataMemory: Option<Box<[u8]>>,
+    pub cbPhotoshopMetadataByteCount: u32,
+    pub photoshopMetadataMemory: Option<Box<[u8]>>,
     pub sDescMetadata: DESCRIPTIVEMETADATA,
-    pub bWMP: Bool,
+    pub bWMP: bool,
     pub WMP: tagPKImageEncodeWMP,
 }
 
 /// Original nested struct: `tagPKImageEncode::WMP` at `original/jxrlib/jxrgluelib/JXRGlue.h:443`.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Default)]
 pub struct tagPKImageEncodeWMP {
     pub wmiDEMisc: tagWmpDEMisc,
     pub wmiI: tagCWMImageInfo,
     pub wmiSCP: tagWmpStrCodecParam,
-    pub ctxSC: *mut libc::c_void,
+    pub ctxSC: Option<Box<CWMImageStrCodec>>,
     pub wmiI_Alpha: tagCWMImageInfo,
     pub wmiSCP_Alpha: tagWmpStrCodecParam,
-    pub ctxSC_Alpha: *mut libc::c_void,
-    pub bHasAlpha: Bool,
-    pub nOffImage: Long,
-    pub nCbImage: Long,
-    pub nOffAlpha: Long,
-    pub nCbAlpha: Long,
-    pub oOrientation: ORIENTATION,
-    pub eBandedEncState: BANDEDENCSTATE,
-    pub pPATempFile: *mut WMPStream,
+    pub ctxSC_Alpha: Option<Box<CWMImageStrCodec>>,
+    pub bHasAlpha: bool,
+    pub nOffImage: i64,
+    pub nCbImage: i64,
+    pub nOffAlpha: i64,
+    pub nCbAlpha: i64,
+    pub oOrientation: Orientation,
+    pub eBandedEncState: BandedEncodeState,
+    pub pPATempFile: Option<NonNull<WMPStream>>,
 }
 
 /// Original struct: `tagPKImageDecode` at `original/jxrlib/jxrgluelib/JXRGlue.h:495`.
 #[repr(C)]
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Default)]
 pub struct tagPKImageDecode {
     pub Initialize: Option<PKImageDecodeInitializeFn>,
     pub GetPixelFormat: Option<PKImageDecodeGetPixelFormatFn>,
@@ -413,53 +449,53 @@ pub struct tagPKImageDecode {
     pub GetFrameCount: Option<PKImageDecodeGetFrameCountFn>,
     pub SelectFrame: Option<PKImageDecodeSelectFrameFn>,
     pub Release: Option<PKImageDecodeReleaseFn>,
-    pub pStream: *mut WMPStream,
-    pub fStreamOwner: Bool,
+    pub pStream: Option<NonNull<WMPStream>>,
+    pub fStreamOwner: bool,
     pub offStart: usize,
     pub guidPixFormat: PKPixelFormatGUID,
-    pub uWidth: U32,
-    pub uHeight: U32,
-    pub idxCurrentLine: U32,
-    pub fResX: Float,
-    pub fResY: Float,
-    pub cFrame: U32,
+    pub uWidth: u32,
+    pub uHeight: u32,
+    pub idxCurrentLine: u32,
+    pub fResX: f32,
+    pub fResY: f32,
+    pub cFrame: u32,
     pub WMP: tagPKImageDecodeWMP,
 }
 
 /// Original nested struct: `tagPKImageDecode::WMP` at `original/jxrlib/jxrgluelib/JXRGlue.h:532`.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Default)]
 pub struct tagPKImageDecodeWMP {
     pub wmiDEMisc: tagWmpDEMisc,
     pub wmiI: tagCWMImageInfo,
     pub wmiSCP: tagWmpStrCodecParam,
-    pub ctxSC: *mut libc::c_void,
+    pub ctxSC: Option<Box<CWMImageStrCodec>>,
     pub wmiI_Alpha: tagCWMImageInfo,
     pub wmiSCP_Alpha: tagWmpStrCodecParam,
-    pub ctxSC_Alpha: *mut libc::c_void,
-    pub bHasAlpha: Bool,
-    pub nOffImage: Long,
-    pub nCbImage: Long,
-    pub nOffAlpha: Long,
-    pub nCbAlpha: Long,
-    pub bIgnoreOverlap: Bool,
+    pub ctxSC_Alpha: Option<Box<CWMImageStrCodec>>,
+    pub bHasAlpha: bool,
+    pub nOffImage: i64,
+    pub nCbImage: i64,
+    pub nOffAlpha: i64,
+    pub nCbAlpha: i64,
+    pub bIgnoreOverlap: i32,
     pub DecoderCurrMBRow: usize,
     pub DecoderCurrAlphaMBRow: usize,
     pub cMarker: usize,
     pub cLinesDecoded: usize,
     pub cLinesCropped: usize,
-    pub fFirstNonZeroDecode: Bool,
-    pub fOrientationFromContainer: Bool,
-    pub oOrientationFromContainer: ORIENTATION,
+    pub fFirstNonZeroDecode: bool,
+    pub fOrientationFromContainer: bool,
+    pub oOrientationFromContainer: Orientation,
     pub sDescMetadata: DESCRIPTIVEMETADATA,
 }
 
 /// Original type: `CWMIStrCodecParam` used from `original/jxrlib/jxrgluelib/JXRGlue.h`.
-pub type tagWmpStrCodecParam = tagCWMIStrCodecParam;
+pub use crate::image::sys::windowsmediaphoto::tagCWMIStrCodecParam as tagWmpStrCodecParam;
 
 /// Original struct: `tagPKFormatConverter` at `original/jxrlib/jxrgluelib/JXRGlue.h:589`.
 #[repr(C)]
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Default)]
 pub struct tagPKFormatConverter {
     pub Initialize: Option<PKFormatConverterInitializeFn>,
     pub InitializeConvert: Option<PKFormatConverterInitializeConvertFn>,
@@ -468,854 +504,851 @@ pub struct tagPKFormatConverter {
     pub GetSize: Option<PKFormatConverterGetSizeFn>,
     pub GetResolution: Option<PKFormatConverterGetResolutionFn>,
     pub Copy: Option<PKFormatConverterCopyFn>,
-    pub Convert: Option<PKFormatConverterCopyFn>,
+    pub Convert: Option<PKPixelConverterFn>,
     pub Release: Option<PKFormatConverterReleaseFn>,
-    pub pDecoder: *mut tagPKImageDecode,
+    pub pDecoder: Option<NonNull<tagPKImageDecode>>,
     pub enPixelFormat: PKPixelFormatGUID,
 }
 
 /// Original struct: `tagPKIIDInfo` at `original/jxrlib/jxrgluelib/JXRGlue.c:271`.
-#[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct tagPKIIDInfo {
-    pub szExt: *const libc::c_char,
-    pub pIIDEnc: *const PKIID,
-    pub pIIDDec: *const PKIID,
+    pub szExt: &'static str,
+    pub pIIDEnc: PkIid,
+    pub pIIDDec: PkIid,
 }
-
-unsafe impl Sync for tagPKIIDInfo {}
 
 static IID_INFO: [tagPKIIDInfo; 3] = [
     tagPKIIDInfo {
-        szExt: SZ_EXT_JXR.as_ptr(),
-        pIIDEnc: std::ptr::addr_of!(IID_PKImageWmpEncode),
-        pIIDDec: std::ptr::addr_of!(IID_PKImageWmpDecode),
+        szExt: SZ_EXT_JXR,
+        pIIDEnc: IID_PKImageWmpEncode,
+        pIIDDec: IID_PKImageWmpDecode,
     },
     tagPKIIDInfo {
-        szExt: SZ_EXT_WDP.as_ptr(),
-        pIIDEnc: std::ptr::addr_of!(IID_PKImageUnsupported),
-        pIIDDec: std::ptr::addr_of!(IID_PKImageWmpDecode),
+        szExt: SZ_EXT_WDP,
+        pIIDEnc: IID_PKImageUnsupported,
+        pIIDDec: IID_PKImageWmpDecode,
     },
     tagPKIIDInfo {
-        szExt: SZ_EXT_HDP.as_ptr(),
-        pIIDEnc: std::ptr::addr_of!(IID_PKImageUnsupported),
-        pIIDDec: std::ptr::addr_of!(IID_PKImageWmpDecode),
+        szExt: SZ_EXT_HDP,
+        pIIDEnc: IID_PKImageUnsupported,
+        pIIDDec: IID_PKImageWmpDecode,
     },
 ];
 
 static PIXEL_INFO: [tagPKPixelInfo; 68] = [
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormatDontCare),
+        pGUIDPixFmt: Some(GUID_PKPixelFormatDontCare),
         cChannel: 1,
-        cfColorFormat: Y_ONLY,
-        bdBitDepth: BD_8,
+        cfColorFormat: ColorFormat::YOnly,
+        bdBitDepth: BitDepth::Eight,
         cbitUnit: 8,
-        grBit: PK_pixfmtNul,
-        uInterpretation: 0,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::WhiteIsZero,
         uSamplePerPixel: 0,
         uBitsPerSample: 0,
         uSampleFormat: 0,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormatBlackWhite),
+        pGUIDPixFmt: Some(GUID_PKPixelFormatBlackWhite),
         cChannel: 1,
-        cfColorFormat: Y_ONLY,
-        bdBitDepth: BD_1,
+        cfColorFormat: ColorFormat::YOnly,
+        bdBitDepth: BitDepth::One,
         cbitUnit: 1,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_B0,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::BlackIsZero,
         uSamplePerPixel: 1,
         uBitsPerSample: 1,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormatBlackWhite),
+        pGUIDPixFmt: Some(GUID_PKPixelFormatBlackWhite),
         cChannel: 1,
-        cfColorFormat: Y_ONLY,
-        bdBitDepth: BD_1,
+        cfColorFormat: ColorFormat::YOnly,
+        bdBitDepth: BitDepth::One,
         cbitUnit: 1,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_W0,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::WhiteIsZero,
         uSamplePerPixel: 1,
         uBitsPerSample: 1,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat8bppGray),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat8bppGray),
         cChannel: 1,
-        cfColorFormat: Y_ONLY,
-        bdBitDepth: BD_8,
+        cfColorFormat: ColorFormat::YOnly,
+        bdBitDepth: BitDepth::Eight,
         cbitUnit: 8,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_B0,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::BlackIsZero,
         uSamplePerPixel: 1,
         uBitsPerSample: 8,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat16bppGray),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat16bppGray),
         cChannel: 1,
-        cfColorFormat: Y_ONLY,
-        bdBitDepth: BD_16,
+        cfColorFormat: ColorFormat::YOnly,
+        bdBitDepth: BitDepth::Sixteen,
         cbitUnit: 16,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_B0,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::BlackIsZero,
         uSamplePerPixel: 1,
         uBitsPerSample: 16,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat16bppGrayFixedPoint),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat16bppGrayFixedPoint),
         cChannel: 1,
-        cfColorFormat: Y_ONLY,
-        bdBitDepth: BD_16S,
+        cfColorFormat: ColorFormat::YOnly,
+        bdBitDepth: BitDepth::SixteenS,
         cbitUnit: 16,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_B0,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::BlackIsZero,
         uSamplePerPixel: 1,
         uBitsPerSample: 16,
         uSampleFormat: 2,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat16bppGrayHalf),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat16bppGrayHalf),
         cChannel: 1,
-        cfColorFormat: Y_ONLY,
-        bdBitDepth: BD_16F,
+        cfColorFormat: ColorFormat::YOnly,
+        bdBitDepth: BitDepth::SixteenF,
         cbitUnit: 16,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_B0,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::BlackIsZero,
         uSamplePerPixel: 1,
         uBitsPerSample: 16,
         uSampleFormat: 3,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat32bppGrayFixedPoint),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat32bppGrayFixedPoint),
         cChannel: 1,
-        cfColorFormat: Y_ONLY,
-        bdBitDepth: BD_32S,
+        cfColorFormat: ColorFormat::YOnly,
+        bdBitDepth: BitDepth::ThirtyTwoS,
         cbitUnit: 32,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_B0,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::BlackIsZero,
         uSamplePerPixel: 1,
         uBitsPerSample: 32,
         uSampleFormat: 2,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat32bppGrayFloat),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat32bppGrayFloat),
         cChannel: 1,
-        cfColorFormat: Y_ONLY,
-        bdBitDepth: BD_32F,
+        cfColorFormat: ColorFormat::YOnly,
+        bdBitDepth: BitDepth::ThirtyTwoF,
         cbitUnit: 32,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_B0,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::BlackIsZero,
         uSamplePerPixel: 1,
         uBitsPerSample: 32,
         uSampleFormat: 3,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat24bppRGB),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat24bppRGB),
         cChannel: 3,
-        cfColorFormat: CF_RGB,
-        bdBitDepth: BD_8,
+        cfColorFormat: ColorFormat::Rgb,
+        bdBitDepth: BitDepth::Eight,
         cbitUnit: 24,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_RGB,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::Rgb,
         uSamplePerPixel: 3,
         uBitsPerSample: 8,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat24bppBGR),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat24bppBGR),
         cChannel: 3,
-        cfColorFormat: CF_RGB,
-        bdBitDepth: BD_8,
+        cfColorFormat: ColorFormat::Rgb,
+        bdBitDepth: BitDepth::Eight,
         cbitUnit: 24,
-        grBit: PK_pixfmtBGR,
-        uInterpretation: PK_PI_RGB,
+        grBit: PixelFormatFlags::BGR,
+        uInterpretation: PixelFormatInterpretation::Rgb,
         uSamplePerPixel: 3,
         uBitsPerSample: 8,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat32bppRGB),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat32bppRGB),
         cChannel: 3,
-        cfColorFormat: CF_RGB,
-        bdBitDepth: BD_8,
+        cfColorFormat: ColorFormat::Rgb,
+        bdBitDepth: BitDepth::Eight,
         cbitUnit: 32,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_RGB,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::Rgb,
         uSamplePerPixel: 3,
         uBitsPerSample: 8,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat32bppBGR),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat32bppBGR),
         cChannel: 3,
-        cfColorFormat: CF_RGB,
-        bdBitDepth: BD_8,
+        cfColorFormat: ColorFormat::Rgb,
+        bdBitDepth: BitDepth::Eight,
         cbitUnit: 32,
-        grBit: PK_pixfmtBGR,
-        uInterpretation: PK_PI_RGB,
+        grBit: PixelFormatFlags::BGR,
+        uInterpretation: PixelFormatInterpretation::Rgb,
         uSamplePerPixel: 3,
         uBitsPerSample: 8,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat48bppRGB),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat48bppRGB),
         cChannel: 3,
-        cfColorFormat: CF_RGB,
-        bdBitDepth: BD_16,
+        cfColorFormat: ColorFormat::Rgb,
+        bdBitDepth: BitDepth::Sixteen,
         cbitUnit: 48,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_RGB,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::Rgb,
         uSamplePerPixel: 3,
         uBitsPerSample: 16,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat48bppRGBFixedPoint),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat48bppRGBFixedPoint),
         cChannel: 3,
-        cfColorFormat: CF_RGB,
-        bdBitDepth: BD_16S,
+        cfColorFormat: ColorFormat::Rgb,
+        bdBitDepth: BitDepth::SixteenS,
         cbitUnit: 48,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_RGB,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::Rgb,
         uSamplePerPixel: 3,
         uBitsPerSample: 16,
         uSampleFormat: 2,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat48bppRGBHalf),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat48bppRGBHalf),
         cChannel: 3,
-        cfColorFormat: CF_RGB,
-        bdBitDepth: BD_16F,
+        cfColorFormat: ColorFormat::Rgb,
+        bdBitDepth: BitDepth::SixteenF,
         cbitUnit: 48,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_RGB,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::Rgb,
         uSamplePerPixel: 3,
         uBitsPerSample: 16,
         uSampleFormat: 3,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat64bppRGBFixedPoint),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat64bppRGBFixedPoint),
         cChannel: 3,
-        cfColorFormat: CF_RGB,
-        bdBitDepth: BD_16S,
+        cfColorFormat: ColorFormat::Rgb,
+        bdBitDepth: BitDepth::SixteenS,
         cbitUnit: 64,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_RGB,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::Rgb,
         uSamplePerPixel: 3,
         uBitsPerSample: 16,
         uSampleFormat: 2,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat64bppRGBHalf),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat64bppRGBHalf),
         cChannel: 3,
-        cfColorFormat: CF_RGB,
-        bdBitDepth: BD_16F,
+        cfColorFormat: ColorFormat::Rgb,
+        bdBitDepth: BitDepth::SixteenF,
         cbitUnit: 64,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_RGB,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::Rgb,
         uSamplePerPixel: 3,
         uBitsPerSample: 16,
         uSampleFormat: 3,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat96bppRGBFixedPoint),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat96bppRGBFixedPoint),
         cChannel: 3,
-        cfColorFormat: CF_RGB,
-        bdBitDepth: BD_32S,
+        cfColorFormat: ColorFormat::Rgb,
+        bdBitDepth: BitDepth::ThirtyTwoS,
         cbitUnit: 96,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_RGB,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::Rgb,
         uSamplePerPixel: 3,
         uBitsPerSample: 32,
         uSampleFormat: 2,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat96bppRGBFloat),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat96bppRGBFloat),
         cChannel: 3,
-        cfColorFormat: CF_RGB,
-        bdBitDepth: BD_32F,
+        cfColorFormat: ColorFormat::Rgb,
+        bdBitDepth: BitDepth::ThirtyTwoF,
         cbitUnit: 96,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_RGB,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::Rgb,
         uSamplePerPixel: 3,
         uBitsPerSample: 32,
         uSampleFormat: 3,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat128bppRGBFixedPoint),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat128bppRGBFixedPoint),
         cChannel: 3,
-        cfColorFormat: CF_RGB,
-        bdBitDepth: BD_32S,
+        cfColorFormat: ColorFormat::Rgb,
+        bdBitDepth: BitDepth::ThirtyTwoS,
         cbitUnit: 128,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_RGB,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::Rgb,
         uSamplePerPixel: 3,
         uBitsPerSample: 32,
         uSampleFormat: 2,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat128bppRGBFloat),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat128bppRGBFloat),
         cChannel: 3,
-        cfColorFormat: CF_RGB,
-        bdBitDepth: BD_32F,
+        cfColorFormat: ColorFormat::Rgb,
+        bdBitDepth: BitDepth::ThirtyTwoF,
         cbitUnit: 128,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_RGB,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::Rgb,
         uSamplePerPixel: 3,
         uBitsPerSample: 32,
         uSampleFormat: 3,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat32bppBGRA),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat32bppBGRA),
         cChannel: 4,
-        cfColorFormat: CF_RGB,
-        bdBitDepth: BD_8,
+        cfColorFormat: ColorFormat::Rgb,
+        bdBitDepth: BitDepth::Eight,
         cbitUnit: 32,
-        grBit: PK_pixfmtHasAlpha | PK_pixfmtBGR,
-        uInterpretation: PK_PI_RGB,
+        grBit: PixelFormatFlags::HAS_ALPHA_BGR,
+        uInterpretation: PixelFormatInterpretation::Rgb,
         uSamplePerPixel: 4,
         uBitsPerSample: 8,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat32bppRGBA),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat32bppRGBA),
         cChannel: 4,
-        cfColorFormat: CF_RGB,
-        bdBitDepth: BD_8,
+        cfColorFormat: ColorFormat::Rgb,
+        bdBitDepth: BitDepth::Eight,
         cbitUnit: 32,
-        grBit: PK_pixfmtHasAlpha,
-        uInterpretation: PK_PI_RGB,
+        grBit: PixelFormatFlags::HAS_ALPHA,
+        uInterpretation: PixelFormatInterpretation::Rgb,
         uSamplePerPixel: 4,
         uBitsPerSample: 8,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat64bppRGBA),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat64bppRGBA),
         cChannel: 4,
-        cfColorFormat: CF_RGB,
-        bdBitDepth: BD_16,
+        cfColorFormat: ColorFormat::Rgb,
+        bdBitDepth: BitDepth::Sixteen,
         cbitUnit: 64,
-        grBit: PK_pixfmtHasAlpha,
-        uInterpretation: PK_PI_RGB,
+        grBit: PixelFormatFlags::HAS_ALPHA,
+        uInterpretation: PixelFormatInterpretation::Rgb,
         uSamplePerPixel: 4,
         uBitsPerSample: 16,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat64bppRGBAFixedPoint),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat64bppRGBAFixedPoint),
         cChannel: 4,
-        cfColorFormat: CF_RGB,
-        bdBitDepth: BD_16S,
+        cfColorFormat: ColorFormat::Rgb,
+        bdBitDepth: BitDepth::SixteenS,
         cbitUnit: 64,
-        grBit: PK_pixfmtHasAlpha,
-        uInterpretation: PK_PI_RGB,
+        grBit: PixelFormatFlags::HAS_ALPHA,
+        uInterpretation: PixelFormatInterpretation::Rgb,
         uSamplePerPixel: 4,
         uBitsPerSample: 16,
         uSampleFormat: 2,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat64bppRGBAHalf),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat64bppRGBAHalf),
         cChannel: 4,
-        cfColorFormat: CF_RGB,
-        bdBitDepth: BD_16F,
+        cfColorFormat: ColorFormat::Rgb,
+        bdBitDepth: BitDepth::SixteenF,
         cbitUnit: 64,
-        grBit: PK_pixfmtHasAlpha,
-        uInterpretation: PK_PI_RGB,
+        grBit: PixelFormatFlags::HAS_ALPHA,
+        uInterpretation: PixelFormatInterpretation::Rgb,
         uSamplePerPixel: 4,
         uBitsPerSample: 16,
         uSampleFormat: 3,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat128bppRGBAFixedPoint),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat128bppRGBAFixedPoint),
         cChannel: 4,
-        cfColorFormat: CF_RGB,
-        bdBitDepth: BD_32S,
+        cfColorFormat: ColorFormat::Rgb,
+        bdBitDepth: BitDepth::ThirtyTwoS,
         cbitUnit: 128,
-        grBit: PK_pixfmtHasAlpha,
-        uInterpretation: PK_PI_RGB,
+        grBit: PixelFormatFlags::HAS_ALPHA,
+        uInterpretation: PixelFormatInterpretation::Rgb,
         uSamplePerPixel: 4,
         uBitsPerSample: 32,
         uSampleFormat: 2,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat128bppRGBAFloat),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat128bppRGBAFloat),
         cChannel: 4,
-        cfColorFormat: CF_RGB,
-        bdBitDepth: BD_32F,
+        cfColorFormat: ColorFormat::Rgb,
+        bdBitDepth: BitDepth::ThirtyTwoF,
         cbitUnit: 128,
-        grBit: PK_pixfmtHasAlpha,
-        uInterpretation: PK_PI_RGB,
+        grBit: PixelFormatFlags::HAS_ALPHA,
+        uInterpretation: PixelFormatInterpretation::Rgb,
         uSamplePerPixel: 4,
         uBitsPerSample: 32,
         uSampleFormat: 3,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat32bppPBGRA),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat32bppPBGRA),
         cChannel: 4,
-        cfColorFormat: CF_RGB,
-        bdBitDepth: BD_8,
+        cfColorFormat: ColorFormat::Rgb,
+        bdBitDepth: BitDepth::Eight,
         cbitUnit: 32,
-        grBit: PK_pixfmtHasAlpha | PK_pixfmtPreMul | PK_pixfmtBGR,
-        uInterpretation: PK_PI_RGB,
+        grBit: PixelFormatFlags::HAS_ALPHA_PRE_MULTIPLIED_BGR,
+        uInterpretation: PixelFormatInterpretation::Rgb,
         uSamplePerPixel: 4,
         uBitsPerSample: 8,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat32bppPRGBA),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat32bppPRGBA),
         cChannel: 4,
-        cfColorFormat: CF_RGB,
-        bdBitDepth: BD_8,
+        cfColorFormat: ColorFormat::Rgb,
+        bdBitDepth: BitDepth::Eight,
         cbitUnit: 32,
-        grBit: PK_pixfmtHasAlpha | PK_pixfmtPreMul,
-        uInterpretation: PK_PI_RGB,
+        grBit: PixelFormatFlags::HAS_ALPHA_PRE_MULTIPLIED,
+        uInterpretation: PixelFormatInterpretation::Rgb,
         uSamplePerPixel: 4,
         uBitsPerSample: 8,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat64bppPRGBA),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat64bppPRGBA),
         cChannel: 4,
-        cfColorFormat: CF_RGB,
-        bdBitDepth: BD_16,
+        cfColorFormat: ColorFormat::Rgb,
+        bdBitDepth: BitDepth::Sixteen,
         cbitUnit: 64,
-        grBit: PK_pixfmtHasAlpha | PK_pixfmtPreMul,
-        uInterpretation: PK_PI_RGB,
+        grBit: PixelFormatFlags::HAS_ALPHA_PRE_MULTIPLIED,
+        uInterpretation: PixelFormatInterpretation::Rgb,
         uSamplePerPixel: 4,
         uBitsPerSample: 16,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat128bppPRGBAFloat),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat128bppPRGBAFloat),
         cChannel: 4,
-        cfColorFormat: CF_RGB,
-        bdBitDepth: BD_32F,
+        cfColorFormat: ColorFormat::Rgb,
+        bdBitDepth: BitDepth::ThirtyTwoF,
         cbitUnit: 128,
-        grBit: PK_pixfmtHasAlpha | PK_pixfmtPreMul,
-        uInterpretation: PK_PI_RGB,
+        grBit: PixelFormatFlags::HAS_ALPHA_PRE_MULTIPLIED,
+        uInterpretation: PixelFormatInterpretation::Rgb,
         uSamplePerPixel: 4,
         uBitsPerSample: 32,
         uSampleFormat: 3,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat16bppRGB555),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat16bppRGB555),
         cChannel: 3,
-        cfColorFormat: CF_RGB,
-        bdBitDepth: BD_5,
+        cfColorFormat: ColorFormat::Rgb,
+        bdBitDepth: BitDepth::Five,
         cbitUnit: 16,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_RGB,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::Rgb,
         uSamplePerPixel: 3,
         uBitsPerSample: 5,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat16bppRGB565),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat16bppRGB565),
         cChannel: 3,
-        cfColorFormat: CF_RGB,
-        bdBitDepth: BD_565,
+        cfColorFormat: ColorFormat::Rgb,
+        bdBitDepth: BitDepth::FiveSixFive,
         cbitUnit: 16,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_RGB,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::Rgb,
         uSamplePerPixel: 3,
         uBitsPerSample: 6,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat32bppRGB101010),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat32bppRGB101010),
         cChannel: 3,
-        cfColorFormat: CF_RGB,
-        bdBitDepth: BD_10,
+        cfColorFormat: ColorFormat::Rgb,
+        bdBitDepth: BitDepth::Ten,
         cbitUnit: 32,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_RGB,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::Rgb,
         uSamplePerPixel: 3,
         uBitsPerSample: 10,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat32bppCMYK),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat32bppCMYK),
         cChannel: 4,
-        cfColorFormat: CMYK,
-        bdBitDepth: BD_8,
+        cfColorFormat: ColorFormat::Cmyk,
+        bdBitDepth: BitDepth::Eight,
         cbitUnit: 32,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_CMYK,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::Cmyk,
         uSamplePerPixel: 4,
         uBitsPerSample: 8,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat40bppCMYKAlpha),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat40bppCMYKAlpha),
         cChannel: 5,
-        cfColorFormat: CMYK,
-        bdBitDepth: BD_8,
+        cfColorFormat: ColorFormat::Cmyk,
+        bdBitDepth: BitDepth::Eight,
         cbitUnit: 40,
-        grBit: PK_pixfmtHasAlpha,
-        uInterpretation: PK_PI_CMYK,
+        grBit: PixelFormatFlags::HAS_ALPHA,
+        uInterpretation: PixelFormatInterpretation::Cmyk,
         uSamplePerPixel: 5,
         uBitsPerSample: 8,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat64bppCMYK),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat64bppCMYK),
         cChannel: 4,
-        cfColorFormat: CMYK,
-        bdBitDepth: BD_16,
+        cfColorFormat: ColorFormat::Cmyk,
+        bdBitDepth: BitDepth::Sixteen,
         cbitUnit: 64,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_CMYK,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::Cmyk,
         uSamplePerPixel: 4,
         uBitsPerSample: 16,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat80bppCMYKAlpha),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat80bppCMYKAlpha),
         cChannel: 5,
-        cfColorFormat: CMYK,
-        bdBitDepth: BD_16,
+        cfColorFormat: ColorFormat::Cmyk,
+        bdBitDepth: BitDepth::Sixteen,
         cbitUnit: 80,
-        grBit: PK_pixfmtHasAlpha,
-        uInterpretation: PK_PI_CMYK,
+        grBit: PixelFormatFlags::HAS_ALPHA,
+        uInterpretation: PixelFormatInterpretation::Cmyk,
         uSamplePerPixel: 5,
         uBitsPerSample: 16,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat24bpp3Channels),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat24bpp3Channels),
         cChannel: 3,
-        cfColorFormat: NCOMPONENT,
-        bdBitDepth: BD_8,
+        cfColorFormat: ColorFormat::NComponent,
+        bdBitDepth: BitDepth::Eight,
         cbitUnit: 24,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_NCH,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::NChannel,
         uSamplePerPixel: 3,
         uBitsPerSample: 8,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat32bpp4Channels),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat32bpp4Channels),
         cChannel: 4,
-        cfColorFormat: NCOMPONENT,
-        bdBitDepth: BD_8,
+        cfColorFormat: ColorFormat::NComponent,
+        bdBitDepth: BitDepth::Eight,
         cbitUnit: 32,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_NCH,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::NChannel,
         uSamplePerPixel: 4,
         uBitsPerSample: 8,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat40bpp5Channels),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat40bpp5Channels),
         cChannel: 5,
-        cfColorFormat: NCOMPONENT,
-        bdBitDepth: BD_8,
+        cfColorFormat: ColorFormat::NComponent,
+        bdBitDepth: BitDepth::Eight,
         cbitUnit: 40,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_NCH,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::NChannel,
         uSamplePerPixel: 5,
         uBitsPerSample: 8,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat48bpp6Channels),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat48bpp6Channels),
         cChannel: 6,
-        cfColorFormat: NCOMPONENT,
-        bdBitDepth: BD_8,
+        cfColorFormat: ColorFormat::NComponent,
+        bdBitDepth: BitDepth::Eight,
         cbitUnit: 48,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_NCH,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::NChannel,
         uSamplePerPixel: 6,
         uBitsPerSample: 8,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat56bpp7Channels),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat56bpp7Channels),
         cChannel: 7,
-        cfColorFormat: NCOMPONENT,
-        bdBitDepth: BD_8,
+        cfColorFormat: ColorFormat::NComponent,
+        bdBitDepth: BitDepth::Eight,
         cbitUnit: 56,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_NCH,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::NChannel,
         uSamplePerPixel: 7,
         uBitsPerSample: 8,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat64bpp8Channels),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat64bpp8Channels),
         cChannel: 8,
-        cfColorFormat: NCOMPONENT,
-        bdBitDepth: BD_8,
+        cfColorFormat: ColorFormat::NComponent,
+        bdBitDepth: BitDepth::Eight,
         cbitUnit: 64,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_NCH,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::NChannel,
         uSamplePerPixel: 8,
         uBitsPerSample: 8,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat32bpp3ChannelsAlpha),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat32bpp3ChannelsAlpha),
         cChannel: 4,
-        cfColorFormat: NCOMPONENT,
-        bdBitDepth: BD_8,
+        cfColorFormat: ColorFormat::NComponent,
+        bdBitDepth: BitDepth::Eight,
         cbitUnit: 32,
-        grBit: PK_pixfmtHasAlpha,
-        uInterpretation: PK_PI_NCH,
+        grBit: PixelFormatFlags::HAS_ALPHA,
+        uInterpretation: PixelFormatInterpretation::NChannel,
         uSamplePerPixel: 4,
         uBitsPerSample: 8,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat40bpp4ChannelsAlpha),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat40bpp4ChannelsAlpha),
         cChannel: 5,
-        cfColorFormat: NCOMPONENT,
-        bdBitDepth: BD_8,
+        cfColorFormat: ColorFormat::NComponent,
+        bdBitDepth: BitDepth::Eight,
         cbitUnit: 40,
-        grBit: PK_pixfmtHasAlpha,
-        uInterpretation: PK_PI_NCH,
+        grBit: PixelFormatFlags::HAS_ALPHA,
+        uInterpretation: PixelFormatInterpretation::NChannel,
         uSamplePerPixel: 5,
         uBitsPerSample: 8,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat48bpp5ChannelsAlpha),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat48bpp5ChannelsAlpha),
         cChannel: 6,
-        cfColorFormat: NCOMPONENT,
-        bdBitDepth: BD_8,
+        cfColorFormat: ColorFormat::NComponent,
+        bdBitDepth: BitDepth::Eight,
         cbitUnit: 48,
-        grBit: PK_pixfmtHasAlpha,
-        uInterpretation: PK_PI_NCH,
+        grBit: PixelFormatFlags::HAS_ALPHA,
+        uInterpretation: PixelFormatInterpretation::NChannel,
         uSamplePerPixel: 6,
         uBitsPerSample: 8,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat56bpp6ChannelsAlpha),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat56bpp6ChannelsAlpha),
         cChannel: 7,
-        cfColorFormat: NCOMPONENT,
-        bdBitDepth: BD_8,
+        cfColorFormat: ColorFormat::NComponent,
+        bdBitDepth: BitDepth::Eight,
         cbitUnit: 56,
-        grBit: PK_pixfmtHasAlpha,
-        uInterpretation: PK_PI_NCH,
+        grBit: PixelFormatFlags::HAS_ALPHA,
+        uInterpretation: PixelFormatInterpretation::NChannel,
         uSamplePerPixel: 7,
         uBitsPerSample: 8,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat64bpp7ChannelsAlpha),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat64bpp7ChannelsAlpha),
         cChannel: 8,
-        cfColorFormat: NCOMPONENT,
-        bdBitDepth: BD_8,
+        cfColorFormat: ColorFormat::NComponent,
+        bdBitDepth: BitDepth::Eight,
         cbitUnit: 64,
-        grBit: PK_pixfmtHasAlpha,
-        uInterpretation: PK_PI_NCH,
+        grBit: PixelFormatFlags::HAS_ALPHA,
+        uInterpretation: PixelFormatInterpretation::NChannel,
         uSamplePerPixel: 8,
         uBitsPerSample: 8,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat72bpp8ChannelsAlpha),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat72bpp8ChannelsAlpha),
         cChannel: 9,
-        cfColorFormat: NCOMPONENT,
-        bdBitDepth: BD_8,
+        cfColorFormat: ColorFormat::NComponent,
+        bdBitDepth: BitDepth::Eight,
         cbitUnit: 72,
-        grBit: PK_pixfmtHasAlpha,
-        uInterpretation: PK_PI_NCH,
+        grBit: PixelFormatFlags::HAS_ALPHA,
+        uInterpretation: PixelFormatInterpretation::NChannel,
         uSamplePerPixel: 9,
         uBitsPerSample: 8,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat48bpp3Channels),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat48bpp3Channels),
         cChannel: 3,
-        cfColorFormat: NCOMPONENT,
-        bdBitDepth: BD_16,
+        cfColorFormat: ColorFormat::NComponent,
+        bdBitDepth: BitDepth::Sixteen,
         cbitUnit: 48,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_NCH,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::NChannel,
         uSamplePerPixel: 3,
         uBitsPerSample: 16,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat64bpp4Channels),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat64bpp4Channels),
         cChannel: 4,
-        cfColorFormat: NCOMPONENT,
-        bdBitDepth: BD_16,
+        cfColorFormat: ColorFormat::NComponent,
+        bdBitDepth: BitDepth::Sixteen,
         cbitUnit: 64,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_NCH,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::NChannel,
         uSamplePerPixel: 4,
         uBitsPerSample: 16,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat80bpp5Channels),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat80bpp5Channels),
         cChannel: 5,
-        cfColorFormat: NCOMPONENT,
-        bdBitDepth: BD_16,
+        cfColorFormat: ColorFormat::NComponent,
+        bdBitDepth: BitDepth::Sixteen,
         cbitUnit: 80,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_NCH,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::NChannel,
         uSamplePerPixel: 5,
         uBitsPerSample: 16,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat96bpp6Channels),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat96bpp6Channels),
         cChannel: 6,
-        cfColorFormat: NCOMPONENT,
-        bdBitDepth: BD_16,
+        cfColorFormat: ColorFormat::NComponent,
+        bdBitDepth: BitDepth::Sixteen,
         cbitUnit: 96,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_NCH,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::NChannel,
         uSamplePerPixel: 6,
         uBitsPerSample: 16,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat112bpp7Channels),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat112bpp7Channels),
         cChannel: 7,
-        cfColorFormat: NCOMPONENT,
-        bdBitDepth: BD_16,
+        cfColorFormat: ColorFormat::NComponent,
+        bdBitDepth: BitDepth::Sixteen,
         cbitUnit: 112,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_NCH,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::NChannel,
         uSamplePerPixel: 7,
         uBitsPerSample: 16,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat128bpp8Channels),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat128bpp8Channels),
         cChannel: 8,
-        cfColorFormat: NCOMPONENT,
-        bdBitDepth: BD_16,
+        cfColorFormat: ColorFormat::NComponent,
+        bdBitDepth: BitDepth::Sixteen,
         cbitUnit: 128,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_NCH,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::NChannel,
         uSamplePerPixel: 8,
         uBitsPerSample: 16,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat64bpp3ChannelsAlpha),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat64bpp3ChannelsAlpha),
         cChannel: 4,
-        cfColorFormat: NCOMPONENT,
-        bdBitDepth: BD_16,
+        cfColorFormat: ColorFormat::NComponent,
+        bdBitDepth: BitDepth::Sixteen,
         cbitUnit: 64,
-        grBit: PK_pixfmtHasAlpha,
-        uInterpretation: PK_PI_NCH,
+        grBit: PixelFormatFlags::HAS_ALPHA,
+        uInterpretation: PixelFormatInterpretation::NChannel,
         uSamplePerPixel: 4,
         uBitsPerSample: 16,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat80bpp4ChannelsAlpha),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat80bpp4ChannelsAlpha),
         cChannel: 5,
-        cfColorFormat: NCOMPONENT,
-        bdBitDepth: BD_16,
+        cfColorFormat: ColorFormat::NComponent,
+        bdBitDepth: BitDepth::Sixteen,
         cbitUnit: 80,
-        grBit: PK_pixfmtHasAlpha,
-        uInterpretation: PK_PI_NCH,
+        grBit: PixelFormatFlags::HAS_ALPHA,
+        uInterpretation: PixelFormatInterpretation::NChannel,
         uSamplePerPixel: 5,
         uBitsPerSample: 16,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat96bpp5ChannelsAlpha),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat96bpp5ChannelsAlpha),
         cChannel: 6,
-        cfColorFormat: NCOMPONENT,
-        bdBitDepth: BD_16,
+        cfColorFormat: ColorFormat::NComponent,
+        bdBitDepth: BitDepth::Sixteen,
         cbitUnit: 96,
-        grBit: PK_pixfmtHasAlpha,
-        uInterpretation: PK_PI_NCH,
+        grBit: PixelFormatFlags::HAS_ALPHA,
+        uInterpretation: PixelFormatInterpretation::NChannel,
         uSamplePerPixel: 6,
         uBitsPerSample: 16,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat112bpp6ChannelsAlpha),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat112bpp6ChannelsAlpha),
         cChannel: 7,
-        cfColorFormat: NCOMPONENT,
-        bdBitDepth: BD_16,
+        cfColorFormat: ColorFormat::NComponent,
+        bdBitDepth: BitDepth::Sixteen,
         cbitUnit: 112,
-        grBit: PK_pixfmtHasAlpha,
-        uInterpretation: PK_PI_NCH,
+        grBit: PixelFormatFlags::HAS_ALPHA,
+        uInterpretation: PixelFormatInterpretation::NChannel,
         uSamplePerPixel: 7,
         uBitsPerSample: 16,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat128bpp7ChannelsAlpha),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat128bpp7ChannelsAlpha),
         cChannel: 8,
-        cfColorFormat: NCOMPONENT,
-        bdBitDepth: BD_16,
+        cfColorFormat: ColorFormat::NComponent,
+        bdBitDepth: BitDepth::Sixteen,
         cbitUnit: 128,
-        grBit: PK_pixfmtHasAlpha,
-        uInterpretation: PK_PI_NCH,
+        grBit: PixelFormatFlags::HAS_ALPHA,
+        uInterpretation: PixelFormatInterpretation::NChannel,
         uSamplePerPixel: 8,
         uBitsPerSample: 16,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat144bpp8ChannelsAlpha),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat144bpp8ChannelsAlpha),
         cChannel: 9,
-        cfColorFormat: NCOMPONENT,
-        bdBitDepth: BD_16,
+        cfColorFormat: ColorFormat::NComponent,
+        bdBitDepth: BitDepth::Sixteen,
         cbitUnit: 144,
-        grBit: PK_pixfmtHasAlpha,
-        uInterpretation: PK_PI_NCH,
+        grBit: PixelFormatFlags::HAS_ALPHA,
+        uInterpretation: PixelFormatInterpretation::NChannel,
         uSamplePerPixel: 9,
         uBitsPerSample: 16,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat32bppRGBE),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat32bppRGBE),
         cChannel: 4,
-        cfColorFormat: CF_RGBE,
-        bdBitDepth: BD_8,
+        cfColorFormat: ColorFormat::Rgbe,
+        bdBitDepth: BitDepth::Eight,
         cbitUnit: 32,
-        grBit: PK_pixfmtNul,
-        uInterpretation: PK_PI_RGBE,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::Rgbe,
         uSamplePerPixel: 4,
         uBitsPerSample: 8,
         uSampleFormat: 1,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat12bppYUV420),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat12bppYUV420),
         cChannel: 3,
-        cfColorFormat: YUV_420,
-        bdBitDepth: BD_8,
+        cfColorFormat: ColorFormat::Yuv420,
+        bdBitDepth: BitDepth::Eight,
         cbitUnit: 48,
-        grBit: PK_pixfmtNul,
-        uInterpretation: 0,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::WhiteIsZero,
         uSamplePerPixel: 0,
         uBitsPerSample: 0,
         uSampleFormat: 0,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat16bppYUV422),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat16bppYUV422),
         cChannel: 3,
-        cfColorFormat: YUV_422,
-        bdBitDepth: BD_8,
+        cfColorFormat: ColorFormat::Yuv422,
+        bdBitDepth: BitDepth::Eight,
         cbitUnit: 32,
-        grBit: PK_pixfmtNul,
-        uInterpretation: 0,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::WhiteIsZero,
         uSamplePerPixel: 0,
         uBitsPerSample: 0,
         uSampleFormat: 0,
     },
     tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat24bppYUV444),
+        pGUIDPixFmt: Some(GUID_PKPixelFormat24bppYUV444),
         cChannel: 3,
-        cfColorFormat: YUV_444,
-        bdBitDepth: BD_8,
+        cfColorFormat: ColorFormat::Yuv444,
+        bdBitDepth: BitDepth::Eight,
         cbitUnit: 24,
-        grBit: PK_pixfmtNul,
-        uInterpretation: 0,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::WhiteIsZero,
         uSamplePerPixel: 0,
         uBitsPerSample: 0,
         uSampleFormat: 0,
@@ -1323,354 +1356,408 @@ static PIXEL_INFO: [tagPKPixelInfo; 68] = [
 ];
 
 /// Original function: `PKAlloc` at `original/jxrlib/jxrgluelib/JXRGlue.c:46`.
-pub unsafe fn pk_alloc(ppv: *mut *mut libc::c_void, cb: usize) -> ERR {
-    *ppv = libc::calloc(1, cb);
-    if (*ppv).is_null() {
-        WMP_errOutOfMemory
-    } else {
-        WMP_errSuccess
+pub unsafe fn pk_alloc(cb: usize) -> Result<Box<[u8]>, i32> {
+    let mut storage = Vec::new();
+    if storage.try_reserve_exact(cb).is_err() {
+        return Err(WMP_errOutOfMemory);
     }
+    storage.resize(cb, 0);
+    Ok(storage.into_boxed_slice())
 }
 
 /// Original function: `PKFree` at `original/jxrlib/jxrgluelib/JXRGlue.c:53`.
-pub unsafe fn pk_free(ppv: *mut *mut libc::c_void) -> ERR {
-    if !ppv.is_null() {
-        libc::free(*ppv);
-        *ppv = std::ptr::null_mut();
-    }
+pub unsafe fn pk_free(ppv: &mut Option<Box<[u8]>>) -> i32 {
+    *ppv = None;
     WMP_errSuccess
 }
 
 /// Original function: `PKAllocAligned` at `original/jxrlib/jxrgluelib/JXRGlue.c:64`.
-pub unsafe fn pk_alloc_aligned(ppv: *mut *mut libc::c_void, cb: usize, iAlign: usize) -> ERR {
-    let ptr_size = std::mem::size_of::<*mut libc::c_void>();
-    let c_cbBlockSize = cb
-        .wrapping_add(ptr_size)
-        .wrapping_add(iAlign)
-        .wrapping_sub(1);
-
-    *ppv = std::ptr::null_mut();
-    let pOrigPtr = libc::calloc(1, c_cbBlockSize) as *mut u8;
-    if pOrigPtr.is_null() {
-        return WMP_errOutOfMemory;
+pub unsafe fn pk_alloc_aligned(cb: usize, iAlign: usize) -> Result<PkAlignedAllocation, i32> {
+    if iAlign == 0 {
+        return Err(WMP_errOutOfMemory);
     }
 
-    let mut iAlignmentCorrection = iAlign - ((pOrigPtr as usize) % iAlign);
-    if iAlignmentCorrection < ptr_size {
-        iAlignmentCorrection += iAlign;
+    let Some(storage_len) = cb.checked_add(iAlign).and_then(|size| size.checked_sub(1)) else {
+        return Err(WMP_errOutOfMemory);
+    };
+
+    let mut storage = Vec::new();
+    if storage.try_reserve_exact(storage_len).is_err() {
+        return Err(WMP_errOutOfMemory);
     }
+    storage.resize(storage_len, 0);
+    let mut storage = storage.into_boxed_slice();
+    let base = storage.as_mut_ptr() as usize;
+    let offset = (iAlign - (base % iAlign)) % iAlign;
 
-    debug_assert!(iAlignmentCorrection >= ptr_size);
-    debug_assert!(iAlignmentCorrection + cb <= c_cbBlockSize);
+    debug_assert!(offset + cb <= storage.len());
+    debug_assert_eq!((base + offset) % iAlign, 0);
 
-    let pReturnedPtr = pOrigPtr.add(iAlignmentCorrection);
-    *(pReturnedPtr.sub(ptr_size) as *mut *mut u8) = pOrigPtr;
-
-    debug_assert_eq!((pReturnedPtr as usize) % iAlign, 0);
-    *ppv = pReturnedPtr.cast::<libc::c_void>();
-    WMP_errSuccess
+    Ok(PkAlignedAllocation {
+        storage,
+        offset,
+        len: cb,
+    })
 }
 
 /// Original function: `PKFreeAligned` at `original/jxrlib/jxrgluelib/JXRGlue.c:92`.
-pub unsafe fn pk_free_aligned(ppv: *mut *mut libc::c_void) -> ERR {
-    if !ppv.is_null() && !(*ppv).is_null() {
-        let ppOrigPtr =
-            ((*ppv).cast::<u8>()).sub(std::mem::size_of::<*mut libc::c_void>()) as *mut *mut u8;
-        debug_assert!((*ppOrigPtr) <= ppOrigPtr.cast::<u8>());
-        libc::free((*ppOrigPtr).cast::<libc::c_void>());
-        *ppv = std::ptr::null_mut();
-    }
+pub unsafe fn pk_free_aligned(ppv: &mut Option<PkAlignedAllocation>) -> i32 {
+    *ppv = None;
     WMP_errSuccess
 }
 
 /// Original function: `PKStrnicmp` at `original/jxrlib/jxrgluelib/JXRGlue.c:106`.
-pub unsafe fn pk_strnicmp(
-    mut s1: *const libc::c_char,
-    mut s2: *const libc::c_char,
-    mut c: usize,
-) -> libc::c_int {
-    while libc::tolower(*s1 as libc::c_int) == libc::tolower(*s2 as libc::c_int)
-        && *s1 != 0
-        && *s2 != 0
-        && c != 0
-    {
-        s1 = s1.add(1);
-        s2 = s2.add(1);
-        c -= 1;
+pub fn pk_strnicmp(s1: &[u8], s2: &[u8], c: usize) -> i32 {
+    for i in 0..c {
+        let left = s1.get(i).copied().unwrap_or(0);
+        let right = s2.get(i).copied().unwrap_or(0);
+        if left.to_ascii_lowercase() != right.to_ascii_lowercase() || left == 0 || right == 0 {
+            return (left as i32) - (right as i32);
+        }
     }
-    if c != 0 {
-        (*s1 as libc::c_int) - (*s2 as libc::c_int)
-    } else {
-        0
-    }
+
+    0
 }
 
 /// Original function: `PixelFormatLookup` at `original/jxrlib/jxrgluelib/JXRGlue.c:217`.
-pub unsafe fn pixel_format_lookup(pPI: *mut tagPKPixelInfo, uLookupType: U8) -> ERR {
-    let mut i: usize = 0;
-
-    while i < PIXEL_INFO.len() {
+pub unsafe fn pixel_format_lookup(pixel_info: &mut tagPKPixelInfo, uLookupType: u8) -> i32 {
+    for candidate in PIXEL_INFO {
         if LOOKUP_FORWARD == uLookupType {
-            if is_equal_guid((*pPI).pGUIDPixFmt, PIXEL_INFO[i].pGUIDPixFmt) != 0 {
-                *pPI = PIXEL_INFO[i];
+            if pixel_info.pGUIDPixFmt == candidate.pGUIDPixFmt {
+                *pixel_info = candidate;
                 return WMP_errSuccess;
             }
         } else if LOOKUP_BACKWARD_TIF == uLookupType
-            && (*pPI).uSamplePerPixel == PIXEL_INFO[i].uSamplePerPixel
-            && (*pPI).uBitsPerSample == PIXEL_INFO[i].uBitsPerSample
-            && (*pPI).uSampleFormat == PIXEL_INFO[i].uSampleFormat
-            && (*pPI).uInterpretation == PIXEL_INFO[i].uInterpretation
-            && ((*pPI).grBit & (PK_pixfmtHasAlpha | PK_pixfmtPreMul))
-                == (PIXEL_INFO[i].grBit & (PK_pixfmtHasAlpha | PK_pixfmtPreMul))
+            && pixel_info.uSamplePerPixel == candidate.uSamplePerPixel
+            && pixel_info.uBitsPerSample == candidate.uBitsPerSample
+            && pixel_info.uSampleFormat == candidate.uSampleFormat
+            && pixel_info.uInterpretation == candidate.uInterpretation
+            && (pixel_info.grBit & (PixelFormatFlags::HAS_ALPHA | PixelFormatFlags::PRE_MULTIPLIED))
+                == (candidate.grBit
+                    & (PixelFormatFlags::HAS_ALPHA | PixelFormatFlags::PRE_MULTIPLIED))
         {
-            *pPI = PIXEL_INFO[i];
+            *pixel_info = candidate;
             return WMP_errSuccess;
         }
-        i += 1;
     }
     WMP_errUnsupportedFormat
 }
 
 /// Original function: `GetPixelFormatFromHash` at `original/jxrlib/jxrgluelib/JXRGlue.c:256`.
-pub unsafe fn get_pixel_format_from_hash(uPFHash: U8) -> *const PKPixelFormatGUID {
-    let mut i: libc::c_int = 0;
-
-    while i < PIXEL_INFO.len() as libc::c_int {
-        if (*PIXEL_INFO[i as usize].pGUIDPixFmt).Data4[7] == uPFHash {
-            return PIXEL_INFO[i as usize].pGUIDPixFmt;
+pub unsafe fn get_pixel_format_from_hash(uPFHash: u8) -> Option<&'static PKPixelFormatGUID> {
+    for pixel_info in &PIXEL_INFO {
+        if let Some(pixel_format) = pixel_info.pGUIDPixFmt.as_ref() {
+            if pixel_format.data4[7] == uPFHash {
+                return Some(pixel_format);
+            }
         }
-        i += 1;
     }
-    std::ptr::null()
+    None
 }
 
 /// Original function: `GetIIDInfo` at `original/jxrlib/jxrgluelib/JXRGlue.c:278`.
-pub unsafe fn get_iid_info(szExt: *const libc::c_char, ppInfo: *mut *const tagPKIIDInfo) -> ERR {
-    *ppInfo = std::ptr::null();
-    let mut i = 0;
+pub unsafe fn get_iid_info(
+    extension: Option<&OsStr>,
+    ppInfo: Option<&mut *const tagPKIIDInfo>,
+) -> i32 {
+    let Some(out) = ppInfo else {
+        return WMP_errInvalidParameter;
+    };
+    *out = std::ptr::null();
+    let Some(extension) = extension else {
+        return WMP_errInvalidParameter;
+    };
+    let Some(extension) = extension.to_str() else {
+        return WMP_errUnsupportedFormat;
+    };
 
-    while i < IID_INFO.len() {
-        if pk_strnicmp(szExt, IID_INFO[i].szExt, libc::strlen(IID_INFO[i].szExt)) == 0 {
-            *ppInfo = std::ptr::addr_of!(IID_INFO[i]);
+    for info in &IID_INFO {
+        if extension.len() >= info.szExt.len()
+            && extension[..info.szExt.len()].eq_ignore_ascii_case(info.szExt)
+        {
+            *out = info;
             return WMP_errSuccess;
         }
-        i += 1;
     }
 
     WMP_errUnsupportedFormat
 }
 
 /// Original function: `GetImageEncodeIID` at `original/jxrlib/jxrgluelib/JXRGlue.c:305`.
-pub unsafe fn get_image_encode_iid(szExt: *const libc::c_char, ppIID: *mut *const PKIID) -> ERR {
-    let err: ERR;
-    let mut pInfo: *const tagPKIIDInfo = std::ptr::null();
+pub unsafe fn get_image_encode_iid(
+    extension: Option<&OsStr>,
+    ppIID: Option<&mut *const PkIid>,
+) -> i32 {
+    let Some(out) = ppIID else {
+        return WMP_errInvalidParameter;
+    };
+    *out = std::ptr::null();
+    let mut info = std::ptr::null();
 
-    err = get_iid_info(szExt, std::ptr::addr_of_mut!(pInfo));
+    let err = get_iid_info(extension, Some(&mut info));
     if err < 0 {
         return err;
     }
-    *ppIID = (*pInfo).pIIDEnc;
+    if info.is_null() {
+        return WMP_errUnsupportedFormat;
+    }
+    *out = std::ptr::addr_of!((*info).pIIDEnc);
 
     err
 }
 
 /// Original function: `GetImageDecodeIID` at `original/jxrlib/jxrgluelib/JXRGlue.c:318`.
-pub unsafe fn get_image_decode_iid(szExt: *const libc::c_char, ppIID: *mut *const PKIID) -> ERR {
-    let err: ERR;
-    let mut pInfo: *const tagPKIIDInfo = std::ptr::null();
+pub unsafe fn get_image_decode_iid(
+    extension: Option<&OsStr>,
+    ppIID: Option<&mut *const PkIid>,
+) -> i32 {
+    let Some(out) = ppIID else {
+        return WMP_errInvalidParameter;
+    };
+    *out = std::ptr::null();
+    let mut info = std::ptr::null();
 
-    err = get_iid_info(szExt, std::ptr::addr_of_mut!(pInfo));
+    let err = get_iid_info(extension, Some(&mut info));
     if err < 0 {
         return err;
     }
-    *ppIID = (*pInfo).pIIDDec;
+    if info.is_null() {
+        return WMP_errUnsupportedFormat;
+    }
+    *out = std::ptr::addr_of!((*info).pIIDDec);
 
     err
 }
 
 /// Original function: `PKCreateFactory_CreateStream` at `original/jxrlib/jxrgluelib/JXRGlue.c:334`.
-pub unsafe fn pk_create_factory_create_stream(ppStream: *mut *mut tagPKStream) -> ERR {
-    let err = pk_alloc(
-        ppStream.cast::<*mut libc::c_void>(),
-        std::mem::size_of::<tagPKStream>(),
-    );
-    if err < 0 {
-        return err;
-    }
-
-    err
+pub unsafe fn pk_create_factory_create_stream(ppStream: &mut *mut tagPKStream) -> i32 {
+    *ppStream = std::ptr::null_mut();
+    *ppStream = Box::into_raw(Box::new(tagPKStream::default()));
+    WMP_errSuccess
 }
 
 /// Original function: `PKCreateFactory_Release` at `original/jxrlib/jxrgluelib/JXRGlue.c:344`.
-pub unsafe fn pk_create_factory_release(ppFactory: *mut *mut tagPKFactory) -> ERR {
-    let err = pk_free(ppFactory.cast::<*mut libc::c_void>());
-    if err < 0 {
-        return err;
+pub unsafe fn pk_create_factory_release(ppFactory: &mut *mut tagPKFactory) -> i32 {
+    let factory = std::mem::replace(ppFactory, std::ptr::null_mut());
+    if !factory.is_null() {
+        drop(Box::from_raw(factory));
     }
 
-    err
+    WMP_errSuccess
 }
 
 /// Original function: `PKCreateFactory` at `original/jxrlib/jxrgluelib/JXRGlue.c:355`.
-pub unsafe fn pk_create_factory(ppFactory: *mut *mut tagPKFactory, _uVersion: U32) -> ERR {
-    let err = pk_alloc(
-        ppFactory.cast::<*mut libc::c_void>(),
-        std::mem::size_of::<tagPKFactory>(),
-    );
-    if err < 0 {
-        return err;
-    }
-    let pFactory = *ppFactory;
+pub unsafe fn pk_create_factory(ppFactory: &mut *mut tagPKFactory, _uVersion: u32) -> i32 {
+    *ppFactory = std::ptr::null_mut();
+    *ppFactory = Box::into_raw(Box::new(tagPKFactory {
+        CreateStream: Some(pk_create_factory_create_stream),
+        CreateStreamFromFilename: Some(create_ws_file),
+        CreateStreamFromMemory: Some(create_ws_memory),
+        Release: Some(pk_create_factory_release),
+    }));
 
-    (*pFactory).CreateStream = Some(pk_create_factory_create_stream);
-    (*pFactory).CreateStreamFromFilename = Some(create_ws_file);
-    (*pFactory).CreateStreamFromMemory = Some(create_ws_memory);
-    (*pFactory).Release = Some(pk_create_factory_release);
-
-    err
+    WMP_errSuccess
 }
 
 /// Original function: `PKCodecFactory_CreateCodec` at `original/jxrlib/jxrgluelib/JXRGlue.c:380`.
-pub unsafe fn pk_codec_factory_create_codec(iid: *const PKIID, ppv: *mut *mut libc::c_void) -> ERR {
-    let err: ERR;
+pub unsafe fn pk_codec_factory_create_codec(iid: *const PkIid, ppv: &mut Option<PKCodec>) -> i32 {
+    *ppv = None;
+    let Some(iid) = iid.as_ref() else {
+        return WMP_errInvalidParameter;
+    };
+    let iid = *iid;
 
-    if IID_PKImageWmpEncode == *iid {
-        err = pk_image_encode_create_wmp(ppv.cast::<*mut tagPKImageEncode>());
-    } else if IID_PKImageWmpDecode == *iid {
-        err = pk_image_decode_create_wmp(ppv.cast::<*mut tagPKImageDecode>());
+    if IID_PKImageWmpEncode == iid {
+        let mut encoder_ptr: *mut tagPKImageEncode = std::ptr::null_mut();
+        let err = pk_image_encode_create_wmp(&mut encoder_ptr);
+        if err == WMP_errSuccess {
+            if encoder_ptr.is_null() {
+                return WMP_errOutOfMemory;
+            }
+            let encoder = Box::from_raw(encoder_ptr);
+            *ppv = Some(PKCodec::Encode(encoder));
+        }
+        err
+    } else if IID_PKImageWmpDecode == iid {
+        let mut decoder_ptr: *mut tagPKImageDecode = std::ptr::null_mut();
+        let err = pk_image_decode_create_wmp(&mut decoder_ptr);
+        if err == WMP_errSuccess {
+            if decoder_ptr.is_null() {
+                return WMP_errOutOfMemory;
+            }
+            let decoder = Box::from_raw(decoder_ptr);
+            *ppv = Some(PKCodec::Decode(decoder));
+        }
+        err
     } else {
-        err = WMP_errUnsupportedFormat;
+        WMP_errUnsupportedFormat
     }
-
-    err
 }
 
 /// Original function: `PKCodecFactory_CreateDecoderFromFile` at `original/jxrlib/jxrgluelib/JXRGlue.c:401`.
 pub unsafe fn pk_codec_factory_create_decoder_from_file(
-    szFilename: *const libc::c_char,
-    ppDecoder: *mut *mut tagPKImageDecode,
-) -> ERR {
-    let mut pIID: *const PKIID = std::ptr::null();
-    let mut pStream: *mut WMPStream = std::ptr::null_mut();
-    let pDecoder: *mut tagPKImageDecode;
+    filename: Option<&Path>,
+    ppDecoder: &mut *mut tagPKImageDecode,
+) -> i32 {
+    *ppDecoder = std::ptr::null_mut();
+    let Some(filename) = filename else {
+        return WMP_errInvalidParameter;
+    };
+    let Some(extension) = filename.extension() else {
+        return WMP_errUnsupportedFormat;
+    };
 
-    let pExt = libc::strrchr(szFilename, b'.' as libc::c_int);
-    if pExt.is_null() {
+    let mut iid_ptr: *const PkIid = std::ptr::null();
+    let mut err = get_image_decode_iid(Some(extension), Some(&mut iid_ptr));
+    if err != WMP_errSuccess {
+        return err;
+    }
+    if iid_ptr.is_null() {
         return WMP_errUnsupportedFormat;
     }
 
-    let mut err = get_image_decode_iid(pExt, std::ptr::addr_of_mut!(pIID));
+    let mut stream_ptr: *mut WMPStream = std::ptr::null_mut();
+    err = create_ws_file(&mut stream_ptr, Some(filename), Some(WsFileMode::Read));
     if err != WMP_errSuccess {
         return err;
     }
+    let Some(stream) = NonNull::new(stream_ptr) else {
+        return WMP_errInvalidParameter;
+    };
 
-    err = create_ws_file(
-        std::ptr::addr_of_mut!(pStream),
-        szFilename,
-        b"rb\0".as_ptr().cast::<libc::c_char>(),
-    );
+    let mut codec: Option<PKCodec> = None;
+    err = pk_codec_factory_create_codec(iid_ptr, &mut codec);
     if err != WMP_errSuccess {
+        if let Some(close) = (*stream.as_ptr()).Close {
+            let mut stream_ptr = stream.as_ptr();
+            close(&mut stream_ptr);
+        }
         return err;
     }
+    let decoder = match codec {
+        Some(PKCodec::Decode(decoder)) => decoder,
+        Some(PKCodec::Encode(encoder)) => {
+            let mut encoder_ptr = Box::into_raw(encoder);
+            if let Some(release) = (*encoder_ptr).Release {
+                release(&mut encoder_ptr);
+            } else if !encoder_ptr.is_null() {
+                drop(Box::from_raw(encoder_ptr));
+            }
+            if let Some(close) = (*stream.as_ptr()).Close {
+                let mut stream_ptr = stream.as_ptr();
+                close(&mut stream_ptr);
+            }
+            return WMP_errUnsupportedFormat;
+        }
+        None => {
+            if let Some(close) = (*stream.as_ptr()).Close {
+                let mut stream_ptr = stream.as_ptr();
+                close(&mut stream_ptr);
+            }
+            return WMP_errUnsupportedFormat;
+        }
+    };
+    *ppDecoder = Box::into_raw(decoder);
 
-    err = pk_codec_factory_create_codec(pIID, ppDecoder.cast::<*mut libc::c_void>());
+    let Some(initialize) = (**ppDecoder).Initialize else {
+        if let Some(release) = (**ppDecoder).Release {
+            release(ppDecoder);
+        }
+        if let Some(close) = (*stream.as_ptr()).Close {
+            let mut stream_ptr = stream.as_ptr();
+            close(&mut stream_ptr);
+        }
+        return WMP_errAbstractMethod;
+    };
+    err = initialize(*ppDecoder, stream.as_ptr());
     if err != WMP_errSuccess {
+        if let Some(release) = (**ppDecoder).Release {
+            release(ppDecoder);
+        }
+        if let Some(close) = (*stream.as_ptr()).Close {
+            let mut stream_ptr = stream.as_ptr();
+            close(&mut stream_ptr);
+        }
         return err;
     }
-    pDecoder = *ppDecoder;
-
-    err = ((*pDecoder).Initialize.unwrap_unchecked())(pDecoder, pStream);
-    if err != WMP_errSuccess {
-        return err;
-    }
-    (*pDecoder).fStreamOwner = TRUE;
+    (**ppDecoder).fStreamOwner = true;
 
     err
 }
 
 /// Original function: `PKCodecFactory_CreateFormatConverter` at `original/jxrlib/jxrgluelib/JXRGlue.c:433`.
 pub unsafe fn pk_codec_factory_create_format_converter(
-    ppFConverter: *mut *mut tagPKFormatConverter,
-) -> ERR {
-    let err;
+    ppFConverter: &mut *mut tagPKFormatConverter,
+) -> i32 {
+    *ppFConverter = std::ptr::null_mut();
+    *ppFConverter = Box::into_raw(Box::new(tagPKFormatConverter {
+        Initialize: Some(pk_format_converter_initialize),
+        InitializeConvert: Some(pk_format_converter_initialize_convert),
+        GetPixelFormat: Some(pk_format_converter_get_pixel_format),
+        GetSourcePixelFormat: Some(pk_format_converter_get_source_pixel_format),
+        GetSize: Some(pk_format_converter_get_size),
+        GetResolution: Some(pk_format_converter_get_resolution),
+        Copy: Some(pk_format_converter_copy),
+        Convert: Some(pk_format_converter_convert),
+        Release: Some(pk_format_converter_release),
+        ..Default::default()
+    }));
 
-    err = pk_alloc(
-        ppFConverter.cast::<*mut libc::c_void>(),
-        std::mem::size_of::<tagPKFormatConverter>(),
-    );
-    if err != WMP_errSuccess {
-        return err;
-    }
-    let pFC = *ppFConverter;
-
-    (*pFC).Initialize = Some(pk_format_converter_initialize);
-    (*pFC).InitializeConvert = Some(pk_format_converter_initialize_convert);
-    (*pFC).GetPixelFormat = Some(pk_format_converter_get_pixel_format);
-    (*pFC).GetSourcePixelFormat = Some(pk_format_converter_get_source_pixel_format);
-    (*pFC).GetSize = Some(pk_format_converter_get_size);
-    (*pFC).GetResolution = Some(pk_format_converter_get_resolution);
-    (*pFC).Copy = Some(pk_format_converter_copy);
-    (*pFC).Convert = Some(pk_format_converter_convert);
-    (*pFC).Release = Some(pk_format_converter_release);
-
-    err
+    WMP_errSuccess
 }
 
 /// Original function: `PKCreateCodecFactory_Release` at `original/jxrlib/jxrgluelib/JXRGlue.c:455`.
-pub unsafe fn pk_create_codec_factory_release(ppCFactory: *mut *mut tagPKCodecFactory) -> ERR {
-    let err;
+pub unsafe fn pk_create_codec_factory_release(ppCFactory: &mut *mut tagPKCodecFactory) -> i32 {
+    let factory = std::mem::replace(ppCFactory, std::ptr::null_mut());
+    if !factory.is_null() {
+        drop(Box::from_raw(factory));
+    }
 
-    err = pk_free(ppCFactory.cast::<*mut libc::c_void>());
-
-    err
+    WMP_errSuccess
 }
 
 /// Original function: `PKCreateCodecFactory` at `original/jxrlib/jxrgluelib/JXRGlue.c:465`.
 pub unsafe fn pk_create_codec_factory(
-    ppCFactory: *mut *mut tagPKCodecFactory,
-    _uVersion: U32,
-) -> ERR {
-    let err;
+    ppCFactory: &mut *mut tagPKCodecFactory,
+    _uVersion: u32,
+) -> i32 {
+    *ppCFactory = std::ptr::null_mut();
+    *ppCFactory = Box::into_raw(Box::new(tagPKCodecFactory {
+        CreateCodec: Some(pk_codec_factory_create_codec),
+        CreateDecoderFromFile: Some(pk_codec_factory_create_decoder_from_file),
+        CreateFormatConverter: Some(pk_codec_factory_create_format_converter),
+        Release: Some(pk_create_codec_factory_release),
+    }));
 
-    err = pk_alloc(
-        ppCFactory.cast::<*mut libc::c_void>(),
-        std::mem::size_of::<tagPKCodecFactory>(),
-    );
-    if err != WMP_errSuccess {
-        return err;
-    }
-    let pCFactory = *ppCFactory;
-
-    (*pCFactory).CreateCodec = Some(pk_codec_factory_create_codec);
-    (*pCFactory).CreateDecoderFromFile = Some(pk_codec_factory_create_decoder_from_file);
-    (*pCFactory).CreateFormatConverter = Some(pk_codec_factory_create_format_converter);
-    (*pCFactory).Release = Some(pk_create_codec_factory_release);
-
-    err
+    WMP_errSuccess
 }
 
 /// Original function: `PKImageEncode_Initialize` at `original/jxrlib/jxrgluelib/JXRGlue.c:488`.
 pub unsafe fn pk_image_encode_initialize(
     pIE: *mut tagPKImageEncode,
     pStream: *mut WMPStream,
-    _pvParam: *mut libc::c_void,
+    _param: Option<&tagWmpStrCodecParam>,
     _cbParam: usize,
-) -> ERR {
-    let err;
+) -> i32 {
+    let encoder = &mut *pIE;
 
-    (*pIE).pStream = pStream;
-    (*pIE).guidPixFormat = GUID_PKPixelFormatDontCare;
-    (*pIE).fResX = 96.0;
-    (*pIE).fResY = 96.0;
-    (*pIE).cFrame = 1;
+    encoder.pStream = NonNull::new(pStream);
+    encoder.guidPixFormat = GUID_PKPixelFormatDontCare;
+    encoder.fResX = 96.0;
+    encoder.fResY = 96.0;
+    encoder.cFrame = 1;
 
-    err = ((*(*pIE).pStream).GetPos.unwrap_unchecked())((*pIE).pStream, &mut (*pIE).offStart);
-
-    err
+    let Some(mut stream) = encoder.pStream else {
+        return WMP_errInvalidParameter;
+    };
+    let Some(get_pos) = (*stream.as_ptr()).GetPos else {
+        return WMP_errAbstractMethod;
+    };
+    get_pos(stream.as_mut(), &mut encoder.offStart)
 }
 
 /// Original function: `PKImageEncode_Terminate` at `original/jxrlib/jxrgluelib/JXRGlue.c:512`.
-pub unsafe fn pk_image_encode_terminate(_pIE: *mut tagPKImageEncode) -> ERR {
+pub unsafe fn pk_image_encode_terminate(_pIE: *mut tagPKImageEncode) -> i32 {
     WMP_errSuccess
 }
 
@@ -1678,8 +1765,8 @@ pub unsafe fn pk_image_encode_terminate(_pIE: *mut tagPKImageEncode) -> ERR {
 pub unsafe fn pk_image_encode_set_pixel_format(
     pIE: *mut tagPKImageEncode,
     enPixelFormat: PKPixelFormatGUID,
-) -> ERR {
-    (*pIE).guidPixFormat = enPixelFormat;
+) -> i32 {
+    (&mut *pIE).guidPixFormat = enPixelFormat;
 
     WMP_errSuccess
 }
@@ -1687,25 +1774,25 @@ pub unsafe fn pk_image_encode_set_pixel_format(
 /// Original function: `PKImageEncode_SetSize` at `original/jxrlib/jxrgluelib/JXRGlue.c:528`.
 pub unsafe fn pk_image_encode_set_size(
     pIE: *mut tagPKImageEncode,
-    iWidth: I32,
-    iHeight: I32,
-) -> ERR {
-    let err = WMP_errSuccess;
+    iWidth: i32,
+    iHeight: i32,
+) -> i32 {
+    let encoder = &mut *pIE;
+    encoder.uWidth = iWidth as u32;
+    encoder.uHeight = iHeight as u32;
 
-    (*pIE).uWidth = iWidth as U32;
-    (*pIE).uHeight = iHeight as U32;
-
-    err
+    WMP_errSuccess
 }
 
 /// Original function: `PKImageEncode_SetResolution` at `original/jxrlib/jxrgluelib/JXRGlue.c:541`.
 pub unsafe fn pk_image_encode_set_resolution(
     pIE: *mut tagPKImageEncode,
-    fResX: Float,
-    fResY: Float,
-) -> ERR {
-    (*pIE).fResX = fResX;
-    (*pIE).fResY = fResY;
+    fResX: f32,
+    fResY: f32,
+) -> i32 {
+    let encoder = &mut *pIE;
+    encoder.fResX = fResX;
+    encoder.fResY = fResY;
 
     WMP_errSuccess
 }
@@ -1713,27 +1800,26 @@ pub unsafe fn pk_image_encode_set_resolution(
 /// Original function: `PKImageEncode_SetColorContext` at `original/jxrlib/jxrgluelib/JXRGlue.c:552`.
 pub unsafe fn pk_image_encode_set_color_context(
     _pIE: *mut tagPKImageEncode,
-    _pbColorContext: *const U8,
-    _cbColorContext: U32,
-) -> ERR {
+    _colorContext: Option<&[u8]>,
+) -> i32 {
     WMP_errNotYetImplemented
 }
 
 /// Original function: `PKImageEncode_SetDescriptiveMetadata` at `original/jxrlib/jxrgluelib/JXRGlue.c:563`.
 pub unsafe fn pk_image_encode_set_descriptive_metadata(
     _pIE: *mut tagPKImageEncode,
-    _pDescMetadata: *const DESCRIPTIVEMETADATA,
-) -> ERR {
+    _pDescMetadata: Option<&DESCRIPTIVEMETADATA>,
+) -> i32 {
     WMP_errNotYetImplemented
 }
 
 /// Original function: `PKImageEncode_WritePixels` at `original/jxrlib/jxrgluelib/JXRGlue.c:570`.
 pub unsafe fn pk_image_encode_write_pixels(
     _pIE: *mut tagPKImageEncode,
-    _cLine: U32,
-    _pbPixels: *mut U8,
-    _cbStride: U32,
-) -> ERR {
+    _cLine: u32,
+    _pbPixels: &[u8],
+    _cbStride: u32,
+) -> i32 {
     WMP_errAbstractMethod
 }
 
@@ -1742,123 +1828,113 @@ pub unsafe fn pk_image_encode_write_source(
     pIE: *mut tagPKImageEncode,
     pFC: *mut tagPKFormatConverter,
     pRect: *mut tagPKRect,
-) -> ERR {
+) -> i32 {
+    let encoder = &mut *pIE;
+    let converter = &mut *pFC;
+    let rect = &*pRect;
     let mut enPFFrom = GUID_PKPixelFormatDontCare;
     let mut enPFTo = GUID_PKPixelFormatDontCare;
 
-    let mut pPIFrom = tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormatDontCare),
-        cChannel: 0,
-        cfColorFormat: 0,
-        bdBitDepth: 0,
-        cbitUnit: 0,
-        grBit: 0,
-        uInterpretation: 0,
-        uSamplePerPixel: 0,
-        uBitsPerSample: 0,
-        uSampleFormat: 0,
+    let mut pixel_info_from = tagPKPixelInfo {
+        pGUIDPixFmt: Some(GUID_PKPixelFormatDontCare),
+        ..Default::default()
     };
-    let mut pPITo = tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormatDontCare),
-        cChannel: 0,
-        cfColorFormat: 0,
-        bdBitDepth: 0,
-        cbitUnit: 0,
-        grBit: 0,
-        uInterpretation: 0,
-        uSamplePerPixel: 0,
-        uBitsPerSample: 0,
-        uSampleFormat: 0,
+    let mut pixel_info_to = tagPKPixelInfo {
+        pGUIDPixFmt: Some(GUID_PKPixelFormatDontCare),
+        ..Default::default()
     };
 
-    let cbStrideTo: U32;
-    let cbStrideFrom: U32;
-    let cbStride: U32;
+    let cbStrideTo: u32;
+    let cbStrideFrom: u32;
+    let cbStride: u32;
 
-    let mut pb: *mut U8 = std::ptr::null_mut();
+    let Some(get_source_pixel_format) = converter.GetSourcePixelFormat else {
+        return WMP_errAbstractMethod;
+    };
+    let Some(get_pixel_format) = converter.GetPixelFormat else {
+        return WMP_errAbstractMethod;
+    };
+    let Some(copy) = converter.Copy else {
+        return WMP_errAbstractMethod;
+    };
+    let Some(write_pixels) = encoder.WritePixels else {
+        return WMP_errAbstractMethod;
+    };
 
-    let mut err =
-        ((*pFC).GetSourcePixelFormat.unwrap_unchecked())(pFC, std::ptr::addr_of_mut!(enPFFrom));
+    let mut err = get_source_pixel_format(pFC, Some(&mut enPFFrom));
     if err != WMP_errSuccess {
-        pk_free_aligned(std::ptr::addr_of_mut!(pb).cast::<*mut libc::c_void>());
         return err;
     }
-    err = ((*pFC).GetPixelFormat.unwrap_unchecked())(pFC, std::ptr::addr_of_mut!(enPFTo));
+    err = get_pixel_format(pFC, Some(&mut enPFTo));
     if err != WMP_errSuccess {
-        pk_free_aligned(std::ptr::addr_of_mut!(pb).cast::<*mut libc::c_void>());
         return err;
     }
-    if is_equal_guid(
-        std::ptr::addr_of!((*pIE).guidPixFormat),
-        std::ptr::addr_of!(enPFTo),
-    ) == 0
-    {
-        pk_free_aligned(std::ptr::addr_of_mut!(pb).cast::<*mut libc::c_void>());
+    if encoder.guidPixFormat != enPFTo {
         return WMP_errUnsupportedFormat;
     }
 
-    pPIFrom.pGUIDPixFmt = std::ptr::addr_of!(enPFFrom);
-    err = pixel_format_lookup(std::ptr::addr_of_mut!(pPIFrom), LOOKUP_FORWARD);
+    pixel_info_from.pGUIDPixFmt = Some(enPFFrom);
+    err = pixel_format_lookup(&mut pixel_info_from, LOOKUP_FORWARD);
     if err != WMP_errSuccess {
-        pk_free_aligned(std::ptr::addr_of_mut!(pb).cast::<*mut libc::c_void>());
         return err;
     }
 
-    pPITo.pGUIDPixFmt = std::ptr::addr_of!(enPFTo);
-    err = pixel_format_lookup(std::ptr::addr_of_mut!(pPITo), LOOKUP_FORWARD);
+    pixel_info_to.pGUIDPixFmt = Some(enPFTo);
+    err = pixel_format_lookup(&mut pixel_info_to, LOOKUP_FORWARD);
     if err != WMP_errSuccess {
-        pk_free_aligned(std::ptr::addr_of_mut!(pb).cast::<*mut libc::c_void>());
         return err;
     }
 
-    cbStrideFrom = if BD_1 == pPIFrom.bdBitDepth {
-        ((pPIFrom.cbitUnit * (*pRect).Width as U32 + 7) >> 3) as U32
-    } else {
-        (((pPIFrom.cbitUnit + 7) >> 3) * (*pRect).Width as U32) as U32
-    } >> if pPIFrom.pGUIDPixFmt == std::ptr::addr_of!(GUID_PKPixelFormat12bppYUV420)
-        || pPIFrom.pGUIDPixFmt == std::ptr::addr_of!(GUID_PKPixelFormat16bppYUV422)
-    {
-        1
-    } else {
-        0
-    };
-
-    cbStrideTo = if BD_1 == pPITo.bdBitDepth {
-        ((pPITo.cbitUnit * (*pIE).uWidth + 7) >> 3) as U32
-    } else {
-        (((pPITo.cbitUnit + 7) >> 3) * (*pIE).uWidth) as U32
-    } >> if pPITo.pGUIDPixFmt == std::ptr::addr_of!(GUID_PKPixelFormat12bppYUV420)
-        || pPITo.pGUIDPixFmt == std::ptr::addr_of!(GUID_PKPixelFormat16bppYUV422)
-    {
-        1
-    } else {
-        0
-    };
-
-    cbStride = if cbStrideFrom > cbStrideTo {
-        cbStrideFrom
-    } else {
-        cbStrideTo
-    };
-
-    err = pk_alloc_aligned(
-        std::ptr::addr_of_mut!(pb).cast::<*mut libc::c_void>(),
-        cbStride as usize * (*pRect).Height as usize,
-        128,
+    let shift_from = u32::from(
+        pixel_info_from.pGUIDPixFmt == Some(GUID_PKPixelFormat12bppYUV420)
+            || pixel_info_from.pGUIDPixFmt == Some(GUID_PKPixelFormat16bppYUV422),
     );
+    let shift_to = u32::from(
+        pixel_info_to.pGUIDPixFmt == Some(GUID_PKPixelFormat12bppYUV420)
+            || pixel_info_to.pGUIDPixFmt == Some(GUID_PKPixelFormat16bppYUV422),
+    );
+
+    cbStrideFrom = (if BitDepth::One == pixel_info_from.bdBitDepth {
+        (pixel_info_from.cbitUnit * rect.Width as u32 + 7) >> 3
+    } else {
+        ((pixel_info_from.cbitUnit + 7) >> 3) * rect.Width as u32
+    }) >> shift_from;
+
+    cbStrideTo = (if BitDepth::One == pixel_info_to.bdBitDepth {
+        (pixel_info_to.cbitUnit * encoder.uWidth + 7) >> 3
+    } else {
+        ((pixel_info_to.cbitUnit + 7) >> 3) * encoder.uWidth
+    }) >> shift_to;
+
+    cbStride = cbStrideFrom.max(cbStrideTo);
+
+    #[repr(align(128))]
+    #[derive(Clone, Copy)]
+    struct AlignedBlock([u8; 128]);
+
+    let Some(cb_buffer) = (cbStride as usize).checked_mul(rect.Height as usize) else {
+        return WMP_errOutOfMemory;
+    };
+    let Some(block_count) = cb_buffer
+        .checked_add(127)
+        .map(|cb_buffer| (cb_buffer / 128).max(1))
+    else {
+        return WMP_errOutOfMemory;
+    };
+    let mut buffer = Vec::new();
+    if buffer.try_reserve_exact(block_count).is_err() {
+        return WMP_errOutOfMemory;
+    }
+    buffer.resize(block_count, AlignedBlock([0; 128]));
+    let pb = buffer.as_mut_ptr().cast::<u8>();
+    let pixels = std::slice::from_raw_parts_mut(pb, cb_buffer);
+
+    err = copy(pFC, Some(rect), pixels, cbStride);
     if err != WMP_errSuccess {
-        pk_free_aligned(std::ptr::addr_of_mut!(pb).cast::<*mut libc::c_void>());
         return err;
     }
 
-    err = ((*pFC).Copy.unwrap_unchecked())(pFC, pRect, pb, cbStride);
-    if err != WMP_errSuccess {
-        pk_free_aligned(std::ptr::addr_of_mut!(pb).cast::<*mut libc::c_void>());
-        return err;
-    }
-
-    err = ((*pIE).WritePixels.unwrap_unchecked())(pIE, (*pRect).Height as U32, pb, cbStride);
-    pk_free_aligned(std::ptr::addr_of_mut!(pb).cast::<*mut libc::c_void>());
+    err = write_pixels(pIE, rect.Height as u32, pixels, cbStride);
     if err != WMP_errSuccess {
         return err;
     }
@@ -1870,23 +1946,23 @@ pub unsafe fn pk_image_encode_write_source(
 pub unsafe fn pk_image_encode_write_pixels_banded_begin(
     _pEncoder: *mut tagPKImageEncode,
     _pPATempFile: *mut WMPStream,
-) -> ERR {
+) -> i32 {
     WMP_errAbstractMethod
 }
 
 /// Original function: `PKImageEncode_WritePixelsBanded` at `original/jxrlib/jxrgluelib/JXRGlue.c:651`.
 pub unsafe fn pk_image_encode_write_pixels_banded(
     _pEncoder: *mut tagPKImageEncode,
-    _cLines: U32,
-    _pbPixels: *mut U8,
-    _cbStride: U32,
-    _fLastCall: Bool,
-) -> ERR {
+    _cLines: u32,
+    _pbPixels: *mut u8,
+    _cbStride: u32,
+    _fLastCall: i32,
+) -> i32 {
     WMP_errAbstractMethod
 }
 
 /// Original function: `PKImageEncode_WritePixelsBandedEnd` at `original/jxrlib/jxrgluelib/JXRGlue.c:661`.
-pub unsafe fn pk_image_encode_write_pixels_banded_end(_pEncoder: *mut tagPKImageEncode) -> ERR {
+pub unsafe fn pk_image_encode_write_pixels_banded_end(_pEncoder: *mut tagPKImageEncode) -> i32 {
     WMP_errAbstractMethod
 }
 
@@ -1895,217 +1971,221 @@ pub unsafe fn pk_image_encode_transcode(
     pIE: *mut tagPKImageEncode,
     pFC: *mut tagPKFormatConverter,
     pRect: *mut tagPKRect,
-) -> ERR {
+) -> i32 {
+    let encoder = &mut *pIE;
+    let converter = &mut *pFC;
+    let rect = &*pRect;
     let mut enPFFrom = GUID_PKPixelFormatDontCare;
     let mut enPFTo = GUID_PKPixelFormatDontCare;
 
-    let mut pPIFrom = tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormatDontCare),
-        cChannel: 0,
-        cfColorFormat: 0,
-        bdBitDepth: 0,
-        cbitUnit: 0,
-        grBit: 0,
-        uInterpretation: 0,
-        uSamplePerPixel: 0,
-        uBitsPerSample: 0,
-        uSampleFormat: 0,
+    let mut pixel_info_from = tagPKPixelInfo {
+        pGUIDPixFmt: Some(GUID_PKPixelFormatDontCare),
+        ..Default::default()
     };
-    let mut pPITo = tagPKPixelInfo {
-        pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormatDontCare),
-        cChannel: 0,
-        cfColorFormat: 0,
-        bdBitDepth: 0,
-        cbitUnit: 0,
-        grBit: 0,
-        uInterpretation: 0,
-        uSamplePerPixel: 0,
-        uBitsPerSample: 0,
-        uSampleFormat: 0,
+    let mut pixel_info_to = tagPKPixelInfo {
+        pGUIDPixFmt: Some(GUID_PKPixelFormatDontCare),
+        ..Default::default()
     };
 
-    let cbStrideTo: U32;
-    let cbStrideFrom: U32;
-    let cbStride: U32;
-    let mut pb: *mut U8 = std::ptr::null_mut();
+    let cbStrideTo: u32;
+    let cbStrideFrom: u32;
+    let cbStride: u32;
     let mut cParam = tagCWMTranscodingParam::default();
 
-    let mut err =
-        ((*pFC).GetSourcePixelFormat.unwrap_unchecked())(pFC, std::ptr::addr_of_mut!(enPFFrom));
+    let Some(get_source_pixel_format) = converter.GetSourcePixelFormat else {
+        return WMP_errAbstractMethod;
+    };
+    let Some(get_pixel_format) = converter.GetPixelFormat else {
+        return WMP_errAbstractMethod;
+    };
+    let Some(copy) = converter.Copy else {
+        return WMP_errAbstractMethod;
+    };
+    let Some(write_pixels) = encoder.WritePixels else {
+        return WMP_errAbstractMethod;
+    };
+
+    let mut err = get_source_pixel_format(pFC, Some(&mut enPFFrom));
     if err != WMP_errSuccess {
-        pk_free_aligned(std::ptr::addr_of_mut!(pb).cast::<*mut libc::c_void>());
         return err;
     }
-    err = ((*pFC).GetPixelFormat.unwrap_unchecked())(pFC, std::ptr::addr_of_mut!(enPFTo));
+    err = get_pixel_format(pFC, Some(&mut enPFTo));
     if err != WMP_errSuccess {
-        pk_free_aligned(std::ptr::addr_of_mut!(pb).cast::<*mut libc::c_void>());
         return err;
     }
-    if is_equal_guid(
-        std::ptr::addr_of!((*pIE).guidPixFormat),
-        std::ptr::addr_of!(enPFTo),
-    ) == 0
-    {
-        pk_free_aligned(std::ptr::addr_of_mut!(pb).cast::<*mut libc::c_void>());
+    if encoder.guidPixFormat != enPFTo {
         return WMP_errUnsupportedFormat;
     }
 
-    pPIFrom.pGUIDPixFmt = std::ptr::addr_of!(enPFFrom);
-    err = pixel_format_lookup(std::ptr::addr_of_mut!(pPIFrom), LOOKUP_FORWARD);
+    pixel_info_from.pGUIDPixFmt = Some(enPFFrom);
+    err = pixel_format_lookup(&mut pixel_info_from, LOOKUP_FORWARD);
     if err != WMP_errSuccess {
-        pk_free_aligned(std::ptr::addr_of_mut!(pb).cast::<*mut libc::c_void>());
         return err;
     }
 
-    pPITo.pGUIDPixFmt = std::ptr::addr_of!(enPFTo);
-    err = pixel_format_lookup(std::ptr::addr_of_mut!(pPITo), LOOKUP_FORWARD);
+    pixel_info_to.pGUIDPixFmt = Some(enPFTo);
+    err = pixel_format_lookup(&mut pixel_info_to, LOOKUP_FORWARD);
     if err != WMP_errSuccess {
-        pk_free_aligned(std::ptr::addr_of_mut!(pb).cast::<*mut libc::c_void>());
         return err;
     }
 
-    cbStrideFrom = if BD_1 == pPIFrom.bdBitDepth {
-        ((pPIFrom.cbitUnit.wrapping_mul((*pRect).Width as U32) + 7) >> 3) as U32
-    } else {
-        (((pPIFrom.cbitUnit + 7) >> 3).wrapping_mul((*pRect).Width as U32)) as U32
-    } >> if pPIFrom.pGUIDPixFmt == std::ptr::addr_of!(GUID_PKPixelFormat12bppYUV420)
-        || pPIFrom.pGUIDPixFmt == std::ptr::addr_of!(GUID_PKPixelFormat16bppYUV422)
-    {
-        1
-    } else {
-        0
-    };
+    let shift_from = u32::from(
+        pixel_info_from.pGUIDPixFmt == Some(GUID_PKPixelFormat12bppYUV420)
+            || pixel_info_from.pGUIDPixFmt == Some(GUID_PKPixelFormat16bppYUV422),
+    );
+    let shift_to = u32::from(
+        pixel_info_to.pGUIDPixFmt == Some(GUID_PKPixelFormat12bppYUV420)
+            || pixel_info_to.pGUIDPixFmt == Some(GUID_PKPixelFormat16bppYUV422),
+    );
 
-    cbStrideTo = if BD_1 == pPITo.bdBitDepth {
-        ((pPITo.cbitUnit.wrapping_mul((*pIE).uWidth) + 7) >> 3) as U32
+    cbStrideFrom = (if BitDepth::One == pixel_info_from.bdBitDepth {
+        (pixel_info_from.cbitUnit.wrapping_mul(rect.Width as u32) + 7) >> 3
     } else {
-        (((pPITo.cbitUnit + 7) >> 3).wrapping_mul((*pIE).uWidth)) as U32
-    } >> if pPITo.pGUIDPixFmt == std::ptr::addr_of!(GUID_PKPixelFormat12bppYUV420)
-        || pPITo.pGUIDPixFmt == std::ptr::addr_of!(GUID_PKPixelFormat16bppYUV422)
-    {
-        1
+        ((pixel_info_from.cbitUnit + 7) >> 3).wrapping_mul(rect.Width as u32)
+    }) >> shift_from;
+
+    cbStrideTo = (if BitDepth::One == pixel_info_to.bdBitDepth {
+        (pixel_info_to.cbitUnit.wrapping_mul(encoder.uWidth) + 7) >> 3
     } else {
-        0
-    };
+        ((pixel_info_to.cbitUnit + 7) >> 3).wrapping_mul(encoder.uWidth)
+    }) >> shift_to;
 
-    cbStride = if cbStrideFrom > cbStrideTo {
-        cbStrideFrom
-    } else {
-        cbStrideTo
-    };
+    cbStride = cbStrideFrom.max(cbStrideTo);
 
-    if (*pIE).bWMP != 0 {
-        cParam.cLeftX = (*(*pFC).pDecoder).WMP.wmiI.cROILeftX;
-        cParam.cTopY = (*(*pFC).pDecoder).WMP.wmiI.cROITopY;
-        cParam.cWidth = (*(*pFC).pDecoder).WMP.wmiI.cROIWidth;
-        cParam.cHeight = (*(*pFC).pDecoder).WMP.wmiI.cROIHeight;
-        cParam.oOrientation = (*(*pFC).pDecoder).WMP.wmiI.oOrientation;
-        cParam.uAlphaMode = (*(*pFC).pDecoder).WMP.wmiSCP.uAlphaMode;
-        cParam.bfBitstreamFormat = (*(*pFC).pDecoder).WMP.wmiSCP.bfBitstreamFormat;
-        cParam.sbSubband = (*(*pFC).pDecoder).WMP.wmiSCP.sbSubband;
-        cParam.bIgnoreOverlap = (*(*pFC).pDecoder).WMP.bIgnoreOverlap;
+    if encoder.bWMP {
+        let Some(decoder) = converter.pDecoder else {
+            return WMP_errInvalidParameter;
+        };
+        let decoder = decoder.as_ptr();
+        let decoder_wmp = &(*decoder).WMP;
+        cParam.cLeftX = decoder_wmp.wmiI.cROILeftX;
+        cParam.cTopY = decoder_wmp.wmiI.cROITopY;
+        cParam.cWidth = decoder_wmp.wmiI.cROIWidth;
+        cParam.cHeight = decoder_wmp.wmiI.cROIHeight;
+        cParam.oOrientation = decoder_wmp.wmiI.oOrientation;
+        cParam.uAlphaMode = decoder_wmp.wmiSCP.uAlphaMode;
+        cParam.bfBitstreamFormat = decoder_wmp.wmiSCP.bfBitstreamFormat;
+        cParam.sbSubband = decoder_wmp.wmiSCP.sbSubband;
+        cParam.bIgnoreOverlap = decoder_wmp.bIgnoreOverlap;
 
-        err = ((*pIE).Transcode.unwrap_unchecked())(pIE, (*pFC).pDecoder, &mut cParam);
+        let Some(transcode) = encoder.Transcode else {
+            return WMP_errAbstractMethod;
+        };
+        err = transcode(pIE, decoder, &mut cParam);
         if err != WMP_errSuccess {
-            pk_free_aligned(std::ptr::addr_of_mut!(pb).cast::<*mut libc::c_void>());
             return err;
         }
     } else {
-        err = pk_alloc_aligned(
-            std::ptr::addr_of_mut!(pb).cast::<*mut libc::c_void>(),
-            cbStride as usize * (*pRect).Height as usize,
-            128,
-        );
+        #[repr(align(128))]
+        #[derive(Clone, Copy)]
+        struct AlignedBlock([u8; 128]);
+
+        let Some(cb_buffer) = (cbStride as usize).checked_mul(rect.Height as usize) else {
+            return WMP_errOutOfMemory;
+        };
+        let Some(block_count) = cb_buffer
+            .checked_add(127)
+            .map(|cb_buffer| (cb_buffer / 128).max(1))
+        else {
+            return WMP_errOutOfMemory;
+        };
+        let mut buffer = Vec::new();
+        if buffer.try_reserve_exact(block_count).is_err() {
+            return WMP_errOutOfMemory;
+        }
+        buffer.resize(block_count, AlignedBlock([0; 128]));
+        let pb = buffer.as_mut_ptr().cast::<u8>();
+        let pixels = std::slice::from_raw_parts_mut(pb, cb_buffer);
+
+        err = copy(pFC, Some(rect), pixels, cbStride);
         if err != WMP_errSuccess {
-            pk_free_aligned(std::ptr::addr_of_mut!(pb).cast::<*mut libc::c_void>());
             return err;
         }
 
-        err = ((*pFC).Copy.unwrap_unchecked())(pFC, pRect, pb, cbStride);
+        err = write_pixels(pIE, rect.Height as u32, pixels, cbStride);
         if err != WMP_errSuccess {
-            pk_free_aligned(std::ptr::addr_of_mut!(pb).cast::<*mut libc::c_void>());
-            return err;
-        }
-
-        err = ((*pIE).WritePixels.unwrap_unchecked())(pIE, (*pRect).Height as U32, pb, cbStride);
-        if err != WMP_errSuccess {
-            pk_free_aligned(std::ptr::addr_of_mut!(pb).cast::<*mut libc::c_void>());
             return err;
         }
     }
 
-    pk_free_aligned(std::ptr::addr_of_mut!(pb).cast::<*mut libc::c_void>());
     WMP_errSuccess
 }
 
 /// Original function: `PKImageEncode_CreateNewFrame` at `original/jxrlib/jxrgluelib/JXRGlue.c:744`.
-pub unsafe fn pk_image_encode_create_new_frame(
-    _pIE: *mut tagPKImageEncode,
-    _pvParam: *mut libc::c_void,
-    _cbParam: usize,
-) -> ERR {
+pub unsafe fn pk_image_encode_create_new_frame(_pIE: *mut tagPKImageEncode) -> i32 {
     WMP_errSuccess
 }
 
 /// Original function: `PKImageEncode_Release` at `original/jxrlib/jxrgluelib/JXRGlue.c:756`.
-pub unsafe fn pk_image_encode_release(ppIE: *mut *mut tagPKImageEncode) -> ERR {
-    let pIE = *ppIE;
-    ((*(*pIE).pStream).Close.unwrap_unchecked())(&mut (*pIE).pStream);
+pub unsafe fn pk_image_encode_release(ppIE: &mut *mut tagPKImageEncode) -> i32 {
+    if (*ppIE).is_null() {
+        return WMP_errSuccess;
+    }
+    let image_encode = &mut **ppIE;
+    let Some(stream) = image_encode.pStream else {
+        return WMP_errInvalidParameter;
+    };
+    let Some(close) = (*stream.as_ptr()).Close else {
+        return WMP_errAbstractMethod;
+    };
+    let mut p_stream = stream.as_ptr();
+    close(&mut p_stream);
+    image_encode.pStream = NonNull::new(p_stream);
 
-    pk_free(ppIE.cast::<*mut libc::c_void>())
+    let image_encode = std::mem::replace(ppIE, std::ptr::null_mut());
+    drop(Box::from_raw(image_encode));
+    WMP_errSuccess
 }
 
 /// Original function: `PKImageEncode_Create` at `original/jxrlib/jxrgluelib/JXRGlue.c:765`.
-pub unsafe fn pk_image_encode_create(ppIE: *mut *mut tagPKImageEncode) -> ERR {
-    let err;
-    let pIE;
+pub unsafe fn pk_image_encode_create(ppIE: &mut *mut tagPKImageEncode) -> i32 {
+    *ppIE = std::ptr::null_mut();
+    *ppIE = Box::into_raw(Box::new(tagPKImageEncode {
+        Initialize: Some(pk_image_encode_initialize),
+        Terminate: Some(pk_image_encode_terminate),
+        SetPixelFormat: Some(pk_image_encode_set_pixel_format),
+        SetSize: Some(pk_image_encode_set_size),
+        SetResolution: Some(pk_image_encode_set_resolution),
+        SetColorContext: Some(pk_image_encode_set_color_context),
+        SetDescriptiveMetadata: Some(pk_image_encode_set_descriptive_metadata),
+        WritePixels: Some(pk_image_encode_write_pixels),
+        WritePixelsBandedBegin: Some(pk_image_encode_write_pixels_banded_begin),
+        WritePixelsBanded: Some(pk_image_encode_write_pixels_banded),
+        WritePixelsBandedEnd: Some(pk_image_encode_write_pixels_banded_end),
+        CreateNewFrame: Some(pk_image_encode_create_new_frame),
+        Release: Some(pk_image_encode_release),
+        bWMP: false,
+        ..Default::default()
+    }));
 
-    err = pk_alloc(
-        ppIE.cast::<*mut libc::c_void>(),
-        std::mem::size_of::<tagPKImageEncode>(),
-    );
-    if err != WMP_errSuccess {
-        return err;
-    }
-
-    pIE = *ppIE;
-    (*pIE).Initialize = Some(pk_image_encode_initialize);
-    (*pIE).Terminate = Some(pk_image_encode_terminate);
-    (*pIE).SetPixelFormat = Some(pk_image_encode_set_pixel_format);
-    (*pIE).SetSize = Some(pk_image_encode_set_size);
-    (*pIE).SetResolution = Some(pk_image_encode_set_resolution);
-    (*pIE).SetColorContext = Some(pk_image_encode_set_color_context);
-    (*pIE).SetDescriptiveMetadata = Some(pk_image_encode_set_descriptive_metadata);
-    (*pIE).WritePixels = Some(pk_image_encode_write_pixels);
-    (*pIE).WritePixelsBandedBegin = Some(pk_image_encode_write_pixels_banded_begin);
-    (*pIE).WritePixelsBanded = Some(pk_image_encode_write_pixels_banded);
-    (*pIE).WritePixelsBandedEnd = Some(pk_image_encode_write_pixels_banded_end);
-    (*pIE).CreateNewFrame = Some(pk_image_encode_create_new_frame);
-    (*pIE).Release = Some(pk_image_encode_release);
-    (*pIE).bWMP = FALSE;
-
-    err
+    WMP_errSuccess
 }
 
 /// Original function: `PKImageDecode_Initialize` at `original/jxrlib/jxrgluelib/JXRGlue.c:799`.
 pub unsafe fn pk_image_decode_initialize(
     pID: *mut tagPKImageDecode,
     pStream: *mut WMPStream,
-) -> ERR {
-    let err;
+) -> i32 {
+    let decoder = &mut *pID;
 
-    (*pID).pStream = pStream;
-    (*pID).guidPixFormat = GUID_PKPixelFormatDontCare;
-    (*pID).fResX = 96.0;
-    (*pID).fResY = 96.0;
-    (*pID).cFrame = 1;
+    decoder.pStream = NonNull::new(pStream);
+    decoder.guidPixFormat = GUID_PKPixelFormatDontCare;
+    decoder.fResX = 96.0;
+    decoder.fResY = 96.0;
+    decoder.cFrame = 1;
 
-    err = ((*(*pID).pStream).GetPos.unwrap_unchecked())((*pID).pStream, &mut (*pID).offStart);
+    let Some(mut stream) = decoder.pStream else {
+        return WMP_errInvalidParameter;
+    };
+    let Some(get_pos) = (*stream.as_ptr()).GetPos else {
+        return WMP_errAbstractMethod;
+    };
+    let err = get_pos(stream.as_mut(), &mut decoder.offStart);
     if err != WMP_errSuccess {
         return WMP_errSuccess;
     }
 
-    (*pID).WMP.wmiDEMisc = tagWmpDEMisc::default();
+    decoder.WMP.wmiDEMisc = tagWmpDEMisc::default();
 
     WMP_errSuccess
 }
@@ -2113,9 +2193,12 @@ pub unsafe fn pk_image_decode_initialize(
 /// Original function: `PKImageDecode_GetPixelFormat` at `original/jxrlib/jxrgluelib/JXRGlue.c:819`.
 pub unsafe fn pk_image_decode_get_pixel_format(
     pID: *mut tagPKImageDecode,
-    pPF: *mut PKPixelFormatGUID,
-) -> ERR {
-    *pPF = (*pID).guidPixFormat;
+    pPF: Option<&mut PKPixelFormatGUID>,
+) -> i32 {
+    let Some(pixel_format) = pPF else {
+        return WMP_errInvalidParameter;
+    };
+    *pixel_format = (&*pID).guidPixFormat;
 
     WMP_errSuccess
 }
@@ -2123,11 +2206,18 @@ pub unsafe fn pk_image_decode_get_pixel_format(
 /// Original function: `PKImageDecode_GetSize` at `original/jxrlib/jxrgluelib/JXRGlue.c:828`.
 pub unsafe fn pk_image_decode_get_size(
     pID: *mut tagPKImageDecode,
-    piWidth: *mut I32,
-    piHeight: *mut I32,
-) -> ERR {
-    *piWidth = (*pID).uWidth as I32;
-    *piHeight = (*pID).uHeight as I32;
+    piWidth: Option<&mut i32>,
+    piHeight: Option<&mut i32>,
+) -> i32 {
+    let decoder = &*pID;
+    let Some(width) = piWidth else {
+        return WMP_errInvalidParameter;
+    };
+    let Some(height) = piHeight else {
+        return WMP_errInvalidParameter;
+    };
+    *width = decoder.uWidth as i32;
+    *height = decoder.uHeight as i32;
 
     WMP_errSuccess
 }
@@ -2135,11 +2225,18 @@ pub unsafe fn pk_image_decode_get_size(
 /// Original function: `PKImageDecode_GetResolution` at `original/jxrlib/jxrgluelib/JXRGlue.c:839`.
 pub unsafe fn pk_image_decode_get_resolution(
     pID: *mut tagPKImageDecode,
-    pfResX: *mut Float,
-    pfResY: *mut Float,
-) -> ERR {
-    *pfResX = (*pID).fResX;
-    *pfResY = (*pID).fResY;
+    pfResX: Option<&mut f32>,
+    pfResY: Option<&mut f32>,
+) -> i32 {
+    let decoder = &*pID;
+    let Some(res_x) = pfResX else {
+        return WMP_errInvalidParameter;
+    };
+    let Some(res_y) = pfResY else {
+        return WMP_errInvalidParameter;
+    };
+    *res_x = decoder.fResX;
+    *res_y = decoder.fResY;
 
     WMP_errSuccess
 }
@@ -2147,81 +2244,90 @@ pub unsafe fn pk_image_decode_get_resolution(
 /// Original function: `PKImageDecode_GetColorContext` at `original/jxrlib/jxrgluelib/JXRGlue.c:850`.
 pub unsafe fn pk_image_decode_get_color_context(
     _pID: *mut tagPKImageDecode,
-    _pbColorContext: *mut U8,
-    _pcbColorContext: *mut U32,
-) -> ERR {
+    _pbColorContext: Option<&mut [u8]>,
+    _pcbColorContext: Option<&mut u32>,
+) -> i32 {
     WMP_errNotYetImplemented
 }
 
 /// Original function: `PKImageDecode_GetDescriptiveMetadata` at `original/jxrlib/jxrgluelib/JXRGlue.c:858`.
 pub unsafe fn pk_image_decode_get_descriptive_metadata(
     _pIE: *mut tagPKImageDecode,
-    _pDescMetadata: *mut DESCRIPTIVEMETADATA,
-) -> ERR {
+    _pDescMetadata: Option<&mut DESCRIPTIVEMETADATA>,
+) -> i32 {
     WMP_errNotYetImplemented
 }
 
 /// Original function: `PKImageDecode_Copy` at `original/jxrlib/jxrgluelib/JXRGlue.c:865`.
 pub unsafe fn pk_image_decode_copy(
     _pID: *mut tagPKImageDecode,
-    _pRect: *const tagPKRect,
-    _pb: *mut U8,
-    _cbStride: U32,
-) -> ERR {
+    _pRect: Option<&tagPKRect>,
+    _pb: &mut [u8],
+    _cbStride: u32,
+) -> i32 {
     WMP_errAbstractMethod
 }
 
 /// Original function: `PKImageDecode_GetFrameCount` at `original/jxrlib/jxrgluelib/JXRGlue.c:878`.
 pub unsafe fn pk_image_decode_get_frame_count(
     pID: *mut tagPKImageDecode,
-    puCount: *mut U32,
-) -> ERR {
-    *puCount = (*pID).cFrame;
+    puCount: Option<&mut u32>,
+) -> i32 {
+    let Some(count) = puCount else {
+        return WMP_errInvalidParameter;
+    };
+    *count = (&*pID).cFrame;
 
     WMP_errSuccess
 }
 
 /// Original function: `PKImageDecode_SelectFrame` at `original/jxrlib/jxrgluelib/JXRGlue.c:887`.
-pub unsafe fn pk_image_decode_select_frame(_pID: *mut tagPKImageDecode, _uFrame: U32) -> ERR {
+pub unsafe fn pk_image_decode_select_frame(_pID: *mut tagPKImageDecode, _uFrame: u32) -> i32 {
     WMP_errSuccess
 }
 
 /// Original function: `PKImageDecode_Release` at `original/jxrlib/jxrgluelib/JXRGlue.c:897`.
-pub unsafe fn pk_image_decode_release(ppID: *mut *mut tagPKImageDecode) -> ERR {
-    let pID = *ppID;
+pub unsafe fn pk_image_decode_release(ppID: &mut *mut tagPKImageDecode) -> i32 {
+    if (*ppID).is_null() {
+        return WMP_errSuccess;
+    }
+    let image_decode = &mut **ppID;
 
-    if (*pID).fStreamOwner != 0 {
-        ((*(*pID).pStream).Close.unwrap_unchecked())(&mut (*pID).pStream);
+    if image_decode.fStreamOwner {
+        let Some(stream) = image_decode.pStream else {
+            return WMP_errInvalidParameter;
+        };
+        let Some(close) = (*stream.as_ptr()).Close else {
+            return WMP_errAbstractMethod;
+        };
+        let mut p_stream = stream.as_ptr();
+        close(&mut p_stream);
+        image_decode.pStream = NonNull::new(p_stream);
     }
 
-    pk_free(ppID.cast::<*mut libc::c_void>())
+    let image_decode = std::mem::replace(ppID, std::ptr::null_mut());
+    drop(Box::from_raw(image_decode));
+    WMP_errSuccess
 }
 
 /// Original function: `PKImageDecode_Create` at `original/jxrlib/jxrgluelib/JXRGlue.c:907`.
-pub unsafe fn pk_image_decode_create(ppID: *mut *mut tagPKImageDecode) -> ERR {
-    let err;
+pub unsafe fn pk_image_decode_create(ppID: &mut *mut tagPKImageDecode) -> i32 {
+    *ppID = std::ptr::null_mut();
+    *ppID = Box::into_raw(Box::new(tagPKImageDecode {
+        Initialize: Some(pk_image_decode_initialize),
+        GetPixelFormat: Some(pk_image_decode_get_pixel_format),
+        GetSize: Some(pk_image_decode_get_size),
+        GetResolution: Some(pk_image_decode_get_resolution),
+        GetColorContext: Some(pk_image_decode_get_color_context),
+        GetDescriptiveMetadata: Some(pk_image_decode_get_descriptive_metadata),
+        Copy: Some(pk_image_decode_copy),
+        GetFrameCount: Some(pk_image_decode_get_frame_count),
+        SelectFrame: Some(pk_image_decode_select_frame),
+        Release: Some(pk_image_decode_release),
+        ..Default::default()
+    }));
 
-    err = pk_alloc(
-        ppID.cast::<*mut libc::c_void>(),
-        std::mem::size_of::<tagPKImageDecode>(),
-    );
-    if err != WMP_errSuccess {
-        return err;
-    }
-
-    let pID = *ppID;
-    (*pID).Initialize = Some(pk_image_decode_initialize);
-    (*pID).GetPixelFormat = Some(pk_image_decode_get_pixel_format);
-    (*pID).GetSize = Some(pk_image_decode_get_size);
-    (*pID).GetResolution = Some(pk_image_decode_get_resolution);
-    (*pID).GetColorContext = Some(pk_image_decode_get_color_context);
-    (*pID).GetDescriptiveMetadata = Some(pk_image_decode_get_descriptive_metadata);
-    (*pID).Copy = Some(pk_image_decode_copy);
-    (*pID).GetFrameCount = Some(pk_image_decode_get_frame_count);
-    (*pID).SelectFrame = Some(pk_image_decode_select_frame);
-    (*pID).Release = Some(pk_image_decode_release);
-
-    err
+    WMP_errSuccess
 }
 
 #[cfg(test)]
@@ -2240,41 +2346,40 @@ mod tests {
     };
 
     #[test]
-    fn pkalloc_zero_initializes_and_pkfree_nulls_pointer() {
-        let mut ptr: *mut libc::c_void = std::ptr::null_mut();
+    fn pkalloc_zero_initializes_and_pkfree_clears_owned_storage() {
+        let mut storage: Option<Box<[u8]>>;
 
         unsafe {
-            assert_eq!(pk_alloc(&mut ptr, 16), WMP_errSuccess);
-            assert!(!ptr.is_null());
-            let bytes = std::slice::from_raw_parts(ptr.cast::<u8>(), 16);
-            assert!(bytes.iter().all(|&byte| byte == 0));
+            storage = Some(pk_alloc(16).unwrap());
+            assert_eq!(storage.as_ref().unwrap().len(), 16);
+            assert!(storage.as_ref().unwrap().iter().all(|&byte| byte == 0));
 
-            assert_eq!(pk_free(&mut ptr), WMP_errSuccess);
-            assert!(ptr.is_null());
-            assert_eq!(pk_free(std::ptr::null_mut()), WMP_errSuccess);
+            assert_eq!(pk_free(&mut storage), WMP_errSuccess);
+            assert!(storage.is_none());
         }
     }
 
     #[test]
-    fn pkalloc_aligned_returns_aligned_zeroed_pointer_and_frees_base() {
-        let mut ptr: *mut libc::c_void = std::ptr::null_mut();
+    fn pkalloc_aligned_returns_aligned_zeroed_storage_and_pkfree_clears_it() {
+        let mut allocation: Option<PkAlignedAllocation>;
 
         unsafe {
-            assert_eq!(pk_alloc_aligned(&mut ptr, 33, 32), WMP_errSuccess);
-            assert!(!ptr.is_null());
+            allocation = Some(pk_alloc_aligned(33, 32).unwrap());
+            let allocation_ref = allocation.as_ref().unwrap();
+            let ptr = allocation_ref
+                .storage
+                .as_ptr()
+                .wrapping_add(allocation_ref.offset);
             assert_eq!((ptr as usize) % 32, 0);
-            let bytes = std::slice::from_raw_parts(ptr.cast::<u8>(), 33);
-            assert!(bytes.iter().all(|&byte| byte == 0));
+            assert_eq!(allocation_ref.len, 33);
+            assert!(
+                allocation_ref.storage[allocation_ref.offset..allocation_ref.offset + 33]
+                    .iter()
+                    .all(|&byte| byte == 0)
+            );
 
-            let hidden =
-                ptr.cast::<u8>()
-                    .sub(std::mem::size_of::<*mut libc::c_void>()) as *mut *mut u8;
-            assert!(!(*hidden).is_null());
-            assert!((*hidden) <= hidden.cast::<u8>());
-
-            assert_eq!(pk_free_aligned(&mut ptr), WMP_errSuccess);
-            assert!(ptr.is_null());
-            assert_eq!(pk_free_aligned(std::ptr::null_mut()), WMP_errSuccess);
+            assert_eq!(pk_free_aligned(&mut allocation), WMP_errSuccess);
+            assert!(allocation.is_none());
         }
     }
 
@@ -2284,41 +2389,18 @@ mod tests {
         let other_case = b"aBcE\0";
         let shorter = b"abc\0";
 
-        unsafe {
-            assert_eq!(
-                pk_strnicmp(
-                    same_case.as_ptr().cast::<libc::c_char>(),
-                    other_case.as_ptr().cast::<libc::c_char>(),
-                    3,
-                ),
-                0
-            );
-            assert_eq!(
-                pk_strnicmp(
-                    same_case.as_ptr().cast::<libc::c_char>(),
-                    other_case.as_ptr().cast::<libc::c_char>(),
-                    4,
-                ),
-                b'd' as libc::c_int - b'E' as libc::c_int
-            );
-            assert_eq!(
-                pk_strnicmp(
-                    same_case.as_ptr().cast::<libc::c_char>(),
-                    shorter.as_ptr().cast::<libc::c_char>(),
-                    10,
-                ),
-                b'd' as libc::c_int
-            );
-        }
+        assert_eq!(pk_strnicmp(same_case, other_case, 3), 0);
+        assert_eq!(
+            pk_strnicmp(same_case, other_case, 4),
+            b'd' as i32 - b'E' as i32
+        );
+        assert_eq!(pk_strnicmp(same_case, shorter, 10), b'd' as i32);
     }
 
     #[test]
     fn pkalloc_reports_out_of_memory_for_impossible_size() {
-        let mut ptr = std::ptr::null_mut();
-
         unsafe {
-            assert_eq!(pk_alloc(&mut ptr, usize::MAX), WMP_errOutOfMemory);
-            assert!(ptr.is_null());
+            assert_eq!(pk_alloc(usize::MAX), Err(WMP_errOutOfMemory));
         }
     }
 
@@ -2331,12 +2413,9 @@ mod tests {
             assert!(!stream.is_null());
             assert!((*stream).InitializeFromFilename.is_none());
             assert!((*stream).Release.is_none());
-            assert!((*stream).fp.is_null());
 
-            assert_eq!(
-                pk_free((&mut stream as *mut *mut tagPKStream).cast::<*mut libc::c_void>()),
-                WMP_errSuccess
-            );
+            drop(Box::from_raw(stream));
+            stream = std::ptr::null_mut();
             assert!(stream.is_null());
         }
     }
@@ -2356,11 +2435,7 @@ mod tests {
             assert!((*factory).Release.is_some());
 
             assert_eq!(
-                ((*factory).CreateStreamFromMemory.unwrap_unchecked())(
-                    &mut stream,
-                    backing.as_mut_ptr().cast(),
-                    backing.len(),
-                ),
+                ((*factory).CreateStreamFromMemory.unwrap())(&mut stream, Some(&mut backing)),
                 WMP_errSuccess
             );
             assert!(!stream.is_null());
@@ -2368,10 +2443,7 @@ mod tests {
             assert_eq!(close_ws_memory(&mut stream), WMP_errSuccess);
             assert!(stream.is_null());
 
-            assert_eq!(
-                ((*factory).Release.unwrap_unchecked())(&mut factory),
-                WMP_errSuccess
-            );
+            assert_eq!(((*factory).Release.unwrap())(&mut factory), WMP_errSuccess);
             assert!(factory.is_null());
         }
     }
@@ -2397,7 +2469,7 @@ mod tests {
             assert!((*converter).Release.is_some());
 
             assert_eq!(
-                ((*converter).Release.unwrap_unchecked())(&mut converter),
+                ((*converter).Release.unwrap())(&mut converter),
                 WMP_errSuccess
             );
             assert!(converter.is_null());
@@ -2421,19 +2493,16 @@ mod tests {
             assert!((*factory).Release.is_some());
 
             assert_eq!(
-                ((*factory).CreateFormatConverter.unwrap_unchecked())(&mut converter),
+                ((*factory).CreateFormatConverter.unwrap())(&mut converter),
                 WMP_errSuccess
             );
             assert!(!converter.is_null());
             assert_eq!(
-                ((*converter).Release.unwrap_unchecked())(&mut converter),
+                ((*converter).Release.unwrap())(&mut converter),
                 WMP_errSuccess
             );
 
-            assert_eq!(
-                ((*factory).Release.unwrap_unchecked())(&mut factory),
-                WMP_errSuccess
-            );
+            assert_eq!(((*factory).Release.unwrap())(&mut factory), WMP_errSuccess);
             assert!(factory.is_null());
         }
     }
@@ -2446,23 +2515,32 @@ mod tests {
         let mut decoder = tagPKImageDecode {
             Initialize: None,
             GetPixelFormat: Some(|_pID, pPF| {
-                unsafe {
-                    *pPF = GUID_PKPixelFormat24bppRGB;
-                }
+                let Some(pixel_format) = pPF else {
+                    return WMP_errInvalidParameter;
+                };
+                *pixel_format = GUID_PKPixelFormat24bppRGB;
                 WMP_errSuccess
             }),
             GetSize: Some(|_pID, piWidth, piHeight| {
-                unsafe {
-                    *piWidth = 640;
-                    *piHeight = 480;
-                }
+                let Some(width) = piWidth else {
+                    return WMP_errInvalidParameter;
+                };
+                let Some(height) = piHeight else {
+                    return WMP_errInvalidParameter;
+                };
+                *width = 640;
+                *height = 480;
                 WMP_errSuccess
             }),
             GetResolution: Some(|_pID, pfrX, pfrY| {
-                unsafe {
-                    *pfrX = 72.0;
-                    *pfrY = 96.0;
-                }
+                let Some(res_x) = pfrX else {
+                    return WMP_errInvalidParameter;
+                };
+                let Some(res_y) = pfrY else {
+                    return WMP_errInvalidParameter;
+                };
+                *res_x = 72.0;
+                *res_y = 96.0;
                 WMP_errSuccess
             }),
             GetColorContext: None,
@@ -2470,16 +2548,14 @@ mod tests {
             GetRawStream: None,
             Copy: Some(|_pID, _pRect, pb, cbStride| {
                 PFC_COPY_CALLS.fetch_add(1, Ordering::SeqCst);
-                unsafe {
-                    *pb = cbStride as U8;
-                }
+                pb[0] = cbStride as u8;
                 WMP_errSuccess
             }),
             GetFrameCount: None,
             SelectFrame: None,
             Release: None,
-            pStream: std::ptr::null_mut(),
-            fStreamOwner: 0,
+            pStream: None,
+            fStreamOwner: false,
             offStart: 0,
             guidPixFormat: GUID_PKPixelFormatDontCare,
             uWidth: 0,
@@ -2506,7 +2582,7 @@ mod tests {
                 WMP_errSuccess
             }),
             Release: None,
-            pDecoder: &mut decoder,
+            pDecoder: Some(NonNull::from(&mut decoder)),
             enPixelFormat: GUID_PKPixelFormat32bppBGRA,
         };
         let mut pixel_format = GUID_PKPixelFormatDontCare;
@@ -2519,31 +2595,43 @@ mod tests {
 
         unsafe {
             assert_eq!(
-                pk_format_converter_get_pixel_format(&mut converter, &mut pixel_format),
+                pk_format_converter_get_pixel_format(&mut converter, Some(&mut pixel_format)),
                 WMP_errSuccess
             );
-            assert!(is_equal_guid(&pixel_format, &GUID_PKPixelFormat32bppBGRA) != 0);
+            assert!(is_equal_guid(&pixel_format, &GUID_PKPixelFormat32bppBGRA));
 
             assert_eq!(
-                pk_format_converter_get_source_pixel_format(&mut converter, &mut pixel_format),
+                pk_format_converter_get_source_pixel_format(
+                    &mut converter,
+                    Some(&mut pixel_format)
+                ),
                 WMP_errSuccess
             );
-            assert!(is_equal_guid(&pixel_format, &GUID_PKPixelFormat24bppRGB) != 0);
+            assert!(is_equal_guid(&pixel_format, &GUID_PKPixelFormat24bppRGB));
 
             assert_eq!(
-                pk_format_converter_get_size(&mut converter, &mut width, &mut height),
+                pk_format_converter_get_size(&mut converter, Some(&mut width), Some(&mut height)),
                 WMP_errSuccess
             );
             assert_eq!((width, height), (640, 480));
 
             assert_eq!(
-                pk_format_converter_get_resolution(&mut converter, &mut res_x, &mut res_y),
+                pk_format_converter_get_resolution(
+                    &mut converter,
+                    Some(&mut res_x),
+                    Some(&mut res_y),
+                ),
                 WMP_errSuccess
             );
             assert_eq!((res_x, res_y), (72.0, 96.0));
 
             assert_eq!(
-                pk_format_converter_copy(&mut converter, &rect, &mut byte, 7),
+                pk_format_converter_copy(
+                    &mut converter,
+                    Some(&rect),
+                    std::slice::from_mut(&mut byte),
+                    7,
+                ),
                 WMP_errSuccess
             );
             assert_eq!(byte, 8);
@@ -2566,13 +2654,10 @@ mod tests {
 
         unsafe {
             assert_eq!(
-                create_ws_memory(&mut stream, backing.as_mut_ptr().cast(), backing.len()),
+                create_ws_memory(&mut stream, Some(&mut backing)),
                 WMP_errSuccess
             );
-            assert_eq!(
-                ((*stream).SetPos.unwrap_unchecked())(stream, 5),
-                WMP_errSuccess
-            );
+            assert_eq!(((*stream).SetPos.unwrap())(&mut *stream, 5), WMP_errSuccess);
 
             assert_eq!(pk_image_encode_create(&mut encoder), WMP_errSuccess);
             assert!(!encoder.is_null());
@@ -2591,81 +2676,76 @@ mod tests {
             assert!((*encoder).Transcode.is_none());
             assert!((*encoder).CreateNewFrame.is_some());
             assert!((*encoder).Release.is_some());
-            assert_eq!((*encoder).bWMP, FALSE);
+            assert!(!(*encoder).bWMP);
 
             assert_eq!(
-                ((*encoder).Initialize.unwrap_unchecked())(
-                    encoder,
-                    stream,
-                    std::ptr::null_mut(),
-                    0,
-                ),
+                ((*encoder).Initialize.unwrap())(encoder, stream, None, 0),
                 WMP_errSuccess
             );
-            assert_eq!((*encoder).pStream, stream);
+            assert_eq!((*encoder).pStream, NonNull::new(stream));
             assert_eq!((*encoder).offStart, 5);
-            assert!(is_equal_guid(&(*encoder).guidPixFormat, &GUID_PKPixelFormatDontCare) != 0);
+            assert!(is_equal_guid(
+                &(*encoder).guidPixFormat,
+                &GUID_PKPixelFormatDontCare
+            ));
             assert_eq!((*encoder).fResX, 96.0);
             assert_eq!((*encoder).fResY, 96.0);
             assert_eq!((*encoder).cFrame, 1);
 
             assert_eq!(
-                ((*encoder).SetPixelFormat.unwrap_unchecked())(encoder, GUID_PKPixelFormat24bppRGB,),
+                ((*encoder).SetPixelFormat.unwrap())(encoder, GUID_PKPixelFormat24bppRGB,),
                 WMP_errSuccess
             );
-            assert!(is_equal_guid(&(*encoder).guidPixFormat, &GUID_PKPixelFormat24bppRGB) != 0);
+            assert!(is_equal_guid(
+                &(*encoder).guidPixFormat,
+                &GUID_PKPixelFormat24bppRGB
+            ));
 
             assert_eq!(
-                ((*encoder).SetSize.unwrap_unchecked())(encoder, -1, 240),
+                ((*encoder).SetSize.unwrap())(encoder, -1, 240),
                 WMP_errSuccess
             );
             assert_eq!((*encoder).uWidth, u32::MAX);
             assert_eq!((*encoder).uHeight, 240);
 
             assert_eq!(
-                ((*encoder).SetResolution.unwrap_unchecked())(encoder, 72.0, 144.0),
+                ((*encoder).SetResolution.unwrap())(encoder, 72.0, 144.0),
                 WMP_errSuccess
             );
             assert_eq!((*encoder).fResX, 72.0);
             assert_eq!((*encoder).fResY, 144.0);
 
+            assert_eq!(((*encoder).Terminate.unwrap())(encoder), WMP_errSuccess);
             assert_eq!(
-                ((*encoder).Terminate.unwrap_unchecked())(encoder),
-                WMP_errSuccess
-            );
-            assert_eq!(
-                ((*encoder).SetColorContext.unwrap_unchecked())(encoder, &pixel, 1),
+                ((*encoder).SetColorContext.unwrap())(encoder, Some(std::slice::from_ref(&pixel))),
                 WMP_errNotYetImplemented
             );
             assert_eq!(
-                ((*encoder).SetDescriptiveMetadata.unwrap_unchecked())(encoder, std::ptr::null(),),
+                ((*encoder).SetDescriptiveMetadata.unwrap())(encoder, None,),
                 WMP_errNotYetImplemented
             );
             assert_eq!(
-                ((*encoder).WritePixels.unwrap_unchecked())(encoder, 1, &mut pixel, 1),
+                ((*encoder).WritePixels.unwrap())(encoder, 1, std::slice::from_ref(&pixel), 1),
                 WMP_errAbstractMethod
             );
             assert_eq!(
-                ((*encoder).WritePixelsBandedBegin.unwrap_unchecked())(encoder, stream),
+                ((*encoder).WritePixelsBandedBegin.unwrap())(encoder, stream),
                 WMP_errAbstractMethod
             );
             assert_eq!(
-                ((*encoder).WritePixelsBanded.unwrap_unchecked())(encoder, 1, &mut pixel, 1, TRUE),
+                ((*encoder).WritePixelsBanded.unwrap())(encoder, 1, &mut pixel, 1, TRUE),
                 WMP_errAbstractMethod
             );
             assert_eq!(
-                ((*encoder).WritePixelsBandedEnd.unwrap_unchecked())(encoder),
+                ((*encoder).WritePixelsBandedEnd.unwrap())(encoder),
                 WMP_errAbstractMethod
             );
             assert_eq!(
-                ((*encoder).CreateNewFrame.unwrap_unchecked())(encoder, std::ptr::null_mut(), 0,),
+                ((*encoder).CreateNewFrame.unwrap())(encoder),
                 WMP_errSuccess
             );
 
-            assert_eq!(
-                ((*encoder).Release.unwrap_unchecked())(&mut encoder),
-                WMP_errSuccess
-            );
+            assert_eq!(((*encoder).Release.unwrap())(&mut encoder), WMP_errSuccess);
             assert!(encoder.is_null());
         }
     }
@@ -2677,14 +2757,13 @@ mod tests {
         let mut encoder: *mut tagPKImageEncode = std::ptr::null_mut();
         let mut stream = WMPStream {
             state: crate::image::sys::windowsmediaphoto::WMPStreamState {
-                pvObj: std::ptr::null_mut(),
+                pv_obj: None,
+                ..Default::default()
             },
             fMem: 0,
             Close: Some(|ppWS| {
                 ENCODE_CLOSE_CALLS.fetch_add(1, Ordering::SeqCst);
-                unsafe {
-                    *ppWS = std::ptr::null_mut();
-                }
+                *ppWS = std::ptr::null_mut();
                 WMP_errSuccess
             }),
             EOS: None,
@@ -2696,7 +2775,7 @@ mod tests {
 
         unsafe {
             assert_eq!(pk_image_encode_create(&mut encoder), WMP_errSuccess);
-            (*encoder).pStream = &mut stream;
+            (*encoder).pStream = Some(NonNull::from(&mut stream));
 
             assert_eq!(pk_image_encode_release(&mut encoder), WMP_errSuccess);
             assert!(encoder.is_null());
@@ -2718,13 +2797,10 @@ mod tests {
 
         unsafe {
             assert_eq!(
-                create_ws_memory(&mut stream, backing.as_mut_ptr().cast(), backing.len()),
+                create_ws_memory(&mut stream, Some(&mut backing)),
                 WMP_errSuccess
             );
-            assert_eq!(
-                ((*stream).SetPos.unwrap_unchecked())(stream, 3),
-                WMP_errSuccess
-            );
+            assert_eq!(((*stream).SetPos.unwrap())(&mut *stream, 3), WMP_errSuccess);
 
             assert_eq!(pk_image_decode_create(&mut decoder), WMP_errSuccess);
             assert!(!decoder.is_null());
@@ -2745,10 +2821,10 @@ mod tests {
             (*decoder).WMP.wmiDEMisc.uImageOffset = 99;
 
             assert_eq!(
-                ((*decoder).Initialize.unwrap_unchecked())(decoder, stream),
+                ((*decoder).Initialize.unwrap())(decoder, stream),
                 WMP_errSuccess
             );
-            assert_eq!((*decoder).pStream, stream);
+            assert_eq!((*decoder).pStream, NonNull::new(stream));
             assert_eq!((*decoder).offStart, 3);
             assert_eq!((*decoder).fResX, 96.0);
             assert_eq!((*decoder).fResY, 96.0);
@@ -2756,62 +2832,47 @@ mod tests {
             assert_eq!((*decoder).WMP.wmiDEMisc.uImageOffset, 0);
 
             assert_eq!(
-                ((*decoder).GetPixelFormat.unwrap_unchecked())(decoder, &mut pixel_format),
+                ((*decoder).GetPixelFormat.unwrap())(decoder, Some(&mut pixel_format)),
                 WMP_errSuccess
             );
-            assert!(is_equal_guid(&pixel_format, &GUID_PKPixelFormatDontCare) != 0);
+            assert!(is_equal_guid(&pixel_format, &GUID_PKPixelFormatDontCare));
 
             assert_eq!(
-                ((*decoder).GetSize.unwrap_unchecked())(decoder, &mut width, &mut height),
+                ((*decoder).GetSize.unwrap())(decoder, Some(&mut width), Some(&mut height)),
                 WMP_errSuccess
             );
             assert_eq!((width, height), (320, 240));
 
             assert_eq!(
-                ((*decoder).GetResolution.unwrap_unchecked())(decoder, &mut res_x, &mut res_y),
+                ((*decoder).GetResolution.unwrap())(decoder, Some(&mut res_x), Some(&mut res_y)),
                 WMP_errSuccess
             );
             assert_eq!((res_x, res_y), (96.0, 96.0));
 
             assert_eq!(
-                ((*decoder).GetFrameCount.unwrap_unchecked())(decoder, &mut frame_count),
+                ((*decoder).GetFrameCount.unwrap())(decoder, Some(&mut frame_count)),
                 WMP_errSuccess
             );
             assert_eq!(frame_count, 1);
 
             assert_eq!(
-                ((*decoder).GetColorContext.unwrap_unchecked())(
-                    decoder,
-                    std::ptr::null_mut(),
-                    std::ptr::null_mut(),
-                ),
+                ((*decoder).GetColorContext.unwrap())(decoder, None, None,),
                 WMP_errNotYetImplemented
             );
             assert_eq!(
-                ((*decoder).GetDescriptiveMetadata.unwrap_unchecked())(
-                    decoder,
-                    std::ptr::null_mut(),
-                ),
+                ((*decoder).GetDescriptiveMetadata.unwrap())(decoder, None,),
                 WMP_errNotYetImplemented
             );
             assert_eq!(
-                ((*decoder).Copy.unwrap_unchecked())(
-                    decoder,
-                    std::ptr::null(),
-                    std::ptr::null_mut(),
-                    0,
-                ),
+                ((*decoder).Copy.unwrap())(decoder, None, &mut [], 0,),
                 WMP_errAbstractMethod
             );
             assert_eq!(
-                ((*decoder).SelectFrame.unwrap_unchecked())(decoder, 7),
+                ((*decoder).SelectFrame.unwrap())(decoder, 7),
                 WMP_errSuccess
             );
 
-            assert_eq!(
-                ((*decoder).Release.unwrap_unchecked())(&mut decoder),
-                WMP_errSuccess
-            );
+            assert_eq!(((*decoder).Release.unwrap())(&mut decoder), WMP_errSuccess);
             assert!(decoder.is_null());
             assert_eq!(close_ws_memory(&mut stream), WMP_errSuccess);
         }
@@ -2824,14 +2885,13 @@ mod tests {
         let mut decoder: *mut tagPKImageDecode = std::ptr::null_mut();
         let mut stream = WMPStream {
             state: crate::image::sys::windowsmediaphoto::WMPStreamState {
-                pvObj: std::ptr::null_mut(),
+                pv_obj: None,
+                ..Default::default()
             },
             fMem: 0,
             Close: Some(|ppWS| {
                 DECODE_CLOSE_CALLS.fetch_add(1, Ordering::SeqCst);
-                unsafe {
-                    *ppWS = std::ptr::null_mut();
-                }
+                *ppWS = std::ptr::null_mut();
                 WMP_errSuccess
             }),
             EOS: None,
@@ -2843,8 +2903,8 @@ mod tests {
 
         unsafe {
             assert_eq!(pk_image_decode_create(&mut decoder), WMP_errSuccess);
-            (*decoder).pStream = &mut stream;
-            (*decoder).fStreamOwner = TRUE;
+            (*decoder).pStream = Some(NonNull::from(&mut stream));
+            (*decoder).fStreamOwner = true;
 
             assert_eq!(pk_image_decode_release(&mut decoder), WMP_errSuccess);
             assert!(decoder.is_null());
@@ -2854,35 +2914,32 @@ mod tests {
 
     #[test]
     fn iid_info_matches_known_extensions_by_prefix_case_insensitive() {
-        let ext = b".JXR-extra\0";
+        let ext = OsStr::new("JXR-extra");
         let mut info: *const tagPKIIDInfo = std::ptr::null();
 
         unsafe {
-            assert_eq!(
-                get_iid_info(ext.as_ptr().cast::<libc::c_char>(), &mut info),
-                WMP_errSuccess
-            );
+            assert_eq!(get_iid_info(Some(ext), Some(&mut info)), WMP_errSuccess);
             assert!(!info.is_null());
-            assert_eq!(*(*info).pIIDEnc, IID_PKImageWmpEncode);
-            assert_eq!(*(*info).pIIDDec, IID_PKImageWmpDecode);
+            assert_eq!((*info).pIIDEnc, IID_PKImageWmpEncode);
+            assert_eq!((*info).pIIDDec, IID_PKImageWmpDecode);
         }
     }
 
     #[test]
     fn image_iid_accessors_return_static_encode_and_decode_iids() {
-        let wdp = b".wdp\0";
-        let hdp = b".hdp\0";
-        let mut iid: *const PKIID = std::ptr::null();
+        let wdp = OsStr::new("wdp");
+        let hdp = OsStr::new("hdp");
+        let mut iid: *const PkIid = std::ptr::null();
 
         unsafe {
             assert_eq!(
-                get_image_encode_iid(wdp.as_ptr().cast::<libc::c_char>(), &mut iid),
+                get_image_encode_iid(Some(wdp), Some(&mut iid)),
                 WMP_errSuccess
             );
             assert_eq!(*iid, IID_PKImageUnsupported);
 
             assert_eq!(
-                get_image_decode_iid(hdp.as_ptr().cast::<libc::c_char>(), &mut iid),
+                get_image_decode_iid(Some(hdp), Some(&mut iid)),
                 WMP_errSuccess
             );
             assert_eq!(*iid, IID_PKImageWmpDecode);
@@ -2891,18 +2948,18 @@ mod tests {
 
     #[test]
     fn iid_info_reports_unsupported_extension_and_clears_info() {
-        let ext = b".png\0";
+        let ext = OsStr::new("png");
         let mut info: *const tagPKIIDInfo = std::ptr::dangling();
-        let mut iid: *const PKIID = std::ptr::dangling();
+        let mut iid: *const PkIid = std::ptr::dangling();
 
         unsafe {
             assert_eq!(
-                get_iid_info(ext.as_ptr().cast::<libc::c_char>(), &mut info),
+                get_iid_info(Some(ext), Some(&mut info)),
                 WMP_errUnsupportedFormat
             );
             assert!(info.is_null());
             assert_eq!(
-                get_image_decode_iid(ext.as_ptr().cast::<libc::c_char>(), &mut iid),
+                get_image_decode_iid(Some(ext), Some(&mut iid)),
                 WMP_errUnsupportedFormat
             );
         }
@@ -2911,13 +2968,13 @@ mod tests {
     #[test]
     fn pixel_format_lookup_forward_replaces_guid_probe_with_table_entry() {
         let mut info = tagPKPixelInfo {
-            pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormat24bppBGR),
+            pGUIDPixFmt: Some(GUID_PKPixelFormat24bppBGR),
             cChannel: 99,
-            cfColorFormat: -1,
-            bdBitDepth: -1,
+            cfColorFormat: ColorFormat::YOnly,
+            bdBitDepth: BitDepth::Eight,
             cbitUnit: 99,
-            grBit: 99,
-            uInterpretation: 99,
+            grBit: PixelFormatFlags(99),
+            uInterpretation: PixelFormatInterpretation::WhiteIsZero,
             uSamplePerPixel: 99,
             uBitsPerSample: 99,
             uSampleFormat: 99,
@@ -2928,41 +2985,38 @@ mod tests {
                 pixel_format_lookup(&mut info, LOOKUP_FORWARD),
                 WMP_errSuccess
             );
-            assert_eq!(
-                info.pGUIDPixFmt,
-                std::ptr::addr_of!(GUID_PKPixelFormat24bppBGR)
-            );
+            assert_eq!(info.pGUIDPixFmt, Some(GUID_PKPixelFormat24bppBGR));
             assert_eq!(info.cChannel, 3);
-            assert_eq!(info.cfColorFormat, CF_RGB);
-            assert_eq!(info.bdBitDepth, BD_8);
+            assert_eq!(info.cfColorFormat, ColorFormat::Rgb);
+            assert_eq!(info.bdBitDepth, BitDepth::Eight);
             assert_eq!(info.cbitUnit, 24);
-            assert_eq!(info.grBit, PK_pixfmtBGR);
-            assert_eq!(info.uInterpretation, PK_PI_RGB);
+            assert_eq!(info.grBit, PixelFormatFlags::BGR);
+            assert_eq!(info.uInterpretation, PixelFormatInterpretation::Rgb);
         }
     }
 
     #[test]
     fn pixel_format_lookup_backward_uses_tiff_fields_and_alpha_premul_bits() {
         let mut black_white = tagPKPixelInfo {
-            pGUIDPixFmt: std::ptr::null(),
+            pGUIDPixFmt: None,
             cChannel: 0,
-            cfColorFormat: 0,
-            bdBitDepth: 0,
+            cfColorFormat: ColorFormat::YOnly,
+            bdBitDepth: BitDepth::One,
             cbitUnit: 0,
-            grBit: PK_pixfmtNul,
-            uInterpretation: PK_PI_W0,
+            grBit: PixelFormatFlags::NONE,
+            uInterpretation: PixelFormatInterpretation::WhiteIsZero,
             uSamplePerPixel: 1,
             uBitsPerSample: 1,
             uSampleFormat: 1,
         };
         let mut premul = tagPKPixelInfo {
-            pGUIDPixFmt: std::ptr::null(),
+            pGUIDPixFmt: None,
             cChannel: 0,
-            cfColorFormat: 0,
-            bdBitDepth: 0,
+            cfColorFormat: ColorFormat::YOnly,
+            bdBitDepth: BitDepth::One,
             cbitUnit: 0,
-            grBit: PK_pixfmtHasAlpha | PK_pixfmtPreMul,
-            uInterpretation: PK_PI_RGB,
+            grBit: PixelFormatFlags::HAS_ALPHA | PixelFormatFlags::PRE_MULTIPLIED,
+            uInterpretation: PixelFormatInterpretation::Rgb,
             uSamplePerPixel: 4,
             uBitsPerSample: 8,
             uSampleFormat: 1,
@@ -2973,23 +3027,22 @@ mod tests {
                 pixel_format_lookup(&mut black_white, LOOKUP_BACKWARD_TIF),
                 WMP_errSuccess
             );
+            assert_eq!(black_white.pGUIDPixFmt, Some(GUID_PKPixelFormatBlackWhite));
             assert_eq!(
-                black_white.pGUIDPixFmt,
-                std::ptr::addr_of!(GUID_PKPixelFormatBlackWhite)
+                black_white.uInterpretation,
+                PixelFormatInterpretation::WhiteIsZero
             );
-            assert_eq!(black_white.uInterpretation, PK_PI_W0);
 
             assert_eq!(
                 pixel_format_lookup(&mut premul, LOOKUP_BACKWARD_TIF),
                 WMP_errSuccess
             );
-            assert_eq!(
-                premul.pGUIDPixFmt,
-                std::ptr::addr_of!(GUID_PKPixelFormat32bppPBGRA)
-            );
+            assert_eq!(premul.pGUIDPixFmt, Some(GUID_PKPixelFormat32bppPBGRA));
             assert_eq!(
                 premul.grBit,
-                PK_pixfmtHasAlpha | PK_pixfmtPreMul | PK_pixfmtBGR
+                PixelFormatFlags::HAS_ALPHA
+                    | PixelFormatFlags::PRE_MULTIPLIED
+                    | PixelFormatFlags::BGR
             );
         }
     }
@@ -2997,13 +3050,13 @@ mod tests {
     #[test]
     fn pixel_format_lookup_reports_unsupported_and_hash_scan_returns_first_match() {
         let mut unsupported = tagPKPixelInfo {
-            pGUIDPixFmt: std::ptr::addr_of!(GUID_PKPixelFormatDontCare),
+            pGUIDPixFmt: Some(GUID_PKPixelFormatDontCare),
             cChannel: 0,
-            cfColorFormat: 0,
-            bdBitDepth: 0,
+            cfColorFormat: ColorFormat::YOnly,
+            bdBitDepth: BitDepth::One,
             cbitUnit: 0,
-            grBit: PK_pixfmtNul,
-            uInterpretation: 77,
+            grBit: PixelFormatFlags::NONE,
+            uInterpretation: PixelFormatInterpretation::WhiteIsZero,
             uSamplePerPixel: 77,
             uBitsPerSample: 77,
             uSampleFormat: 77,
@@ -3014,15 +3067,15 @@ mod tests {
                 pixel_format_lookup(&mut unsupported, LOOKUP_BACKWARD_TIF),
                 WMP_errUnsupportedFormat
             );
-            assert_eq!(
-                get_pixel_format_from_hash(0x0d),
-                std::ptr::addr_of!(GUID_PKPixelFormat24bppRGB)
-            );
-            assert_eq!(
-                get_pixel_format_from_hash(0x05),
-                std::ptr::addr_of!(GUID_PKPixelFormatBlackWhite)
-            );
-            assert!(get_pixel_format_from_hash(0xfe).is_null());
+            assert!(is_equal_guid(
+                get_pixel_format_from_hash(0x0d).unwrap(),
+                &GUID_PKPixelFormat24bppRGB
+            ));
+            assert!(is_equal_guid(
+                get_pixel_format_from_hash(0x05).unwrap(),
+                &GUID_PKPixelFormatBlackWhite
+            ));
+            assert!(get_pixel_format_from_hash(0xfe).is_none());
         }
     }
 }

@@ -3,465 +3,459 @@
 
 use crate::common::include::guiddef::is_equal_guid;
 use crate::jxrgluelib::jxrglue::{
-    pk_strnicmp, tagPKFormatConverter, tagPKImageDecode, tagPKImageDecodeWMP, tagPKRect,
-    tagWmpStrCodecParam, Float, GUID_PKPixelFormat128bppRGBAFixedPoint,
-    GUID_PKPixelFormat128bppRGBAFloat, GUID_PKPixelFormat128bppRGBFixedPoint,
-    GUID_PKPixelFormat128bppRGBFloat, GUID_PKPixelFormat16bppGray,
-    GUID_PKPixelFormat16bppGrayFixedPoint, GUID_PKPixelFormat16bppGrayHalf,
-    GUID_PKPixelFormat16bppRGB555, GUID_PKPixelFormat16bppRGB565, GUID_PKPixelFormat24bppBGR,
-    GUID_PKPixelFormat24bppRGB, GUID_PKPixelFormat32bppBGR, GUID_PKPixelFormat32bppBGRA,
-    GUID_PKPixelFormat32bppGrayFixedPoint, GUID_PKPixelFormat32bppGrayFloat,
-    GUID_PKPixelFormat32bppPBGRA, GUID_PKPixelFormat32bppPRGBA, GUID_PKPixelFormat32bppRGB101010,
-    GUID_PKPixelFormat32bppRGBA, GUID_PKPixelFormat32bppRGBE, GUID_PKPixelFormat48bppRGB,
-    GUID_PKPixelFormat48bppRGBFixedPoint, GUID_PKPixelFormat48bppRGBHalf,
-    GUID_PKPixelFormat64bppRGBA, GUID_PKPixelFormat64bppRGBAFixedPoint,
-    GUID_PKPixelFormat64bppRGBAHalf, GUID_PKPixelFormat64bppRGBFixedPoint,
-    GUID_PKPixelFormat64bppRGBHalf, GUID_PKPixelFormat8bppGray,
-    GUID_PKPixelFormat96bppRGBFixedPoint, GUID_PKPixelFormat96bppRGBFloat,
-    GUID_PKPixelFormatBlackWhite, GUID_PKPixelFormatDontCare, PKFormatConverterCopyFn,
-    PKPixelFormatGUID,
+    tagPKFormatConverter, tagPKImageDecode, tagPKImageDecodeWMP, tagPKRect, tagWmpStrCodecParam,
+    GUID_PKPixelFormat128bppRGBAFixedPoint, GUID_PKPixelFormat128bppRGBAFloat,
+    GUID_PKPixelFormat128bppRGBFixedPoint, GUID_PKPixelFormat128bppRGBFloat,
+    GUID_PKPixelFormat16bppGray, GUID_PKPixelFormat16bppGrayFixedPoint,
+    GUID_PKPixelFormat16bppGrayHalf, GUID_PKPixelFormat16bppRGB555, GUID_PKPixelFormat16bppRGB565,
+    GUID_PKPixelFormat24bppBGR, GUID_PKPixelFormat24bppRGB, GUID_PKPixelFormat32bppBGR,
+    GUID_PKPixelFormat32bppBGRA, GUID_PKPixelFormat32bppGrayFixedPoint,
+    GUID_PKPixelFormat32bppGrayFloat, GUID_PKPixelFormat32bppPBGRA, GUID_PKPixelFormat32bppPRGBA,
+    GUID_PKPixelFormat32bppRGB101010, GUID_PKPixelFormat32bppRGBA, GUID_PKPixelFormat32bppRGBE,
+    GUID_PKPixelFormat48bppRGB, GUID_PKPixelFormat48bppRGBFixedPoint,
+    GUID_PKPixelFormat48bppRGBHalf, GUID_PKPixelFormat64bppRGBA,
+    GUID_PKPixelFormat64bppRGBAFixedPoint, GUID_PKPixelFormat64bppRGBAHalf,
+    GUID_PKPixelFormat64bppRGBFixedPoint, GUID_PKPixelFormat64bppRGBHalf,
+    GUID_PKPixelFormat8bppGray, GUID_PKPixelFormat96bppRGBFixedPoint,
+    GUID_PKPixelFormat96bppRGBFloat, GUID_PKPixelFormatBlackWhite, GUID_PKPixelFormatDontCare,
+    PKPixelConverterFn, PKPixelFormatGUID,
 };
 use crate::{
-    Bool, WMP_errIndexNotFound, WMP_errSuccess, WMP_errUnsupportedFormat, ERR, I16, I32, U16, U32,
-    U8,
+    WMP_errAbstractMethod, WMP_errIndexNotFound, WMP_errInvalidParameter, WMP_errSuccess,
+    WMP_errUnsupportedFormat,
 };
+use std::ptr::NonNull;
 
 pub const HLF_MIN: f32 = 0.00006103515625;
 pub const HLF_MAX: f32 = 65504.0;
-pub const HLF_MIN_BITS: U16 = 0x0400;
-pub const HLF_MAX_BITS: U16 = 0x7bff;
-pub const HLF_MIN_BITS_NEG: U16 = HLF_MIN_BITS | 0x8000;
-pub const HLF_MAX_BITS_NEG: U16 = HLF_MAX_BITS | 0x8000;
-pub const HLF_QNaN_BITZS: U16 = 0x7fff;
+pub const HLF_MIN_BITS: u16 = 0x0400;
+pub const HLF_MAX_BITS: u16 = 0x7bff;
+pub const HLF_MIN_BITS_NEG: u16 = HLF_MIN_BITS | 0x8000;
+pub const HLF_MAX_BITS_NEG: u16 = HLF_MAX_BITS | 0x8000;
+pub const HLF_QNaN_BITZS: u16 = 0x7fff;
 
 /// Original struct: `tagPKPixelConverterInfo` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:2075`.
-#[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct tagPKPixelConverterInfo {
-    pub pGUIDPixFmtFrom: *const PKPixelFormatGUID,
-    pub pGUIDPixFmtTo: *const PKPixelFormatGUID,
-    pub Convert: PKFormatConverterCopyFn,
+    pub pGUIDPixFmtFrom: PKPixelFormatGUID,
+    pub pGUIDPixFmtTo: PKPixelFormatGUID,
+    pub Convert: PKPixelConverterFn,
 }
-
-unsafe impl Sync for tagPKPixelConverterInfo {}
 
 /// Original struct: `tagPKPixelConverter2Info` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:2173`.
-#[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct tagPKPixelConverter2Info {
-    pub pGUIDPixFmtFrom: *const PKPixelFormatGUID,
-    pub pGUIDPixFmtTo: *const PKPixelFormatGUID,
+    pub pGUIDPixFmtFrom: PKPixelFormatGUID,
+    pub pGUIDPixFmtTo: PKPixelFormatGUID,
 }
-
-unsafe impl Sync for tagPKPixelConverter2Info {}
 
 static S_PC_INFO: [tagPKPixelConverterInfo; 76] = [
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat24bppRGB),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat24bppBGR),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat24bppRGB,
+        pGUIDPixFmtTo: GUID_PKPixelFormat24bppBGR,
         Convert: rgb24_bgr24,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat24bppBGR),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat24bppRGB),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat24bppBGR,
+        pGUIDPixFmtTo: GUID_PKPixelFormat24bppRGB,
         Convert: bgr24_rgb24,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat24bppRGB),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat32bppBGR),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat24bppRGB,
+        pGUIDPixFmtTo: GUID_PKPixelFormat32bppBGR,
         Convert: rgb24_bgr32,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat32bppBGR),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat24bppRGB),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat32bppBGR,
+        pGUIDPixFmtTo: GUID_PKPixelFormat24bppRGB,
         Convert: bgr32_rgb24,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat24bppRGB),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat8bppGray),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat24bppRGB,
+        pGUIDPixFmtTo: GUID_PKPixelFormat8bppGray,
         Convert: rgb24_gray8,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat8bppGray),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat24bppRGB),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat8bppGray,
+        pGUIDPixFmtTo: GUID_PKPixelFormat24bppRGB,
         Convert: gray8_rgb24,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat24bppBGR),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat8bppGray),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat24bppBGR,
+        pGUIDPixFmtTo: GUID_PKPixelFormat8bppGray,
         Convert: bgr24_gray8,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat8bppGray),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat24bppBGR),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat8bppGray,
+        pGUIDPixFmtTo: GUID_PKPixelFormat24bppBGR,
         Convert: gray8_bgr24,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat128bppRGBAFixedPoint),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat128bppRGBAFloat),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat128bppRGBAFixedPoint,
+        pGUIDPixFmtTo: GUID_PKPixelFormat128bppRGBAFloat,
         Convert: rgba128_fixed_rgba128_float,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat128bppRGBAFloat),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat128bppRGBAFixedPoint),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat128bppRGBAFloat,
+        pGUIDPixFmtTo: GUID_PKPixelFormat128bppRGBAFixedPoint,
         Convert: rgba128_float_rgba128_fixed,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat96bppRGBFixedPoint),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat96bppRGBFloat),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat96bppRGBFixedPoint,
+        pGUIDPixFmtTo: GUID_PKPixelFormat96bppRGBFloat,
         Convert: rgb96_fixed_rgb96_float,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat96bppRGBFloat),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat96bppRGBFixedPoint),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat96bppRGBFloat,
+        pGUIDPixFmtTo: GUID_PKPixelFormat96bppRGBFixedPoint,
         Convert: rgb96_float_rgb96_fixed,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat96bppRGBFloat),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat128bppRGBFloat),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat96bppRGBFloat,
+        pGUIDPixFmtTo: GUID_PKPixelFormat128bppRGBFloat,
         Convert: rgb96_float_rgb128_float,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat128bppRGBFloat),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat96bppRGBFloat),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat128bppRGBFloat,
+        pGUIDPixFmtTo: GUID_PKPixelFormat96bppRGBFloat,
         Convert: rgb128_float_rgb96_float,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat96bppRGBFixedPoint),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat128bppRGBFixedPoint),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat96bppRGBFixedPoint,
+        pGUIDPixFmtTo: GUID_PKPixelFormat128bppRGBFixedPoint,
         Convert: rgb96_float_rgb128_float,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat128bppRGBFixedPoint),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat96bppRGBFixedPoint),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat128bppRGBFixedPoint,
+        pGUIDPixFmtTo: GUID_PKPixelFormat96bppRGBFixedPoint,
         Convert: rgb128_float_rgb96_float,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat64bppRGBHalf),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat48bppRGBHalf),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat64bppRGBHalf,
+        pGUIDPixFmtTo: GUID_PKPixelFormat48bppRGBHalf,
         Convert: rgb64_half_rgb48_half,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat48bppRGBHalf),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat64bppRGBHalf),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat48bppRGBHalf,
+        pGUIDPixFmtTo: GUID_PKPixelFormat64bppRGBHalf,
         Convert: rgb48_half_rgb64_half,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat64bppRGBFixedPoint),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat48bppRGBFixedPoint),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat64bppRGBFixedPoint,
+        pGUIDPixFmtTo: GUID_PKPixelFormat48bppRGBFixedPoint,
         Convert: rgb64_half_rgb48_half,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat48bppRGBFixedPoint),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat64bppRGBFixedPoint),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat48bppRGBFixedPoint,
+        pGUIDPixFmtTo: GUID_PKPixelFormat64bppRGBFixedPoint,
         Convert: rgb48_half_rgb64_half,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat32bppBGR),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat24bppBGR),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat32bppBGR,
+        pGUIDPixFmtTo: GUID_PKPixelFormat24bppBGR,
         Convert: bgr32_bgr24,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat24bppBGR),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat32bppBGR),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat24bppBGR,
+        pGUIDPixFmtTo: GUID_PKPixelFormat32bppBGR,
         Convert: bgr24_bgr32,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat96bppRGBFloat),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat128bppRGBFixedPoint),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat96bppRGBFloat,
+        pGUIDPixFmtTo: GUID_PKPixelFormat128bppRGBFixedPoint,
         Convert: rgb96_float_rgb128_fixed,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat128bppRGBFixedPoint),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat96bppRGBFloat),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat128bppRGBFixedPoint,
+        pGUIDPixFmtTo: GUID_PKPixelFormat96bppRGBFloat,
         Convert: rgb128_fixed_rgb96_float,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat32bppGrayFixedPoint),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat32bppGrayFloat),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat32bppGrayFixedPoint,
+        pGUIDPixFmtTo: GUID_PKPixelFormat32bppGrayFloat,
         Convert: gray32_fixed_gray32_float,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat32bppGrayFloat),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat32bppGrayFixedPoint),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat32bppGrayFloat,
+        pGUIDPixFmtTo: GUID_PKPixelFormat32bppGrayFixedPoint,
         Convert: gray32_float_gray32_fixed,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat16bppGrayFixedPoint),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat32bppGrayFloat),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat16bppGrayFixedPoint,
+        pGUIDPixFmtTo: GUID_PKPixelFormat32bppGrayFloat,
         Convert: gray16_fixed_gray32_float,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat32bppGrayFloat),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat16bppGrayFixedPoint),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat32bppGrayFloat,
+        pGUIDPixFmtTo: GUID_PKPixelFormat16bppGrayFixedPoint,
         Convert: gray32_float_gray16_fixed,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat48bppRGBFixedPoint),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat96bppRGBFloat),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat48bppRGBFixedPoint,
+        pGUIDPixFmtTo: GUID_PKPixelFormat96bppRGBFloat,
         Convert: rgb48_fixed_rgb96_float,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat96bppRGBFloat),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat48bppRGBFixedPoint),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat96bppRGBFloat,
+        pGUIDPixFmtTo: GUID_PKPixelFormat48bppRGBFixedPoint,
         Convert: rgb96_float_rgb48_fixed,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat64bppRGBFixedPoint),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat96bppRGBFloat),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat64bppRGBFixedPoint,
+        pGUIDPixFmtTo: GUID_PKPixelFormat96bppRGBFloat,
         Convert: rgb64_fixed_rgb96_float,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat96bppRGBFloat),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat64bppRGBFixedPoint),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat96bppRGBFloat,
+        pGUIDPixFmtTo: GUID_PKPixelFormat64bppRGBFixedPoint,
         Convert: rgb96_float_rgb64_fixed,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat64bppRGBAFixedPoint),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat128bppRGBAFloat),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat64bppRGBAFixedPoint,
+        pGUIDPixFmtTo: GUID_PKPixelFormat128bppRGBAFloat,
         Convert: rgba64_fixed_rgba128_float,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat128bppRGBAFloat),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat64bppRGBAFixedPoint),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat128bppRGBAFloat,
+        pGUIDPixFmtTo: GUID_PKPixelFormat64bppRGBAFixedPoint,
         Convert: rgba128_float_rgba64_fixed,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat32bppRGBE),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat96bppRGBFloat),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat32bppRGBE,
+        pGUIDPixFmtTo: GUID_PKPixelFormat96bppRGBFloat,
         Convert: rgbe_rgb96_float,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat96bppRGBFloat),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat32bppRGBE),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat96bppRGBFloat,
+        pGUIDPixFmtTo: GUID_PKPixelFormat32bppRGBE,
         Convert: rgb96_float_rgbe,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat64bppRGBAHalf),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat128bppRGBAFloat),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat64bppRGBAHalf,
+        pGUIDPixFmtTo: GUID_PKPixelFormat128bppRGBAFloat,
         Convert: rgba64_half_rgba128_float,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat128bppRGBAFloat),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat64bppRGBAHalf),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat128bppRGBAFloat,
+        pGUIDPixFmtTo: GUID_PKPixelFormat64bppRGBAHalf,
         Convert: rgba128_float_rgba64_half,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat64bppRGBHalf),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat96bppRGBFloat),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat64bppRGBHalf,
+        pGUIDPixFmtTo: GUID_PKPixelFormat96bppRGBFloat,
         Convert: rgb64_half_rgb96_float,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat96bppRGBFloat),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat64bppRGBHalf),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat96bppRGBFloat,
+        pGUIDPixFmtTo: GUID_PKPixelFormat64bppRGBHalf,
         Convert: rgb96_float_rgb64_half,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat48bppRGBHalf),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat96bppRGBFloat),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat48bppRGBHalf,
+        pGUIDPixFmtTo: GUID_PKPixelFormat96bppRGBFloat,
         Convert: rgb48_half_rgb96_float,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat96bppRGBFloat),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat48bppRGBHalf),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat96bppRGBFloat,
+        pGUIDPixFmtTo: GUID_PKPixelFormat48bppRGBHalf,
         Convert: rgb96_float_rgb48_half,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat16bppGrayHalf),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat32bppGrayFloat),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat16bppGrayHalf,
+        pGUIDPixFmtTo: GUID_PKPixelFormat32bppGrayFloat,
         Convert: gray16_half_gray32_float,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat32bppGrayFloat),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat16bppGrayHalf),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat32bppGrayFloat,
+        pGUIDPixFmtTo: GUID_PKPixelFormat16bppGrayHalf,
         Convert: gray32_float_gray16_half,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat16bppRGB555),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat24bppRGB),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat16bppRGB555,
+        pGUIDPixFmtTo: GUID_PKPixelFormat24bppRGB,
         Convert: rgb555_rgb24,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat24bppRGB),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat16bppRGB555),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat24bppRGB,
+        pGUIDPixFmtTo: GUID_PKPixelFormat16bppRGB555,
         Convert: rgb24_rgb555,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat16bppRGB565),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat24bppRGB),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat16bppRGB565,
+        pGUIDPixFmtTo: GUID_PKPixelFormat24bppRGB,
         Convert: rgb565_rgb24,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat24bppRGB),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat16bppRGB565),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat24bppRGB,
+        pGUIDPixFmtTo: GUID_PKPixelFormat16bppRGB565,
         Convert: rgb24_rgb565,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat32bppRGB101010),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat48bppRGB),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat32bppRGB101010,
+        pGUIDPixFmtTo: GUID_PKPixelFormat48bppRGB,
         Convert: rgb101010_rgb48,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat48bppRGB),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat32bppRGB101010),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat48bppRGB,
+        pGUIDPixFmtTo: GUID_PKPixelFormat32bppRGB101010,
         Convert: rgb48_rgb101010,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat32bppRGBA),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat32bppBGRA),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat32bppRGBA,
+        pGUIDPixFmtTo: GUID_PKPixelFormat32bppBGRA,
         Convert: rgba32_bgra32,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat32bppBGRA),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat32bppRGBA),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat32bppBGRA,
+        pGUIDPixFmtTo: GUID_PKPixelFormat32bppRGBA,
         Convert: bgra32_rgba32,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat32bppPRGBA),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat32bppPBGRA),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat32bppPRGBA,
+        pGUIDPixFmtTo: GUID_PKPixelFormat32bppPBGRA,
         Convert: rgba32_bgra32,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat32bppPBGRA),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat32bppPRGBA),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat32bppPBGRA,
+        pGUIDPixFmtTo: GUID_PKPixelFormat32bppPRGBA,
         Convert: bgra32_rgba32,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormatBlackWhite),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat8bppGray),
+        pGUIDPixFmtFrom: GUID_PKPixelFormatBlackWhite,
+        pGUIDPixFmtTo: GUID_PKPixelFormat8bppGray,
         Convert: black_white_gray8,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat16bppGray),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat8bppGray),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat16bppGray,
+        pGUIDPixFmtTo: GUID_PKPixelFormat8bppGray,
         Convert: gray16_gray8,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat48bppRGB),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat24bppRGB),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat48bppRGB,
+        pGUIDPixFmtTo: GUID_PKPixelFormat24bppRGB,
         Convert: rgb48_rgb24,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat64bppRGBA),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat32bppRGBA),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat64bppRGBA,
+        pGUIDPixFmtTo: GUID_PKPixelFormat32bppRGBA,
         Convert: rgba64_rgba32,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat32bppGrayFloat),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat8bppGray),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat32bppGrayFloat,
+        pGUIDPixFmtTo: GUID_PKPixelFormat8bppGray,
         Convert: gray32_float_gray8,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat96bppRGBFloat),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat24bppRGB),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat96bppRGBFloat,
+        pGUIDPixFmtTo: GUID_PKPixelFormat24bppRGB,
         Convert: rgb96_float_rgb24,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat128bppRGBFloat),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat24bppRGB),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat128bppRGBFloat,
+        pGUIDPixFmtTo: GUID_PKPixelFormat24bppRGB,
         Convert: rgb128_float_rgb24,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat128bppRGBAFloat),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat32bppRGBA),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat128bppRGBAFloat,
+        pGUIDPixFmtTo: GUID_PKPixelFormat32bppRGBA,
         Convert: rgba128_float_rgba32,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat16bppGrayFixedPoint),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat8bppGray),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat16bppGrayFixedPoint,
+        pGUIDPixFmtTo: GUID_PKPixelFormat8bppGray,
         Convert: gray16_fixed_gray8,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat32bppGrayFixedPoint),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat8bppGray),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat32bppGrayFixedPoint,
+        pGUIDPixFmtTo: GUID_PKPixelFormat8bppGray,
         Convert: gray32_fixed_gray8,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat48bppRGBFixedPoint),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat24bppRGB),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat48bppRGBFixedPoint,
+        pGUIDPixFmtTo: GUID_PKPixelFormat24bppRGB,
         Convert: rgb48_fixed_rgb24,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat64bppRGBFixedPoint),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat24bppRGB),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat64bppRGBFixedPoint,
+        pGUIDPixFmtTo: GUID_PKPixelFormat24bppRGB,
         Convert: rgb64_fixed_rgb24,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat96bppRGBFixedPoint),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat24bppRGB),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat96bppRGBFixedPoint,
+        pGUIDPixFmtTo: GUID_PKPixelFormat24bppRGB,
         Convert: rgb96_fixed_rgb24,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat128bppRGBFixedPoint),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat24bppRGB),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat128bppRGBFixedPoint,
+        pGUIDPixFmtTo: GUID_PKPixelFormat24bppRGB,
         Convert: rgb128_fixed_rgb24,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat64bppRGBAFixedPoint),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat32bppRGBA),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat64bppRGBAFixedPoint,
+        pGUIDPixFmtTo: GUID_PKPixelFormat32bppRGBA,
         Convert: rgba64_fixed_rgba32,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat128bppRGBAFixedPoint),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat32bppRGBA),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat128bppRGBAFixedPoint,
+        pGUIDPixFmtTo: GUID_PKPixelFormat32bppRGBA,
         Convert: rgba128_fixed_rgba32,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat16bppGrayHalf),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat8bppGray),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat16bppGrayHalf,
+        pGUIDPixFmtTo: GUID_PKPixelFormat8bppGray,
         Convert: gray16_half_gray8,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat48bppRGBHalf),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat24bppRGB),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat48bppRGBHalf,
+        pGUIDPixFmtTo: GUID_PKPixelFormat24bppRGB,
         Convert: rgb48_half_rgb24,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat64bppRGBHalf),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat24bppRGB),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat64bppRGBHalf,
+        pGUIDPixFmtTo: GUID_PKPixelFormat24bppRGB,
         Convert: rgb64_half_rgb24,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat64bppRGBAHalf),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat32bppRGBA),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat64bppRGBAHalf,
+        pGUIDPixFmtTo: GUID_PKPixelFormat32bppRGBA,
         Convert: rgba64_half_rgba32,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat32bppRGB101010),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat24bppRGB),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat32bppRGB101010,
+        pGUIDPixFmtTo: GUID_PKPixelFormat24bppRGB,
         Convert: rgb101010_rgb24,
     },
     tagPKPixelConverterInfo {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat32bppRGBE),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat24bppRGB),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat32bppRGBE,
+        pGUIDPixFmtTo: GUID_PKPixelFormat24bppRGB,
         Convert: rgbe_rgb24,
     },
 ];
 
 static S_PC_INFO2: [tagPKPixelConverter2Info; 4] = [
     tagPKPixelConverter2Info {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormat128bppRGBFloat),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat128bppRGBAFloat),
+        pGUIDPixFmtFrom: GUID_PKPixelFormat128bppRGBFloat,
+        pGUIDPixFmtTo: GUID_PKPixelFormat128bppRGBAFloat,
     },
     tagPKPixelConverter2Info {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormatDontCare),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat16bppRGB555),
+        pGUIDPixFmtFrom: GUID_PKPixelFormatDontCare,
+        pGUIDPixFmtTo: GUID_PKPixelFormat16bppRGB555,
     },
     tagPKPixelConverter2Info {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormatDontCare),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat16bppRGB565),
+        pGUIDPixFmtFrom: GUID_PKPixelFormatDontCare,
+        pGUIDPixFmtTo: GUID_PKPixelFormat16bppRGB565,
     },
     tagPKPixelConverter2Info {
-        pGUIDPixFmtFrom: std::ptr::addr_of!(GUID_PKPixelFormatDontCare),
-        pGUIDPixFmtTo: std::ptr::addr_of!(GUID_PKPixelFormat32bppBGRA),
+        pGUIDPixFmtFrom: GUID_PKPixelFormatDontCare,
+        pGUIDPixFmtTo: GUID_PKPixelFormat32bppBGRA,
     },
 ];
 
 /// Original function: `Convert_Half_To_Float` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:48`.
-pub unsafe fn convert_half_to_float(u16_: U16) -> U32 {
-    let s = ((u16_ >> 15) & 0x0001) as U32;
-    let e = ((u16_ >> 10) & 0x001f) as U32;
-    let m = ((u16_ >> 0) & 0x03ff) as U32;
+pub unsafe fn convert_half_to_float(u16_: u16) -> u32 {
+    let s = ((u16_ >> 15) & 0x0001) as u32;
+    let e = ((u16_ >> 10) & 0x001f) as u32;
+    let m = ((u16_ >> 0) & 0x03ff) as u32;
 
     if e == 0 {
         return s << 31;
@@ -473,45 +467,45 @@ pub unsafe fn convert_half_to_float(u16_: U16) -> U32 {
 }
 
 /// Original function: `Convert_Float_To_Half` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:68`.
-pub unsafe fn convert_float_to_half(f: f32) -> U16 {
+pub unsafe fn convert_float_to_half(f: f32) -> u16 {
     let iFloat = f.to_bits();
 
     if f != f {
-        return (iFloat | HLF_QNaN_BITZS as U32) as U16;
+        return (iFloat | HLF_QNaN_BITZS as u32) as u16;
     } else if f < -HLF_MAX {
         return HLF_MAX_BITS_NEG;
     } else if HLF_MAX < f {
         return HLF_MAX_BITS;
     } else if -HLF_MIN < f && f < HLF_MIN {
-        return ((iFloat >> 16) & 0x8000) as U16;
+        return ((iFloat >> 16) & 0x8000) as u16;
     }
 
     let s = (iFloat >> 31) & 0x00000001;
     let e = (iFloat >> 23) & 0x000000ff;
     let m = (iFloat >> 0) & 0x007fffff;
 
-    ((s << 15) | ((e.wrapping_sub(127).wrapping_add(15)) << 10) | (m >> 13)) as U16
+    ((s << 15) | ((e.wrapping_sub(127).wrapping_add(15)) << 10) | (m >> 13)) as u16
 }
 
 /// Original function: `Convert_Float_To_U8` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:101`.
-pub unsafe fn convert_float_to_u8(f: f32) -> U8 {
+pub unsafe fn convert_float_to_u8(f: f32) -> u8 {
     if f <= 0.0 {
         0
     } else if f <= 0.0031308 {
-        ((255.0 * f * 12.92) + 0.5) as U8
+        ((255.0 * f * 12.92) + 0.5) as u8
     } else if f < 1.0 {
-        ((255.0 * ((1.055 * f.powf(1.0 / 2.4)) - 0.055)) + 0.5) as U8
+        ((255.0 * ((1.055 * f.powf(1.0 / 2.4)) - 0.055)) + 0.5) as u8
     } else {
         255
     }
 }
 
 /// Original function: `Convert_AlphaFloat_To_U8` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:122`.
-pub unsafe fn convert_alpha_float_to_u8(f: f32) -> U8 {
+pub unsafe fn convert_alpha_float_to_u8(f: f32) -> u8 {
     if f <= 0.0 {
         0
     } else if f < 1.0 {
-        ((255.0 * f) + 0.5) as U8
+        ((255.0 * f) + 0.5) as u8
     } else {
         255
     }
@@ -521,23 +515,16 @@ pub unsafe fn convert_alpha_float_to_u8(f: f32) -> U8 {
 pub unsafe fn rgb24_bgr24(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    mut pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
-    let mut i: I32 = 0;
-    let mut j: I32;
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
+    let row_len = ((*pRect).Width * 3) as usize;
 
-    while i < (*pRect).Height {
-        j = 0;
-        while j < (*pRect).Width * 3 {
-            let t = *pb.add(j as usize);
-            *pb.add(j as usize) = *pb.add(j as usize + 2);
-            *pb.add(j as usize + 2) = t;
-            j += 3;
+    for y in 0..(*pRect).Height {
+        let row = std::slice::from_raw_parts_mut(pb.add(cbStride as usize * y as usize), row_len);
+        for pixel in row.chunks_exact_mut(3) {
+            pixel.swap(0, 2);
         }
-
-        pb = pb.add(cbStride as usize);
-        i += 1;
     }
 
     WMP_errSuccess
@@ -547,9 +534,9 @@ pub unsafe fn rgb24_bgr24(
 pub unsafe fn bgr24_rgb24(
     pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     rgb24_bgr24(pFC, pRect, pb, cbStride)
 }
 
@@ -557,24 +544,21 @@ pub unsafe fn bgr24_rgb24(
 pub unsafe fn rgb24_bgr32(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    mut pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
-    let mut i: I32 = 0;
-    let mut j: I32;
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
+    let row_len = ((*pRect).Width * 4) as usize;
 
-    while i < (*pRect).Height {
-        j = 0;
-        while j < (*pRect).Width {
-            let t = *pb.add((3 * j) as usize);
-            *pb.add((4 * j) as usize) = *pb.add((3 * j + 2) as usize);
-            *pb.add((4 * j + 1) as usize) = *pb.add((3 * j + 1) as usize);
-            *pb.add((4 * j + 2) as usize) = t;
-            j += 1;
+    for y in 0..(*pRect).Height {
+        let row = std::slice::from_raw_parts_mut(pb.add(cbStride as usize * y as usize), row_len);
+        for j in 0..(*pRect).Width {
+            let src = (3 * j) as usize;
+            let dst = (4 * j) as usize;
+            let r = row[src];
+            row[dst] = row[src + 2];
+            row[dst + 1] = row[src + 1];
+            row[dst + 2] = r;
         }
-
-        pb = pb.add(cbStride as usize);
-        i += 1;
     }
 
     WMP_errSuccess
@@ -584,24 +568,21 @@ pub unsafe fn rgb24_bgr32(
 pub unsafe fn bgr32_rgb24(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    mut pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
-    let mut i: I32 = 0;
-    let mut j: I32;
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
+    let row_len = ((*pRect).Width * 4) as usize;
 
-    while i < (*pRect).Height {
-        j = 0;
-        while j < (*pRect).Width {
-            let t = *pb.add((4 * j) as usize);
-            *pb.add((3 * j) as usize) = *pb.add((4 * j + 2) as usize);
-            *pb.add((3 * j + 1) as usize) = *pb.add((4 * j + 1) as usize);
-            *pb.add((3 * j + 2) as usize) = t;
-            j += 1;
+    for y in 0..(*pRect).Height {
+        let row = std::slice::from_raw_parts_mut(pb.add(cbStride as usize * y as usize), row_len);
+        for j in 0..(*pRect).Width {
+            let src = (4 * j) as usize;
+            let dst = (3 * j) as usize;
+            let b = row[src];
+            row[dst] = row[src + 2];
+            row[dst + 1] = row[src + 1];
+            row[dst + 2] = b;
         }
-
-        pb = pb.add(cbStride as usize);
-        i += 1;
     }
 
     WMP_errSuccess
@@ -611,28 +592,21 @@ pub unsafe fn bgr32_rgb24(
 pub unsafe fn rgb24_gray8(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    mut pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
-    let mut i: I32 = 0;
-    let mut j: I32;
-    let mut k: I32;
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
+    let row_len = ((*pRect).Width * 3) as usize;
 
-    while i < (*pRect).Height {
-        j = 0;
-        k = 0;
-        while j < (*pRect).Width * 3 {
-            let r = *pb.add(j as usize);
-            let g = *pb.add(j as usize + 1);
-            let b = *pb.add(j as usize + 2);
+    for y in 0..(*pRect).Height {
+        let row = std::slice::from_raw_parts_mut(pb.add(cbStride as usize * y as usize), row_len);
+        for k in 0..(*pRect).Width {
+            let j = (3 * k) as usize;
+            let r = row[j];
+            let g = row[j + 1];
+            let b = row[j + 2];
 
-            *pb.add(k as usize) = r / 4 + g / 2 + b / 8 + 16;
-            j += 3;
-            k += 1;
+            row[k as usize] = r / 4 + g / 2 + b / 8 + 16;
         }
-
-        pb = pb.add(cbStride as usize);
-        i += 1;
     }
 
     WMP_errSuccess
@@ -642,9 +616,9 @@ pub unsafe fn rgb24_gray8(
 pub unsafe fn bgr24_gray8(
     pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let mut err;
 
     err = bgr24_rgb24(pFC, pRect, pb, cbStride);
@@ -660,29 +634,21 @@ pub unsafe fn bgr24_gray8(
 pub unsafe fn gray8_rgb24(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    mut pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
-    let mut i: I32 = 0;
-    let mut j: I32;
-    let mut k: I32;
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
+    let row_len = ((*pRect).Width * 3) as usize;
 
-    while i < (*pRect).Height {
-        j = (*pRect).Width - 1;
-        k = 3 * j;
-        while 0 <= j {
-            let v = *pb.add(j as usize);
+    for y in 0..(*pRect).Height {
+        let row = std::slice::from_raw_parts_mut(pb.add(cbStride as usize * y as usize), row_len);
+        for j in (0..(*pRect).Width).rev() {
+            let k = (3 * j) as usize;
+            let v = row[j as usize];
 
-            *pb.add(k as usize) = v;
-            *pb.add(k as usize + 1) = v;
-            *pb.add(k as usize + 2) = v;
-
-            j -= 1;
-            k -= 3;
+            row[k] = v;
+            row[k + 1] = v;
+            row[k + 2] = v;
         }
-
-        pb = pb.add(cbStride as usize);
-        i += 1;
     }
 
     WMP_errSuccess
@@ -692,9 +658,9 @@ pub unsafe fn gray8_rgb24(
 pub unsafe fn gray8_bgr24(
     pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     gray8_rgb24(pFC, pRect, pb, cbStride)
 }
 
@@ -702,28 +668,34 @@ pub unsafe fn gray8_bgr24(
 pub unsafe fn rgb48_bgr48(
     pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    mut pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
-    let err = pk_format_converter_copy(pFC, pRect, pb, cbStride);
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
+    let (Some(rect), Some(pb)) = (pRect.as_ref(), NonNull::new(pb)) else {
+        return WMP_errInvalidParameter;
+    };
+    let Some(buffer_len) = (cbStride as usize).checked_mul(rect.Height as usize) else {
+        return WMP_errInvalidParameter;
+    };
+    let buffer = std::slice::from_raw_parts_mut(pb.as_ptr(), buffer_len);
+
+    let err = pk_format_converter_copy(pFC, Some(rect), &mut *buffer, cbStride);
     if err != WMP_errSuccess {
         return err;
     }
 
-    let mut i = 0;
-    while i < (*pRect).Height {
-        let ps = pb.cast::<U16>();
-        let mut j = 0;
-        while j < (*pRect).Width {
-            let t = *ps.add(j as usize);
-            *ps.add(j as usize) = *ps.add((j + 2) as usize);
-            *ps.add((j + 2) as usize) = t;
-
-            j += 3;
+    let row_len = rect.Width as usize;
+    for y in 0..rect.Height {
+        let row = std::slice::from_raw_parts_mut(
+            buffer
+                .as_mut_ptr()
+                .add(cbStride as usize * y as usize)
+                .cast::<u16>(),
+            row_len,
+        );
+        for pixel in row.chunks_exact_mut(3) {
+            pixel.swap(0, 2);
         }
-
-        pb = pb.add(cbStride as usize);
-        i += 1;
     }
 
     err
@@ -733,9 +705,9 @@ pub unsafe fn rgb48_bgr48(
 pub unsafe fn bgr48_rgb48(
     pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     rgb48_bgr48(pFC, pRect, pb, cbStride)
 }
 
@@ -743,32 +715,38 @@ pub unsafe fn bgr48_rgb48(
 pub unsafe fn rgb48_gray16(
     pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    mut pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
-    let err = pk_format_converter_copy(pFC, pRect, pb, cbStride);
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
+    let (Some(rect), Some(pb)) = (pRect.as_ref(), NonNull::new(pb)) else {
+        return WMP_errInvalidParameter;
+    };
+    let Some(buffer_len) = (cbStride as usize).checked_mul(rect.Height as usize) else {
+        return WMP_errInvalidParameter;
+    };
+    let buffer = std::slice::from_raw_parts_mut(pb.as_ptr(), buffer_len);
+
+    let err = pk_format_converter_copy(pFC, Some(rect), &mut *buffer, cbStride);
     if err != WMP_errSuccess {
         return err;
     }
 
-    let mut i = 0;
-    while i < (*pRect).Height {
-        let ps = pb.cast::<U16>();
-        let mut j = 0;
-        let mut k = 0;
-        while j < (*pRect).Width {
-            let r = *ps.add(j as usize);
-            let g = *ps.add((j + 1) as usize);
-            let b = *ps.add((j + 2) as usize);
+    let row_len = rect.Width as usize;
+    for y in 0..rect.Height {
+        let row = std::slice::from_raw_parts_mut(
+            buffer
+                .as_mut_ptr()
+                .add(cbStride as usize * y as usize)
+                .cast::<u16>(),
+            row_len,
+        );
+        for (k, j) in (0..row_len).step_by(3).enumerate() {
+            let r = row[j];
+            let g = row[j + 1];
+            let b = row[j + 2];
 
-            *ps.add(k as usize) = r / 4 + g / 2 + b / 8 + 16;
-
-            j += 3;
-            k += 1;
+            row[k] = r / 4 + g / 2 + b / 8 + 16;
         }
-
-        pb = pb.add(cbStride as usize);
-        i += 1;
     }
 
     err
@@ -778,24 +756,28 @@ pub unsafe fn rgb48_gray16(
 pub unsafe fn rgba128_fixed_rgba128_float(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidthX4 = 4 * (*pRect).Width;
+    let iWidthX4 = (4 * (*pRect).Width) as usize;
     let fltCvtFactor: f32 = 1.0 / ((1_i32 << 24) as f32);
-    let mut y: I32 = 0;
+    let Some(pb) = NonNull::new(pb) else {
+        return WMP_errInvalidParameter;
+    };
 
-    while y < iHeight {
-        let pfltDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<f32>();
-        let piSrcPixel = pfltDstPixel.cast::<I32>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(
+            pb.as_ptr()
+                .add((cbStride as i32 * y) as usize)
+                .cast::<u32>(),
+            iWidthX4,
+        );
 
-        while x < iWidthX4 {
-            *pfltDstPixel.add(x as usize) = (*piSrcPixel.add(x as usize) as f32) * fltCvtFactor;
-            x += 1;
+        for value in row {
+            let fixed = *value as i32;
+            *value = ((fixed as f32) * fltCvtFactor).to_bits();
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -805,25 +787,28 @@ pub unsafe fn rgba128_fixed_rgba128_float(
 pub unsafe fn rgba128_float_rgba128_fixed(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidthX4 = 4 * (*pRect).Width;
+    let iWidthX4 = (4 * (*pRect).Width) as usize;
     let fltCvtFactor: f32 = (1_i32 << 24) as f32;
-    let mut y: I32 = 0;
+    let Some(pb) = NonNull::new(pb) else {
+        return WMP_errInvalidParameter;
+    };
 
-    while y < iHeight {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<I32>();
-        let pfltSrcPixel = piDstPixel.cast::<f32>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(
+            pb.as_ptr()
+                .add((cbStride as i32 * y) as usize)
+                .cast::<u32>(),
+            iWidthX4,
+        );
 
-        while x < iWidthX4 {
-            *piDstPixel.add(x as usize) =
-                ((*pfltSrcPixel.add(x as usize) * fltCvtFactor) + 0.5) as I32;
-            x += 1;
+        for value in row {
+            let float = f32::from_bits(*value);
+            *value = (((float * fltCvtFactor) + 0.5) as i32) as u32;
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -833,24 +818,28 @@ pub unsafe fn rgba128_float_rgba128_fixed(
 pub unsafe fn rgb96_fixed_rgb96_float(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidthX3 = 3 * (*pRect).Width;
+    let iWidthX3 = (3 * (*pRect).Width) as usize;
     let fltCvtFactor: f32 = 1.0 / ((1_i32 << 24) as f32);
-    let mut y: I32 = 0;
+    let Some(pb) = NonNull::new(pb) else {
+        return WMP_errInvalidParameter;
+    };
 
-    while y < iHeight {
-        let pfltDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<f32>();
-        let piSrcPixel = pfltDstPixel.cast::<I32>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(
+            pb.as_ptr()
+                .add((cbStride as i32 * y) as usize)
+                .cast::<u32>(),
+            iWidthX3,
+        );
 
-        while x < iWidthX3 {
-            *pfltDstPixel.add(x as usize) = (*piSrcPixel.add(x as usize) as f32) * fltCvtFactor;
-            x += 1;
+        for value in row {
+            let fixed = *value as i32;
+            *value = ((fixed as f32) * fltCvtFactor).to_bits();
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -860,29 +849,32 @@ pub unsafe fn rgb96_fixed_rgb96_float(
 pub unsafe fn rgb128_fixed_rgb96_float(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
-    let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
+    let Some(rect) = pRect.as_ref() else {
+        return WMP_errInvalidParameter;
+    };
+    let Some(pb) = NonNull::new(pb) else {
+        return WMP_errInvalidParameter;
+    };
+    let iHeight = rect.Height;
+    let iWidth = rect.Width;
     let fltCvtFactor: f32 = 1.0 / ((1_i32 << 24) as f32);
-    let mut y: I32 = 0;
 
-    while y < iHeight {
-        let pfltDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<f32>();
-        let piSrcPixel = pfltDstPixel.cast::<I32>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(
+            pb.as_ptr()
+                .add((cbStride as i32 * y) as usize)
+                .cast::<u32>(),
+            (4 * iWidth) as usize,
+        );
 
-        while x < iWidth {
-            *pfltDstPixel.add((3 * x) as usize) =
-                (*piSrcPixel.add((4 * x) as usize) as f32) * fltCvtFactor;
-            *pfltDstPixel.add((3 * x + 1) as usize) =
-                (*piSrcPixel.add((4 * x + 1) as usize) as f32) * fltCvtFactor;
-            *pfltDstPixel.add((3 * x + 2) as usize) =
-                (*piSrcPixel.add((4 * x + 2) as usize) as f32) * fltCvtFactor;
-            x += 1;
+        for x in 0..iWidth as usize {
+            row[3 * x] = ((row[4 * x] as i32 as f32) * fltCvtFactor).to_bits();
+            row[3 * x + 1] = ((row[4 * x + 1] as i32 as f32) * fltCvtFactor).to_bits();
+            row[3 * x + 2] = ((row[4 * x + 2] as i32 as f32) * fltCvtFactor).to_bits();
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -892,25 +884,31 @@ pub unsafe fn rgb128_fixed_rgb96_float(
 pub unsafe fn rgb96_float_rgb96_fixed(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
-    let iHeight = (*pRect).Height;
-    let iWidthX3 = 3 * (*pRect).Width;
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
+    let Some(rect) = pRect.as_ref() else {
+        return WMP_errInvalidParameter;
+    };
+    let Some(pb) = NonNull::new(pb) else {
+        return WMP_errInvalidParameter;
+    };
+    let iHeight = rect.Height;
+    let iWidthX3 = (3 * rect.Width) as usize;
     let fltCvtFactor: f32 = (1_i32 << 24) as f32;
-    let mut y: I32 = 0;
 
-    while y < iHeight {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<I32>();
-        let pfltSrcPixel = piDstPixel.cast::<f32>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(
+            pb.as_ptr()
+                .add((cbStride as i32 * y) as usize)
+                .cast::<u32>(),
+            iWidthX3,
+        );
 
-        while x < iWidthX3 {
-            *piDstPixel.add(x as usize) =
-                ((*pfltSrcPixel.add(x as usize) * fltCvtFactor) + 0.5) as I32;
-            x += 1;
+        for value in row {
+            let float = f32::from_bits(*value);
+            *value = (((float * fltCvtFactor) + 0.5) as i32) as u32;
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -920,31 +918,36 @@ pub unsafe fn rgb96_float_rgb96_fixed(
 pub unsafe fn rgb96_float_rgb128_fixed(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
-    let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
+    let Some(rect) = pRect.as_ref() else {
+        return WMP_errInvalidParameter;
+    };
+    let Some(pb) = NonNull::new(pb) else {
+        return WMP_errInvalidParameter;
+    };
+    let iHeight = rect.Height;
+    let iWidth = rect.Width;
     let fltCvtFactor: f32 = (1_i32 << 24) as f32;
-    let mut y: I32 = iHeight - 1;
 
     assert!(iWidth > 2);
-    while y >= 0 {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<I32>();
-        let pfltSrcPixel = piDstPixel.cast::<f32>();
-        let mut x: I32 = iWidth - 1;
+    for y in (0..iHeight).rev() {
+        let row = std::slice::from_raw_parts_mut(
+            pb.as_ptr()
+                .add((cbStride as i32 * y) as usize)
+                .cast::<u32>(),
+            (4 * iWidth) as usize,
+        );
 
-        while x >= 0 {
-            *piDstPixel.add((4 * x) as usize) =
-                ((*pfltSrcPixel.add((3 * x) as usize) * fltCvtFactor) + 0.5) as I32;
-            *piDstPixel.add((4 * x + 1) as usize) =
-                ((*pfltSrcPixel.add((3 * x + 1) as usize) * fltCvtFactor) + 0.5) as I32;
-            *piDstPixel.add((4 * x + 2) as usize) =
-                ((*pfltSrcPixel.add((3 * x + 2) as usize) * fltCvtFactor) + 0.5) as I32;
-            *piDstPixel.add((4 * x + 3) as usize) = 0;
-            x -= 1;
+        for x in (0..iWidth as usize).rev() {
+            row[4 * x] = (((f32::from_bits(row[3 * x]) * fltCvtFactor) + 0.5) as i32) as u32;
+            row[4 * x + 1] =
+                (((f32::from_bits(row[3 * x + 1]) * fltCvtFactor) + 0.5) as i32) as u32;
+            row[4 * x + 2] =
+                (((f32::from_bits(row[3 * x + 2]) * fltCvtFactor) + 0.5) as i32) as u32;
+            row[4 * x + 3] = 0;
         }
-        y -= 1;
     }
 
     WMP_errSuccess
@@ -954,27 +957,33 @@ pub unsafe fn rgb96_float_rgb128_fixed(
 pub unsafe fn rgb96_float_rgb128_float(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
-    let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let mut y: I32 = iHeight - 1;
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
+    let Some(rect) = pRect.as_ref() else {
+        return WMP_errInvalidParameter;
+    };
+    let Some(pb) = NonNull::new(pb) else {
+        return WMP_errInvalidParameter;
+    };
+    let iHeight = rect.Height;
+    let iWidth = rect.Width;
 
     assert!(iWidth > 2);
-    while y >= 0 {
-        let pfltDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<f32>();
-        let pfltSrcPixel = pfltDstPixel;
-        let mut x: I32 = iWidth - 1;
+    for y in (0..iHeight).rev() {
+        let row = std::slice::from_raw_parts_mut(
+            pb.as_ptr()
+                .add((cbStride as i32 * y) as usize)
+                .cast::<u32>(),
+            (4 * iWidth) as usize,
+        );
 
-        while x >= 0 {
-            *pfltDstPixel.add((4 * x) as usize) = *pfltSrcPixel.add((3 * x) as usize);
-            *pfltDstPixel.add((4 * x + 1) as usize) = *pfltSrcPixel.add((3 * x + 1) as usize);
-            *pfltDstPixel.add((4 * x + 2) as usize) = *pfltSrcPixel.add((3 * x + 2) as usize);
-            *pfltDstPixel.add((4 * x + 3) as usize) = 0.0;
-            x -= 1;
+        for x in (0..iWidth as usize).rev() {
+            row[4 * x] = row[3 * x];
+            row[4 * x + 1] = row[3 * x + 1];
+            row[4 * x + 2] = row[3 * x + 2];
+            row[4 * x + 3] = 0.0f32.to_bits();
         }
-        y -= 1;
     }
 
     WMP_errSuccess
@@ -984,25 +993,31 @@ pub unsafe fn rgb96_float_rgb128_float(
 pub unsafe fn rgb128_float_rgb96_float(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
-    let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let mut y: I32 = 0;
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
+    let Some(rect) = pRect.as_ref() else {
+        return WMP_errInvalidParameter;
+    };
+    let Some(pb) = NonNull::new(pb) else {
+        return WMP_errInvalidParameter;
+    };
+    let iHeight = rect.Height;
+    let iWidth = rect.Width;
 
-    while y < iHeight {
-        let pfltDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<f32>();
-        let pfltSrcPixel = pfltDstPixel;
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(
+            pb.as_ptr()
+                .add((cbStride as i32 * y) as usize)
+                .cast::<u32>(),
+            (4 * iWidth) as usize,
+        );
 
-        while x < iWidth {
-            *pfltDstPixel.add((3 * x) as usize) = *pfltSrcPixel.add((4 * x) as usize);
-            *pfltDstPixel.add((3 * x + 1) as usize) = *pfltSrcPixel.add((4 * x + 1) as usize);
-            *pfltDstPixel.add((3 * x + 2) as usize) = *pfltSrcPixel.add((4 * x + 2) as usize);
-            x += 1;
+        for x in 0..iWidth as usize {
+            row[3 * x] = row[4 * x];
+            row[3 * x + 1] = row[4 * x + 1];
+            row[3 * x + 2] = row[4 * x + 2];
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -1012,27 +1027,33 @@ pub unsafe fn rgb128_float_rgb96_float(
 pub unsafe fn rgb48_half_rgb64_half(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
-    let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let mut y: I32 = iHeight - 1;
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
+    let Some(rect) = pRect.as_ref() else {
+        return WMP_errInvalidParameter;
+    };
+    let Some(pb) = NonNull::new(pb) else {
+        return WMP_errInvalidParameter;
+    };
+    let iHeight = rect.Height;
+    let iWidth = rect.Width;
 
     assert!(iWidth > 2);
-    while y >= 0 {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<I16>();
-        let piSrcPixel = piDstPixel;
-        let mut x: I32 = iWidth - 1;
+    for y in (0..iHeight).rev() {
+        let row = std::slice::from_raw_parts_mut(
+            pb.as_ptr()
+                .add((cbStride as i32 * y) as usize)
+                .cast::<i16>(),
+            (4 * iWidth) as usize,
+        );
 
-        while x >= 0 {
-            *piDstPixel.add((4 * x) as usize) = *piSrcPixel.add((3 * x) as usize);
-            *piDstPixel.add((4 * x + 1) as usize) = *piSrcPixel.add((3 * x + 1) as usize);
-            *piDstPixel.add((4 * x + 2) as usize) = *piSrcPixel.add((3 * x + 2) as usize);
-            *piDstPixel.add((4 * x + 3) as usize) = 0;
-            x -= 1;
+        for x in (0..iWidth as usize).rev() {
+            row[4 * x] = row[3 * x];
+            row[4 * x + 1] = row[3 * x + 1];
+            row[4 * x + 2] = row[3 * x + 2];
+            row[4 * x + 3] = 0;
         }
-        y -= 1;
     }
 
     WMP_errSuccess
@@ -1042,25 +1063,31 @@ pub unsafe fn rgb48_half_rgb64_half(
 pub unsafe fn rgb64_half_rgb48_half(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
-    let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let mut y: I32 = 0;
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
+    let Some(rect) = pRect.as_ref() else {
+        return WMP_errInvalidParameter;
+    };
+    let Some(pb) = NonNull::new(pb) else {
+        return WMP_errInvalidParameter;
+    };
+    let iHeight = rect.Height;
+    let iWidth = rect.Width;
 
-    while y < iHeight {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<I16>();
-        let piSrcPixel = piDstPixel;
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(
+            pb.as_ptr()
+                .add((cbStride as i32 * y) as usize)
+                .cast::<i16>(),
+            (4 * iWidth) as usize,
+        );
 
-        while x < iWidth {
-            *piDstPixel.add((3 * x) as usize) = *piSrcPixel.add((4 * x) as usize);
-            *piDstPixel.add((3 * x + 1) as usize) = *piSrcPixel.add((4 * x + 1) as usize);
-            *piDstPixel.add((3 * x + 2) as usize) = *piSrcPixel.add((4 * x + 2) as usize);
-            x += 1;
+        for x in 0..iWidth as usize {
+            row[3 * x] = row[4 * x];
+            row[3 * x + 1] = row[4 * x + 1];
+            row[3 * x + 2] = row[4 * x + 2];
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -1070,27 +1097,31 @@ pub unsafe fn rgb64_half_rgb48_half(
 pub unsafe fn bgr24_bgr32(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
-    let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let mut y: I32 = iHeight - 1;
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
+    let Some(rect) = pRect.as_ref() else {
+        return WMP_errInvalidParameter;
+    };
+    let Some(pb) = NonNull::new(pb) else {
+        return WMP_errInvalidParameter;
+    };
+    let iHeight = rect.Height;
+    let iWidth = rect.Width;
 
     assert!(iWidth > 2);
-    while y >= 0 {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize);
-        let piSrcPixel = piDstPixel;
-        let mut x: I32 = iWidth - 1;
+    for y in (0..iHeight).rev() {
+        let row = std::slice::from_raw_parts_mut(
+            pb.as_ptr().add((cbStride as i32 * y) as usize),
+            (4 * iWidth) as usize,
+        );
 
-        while x >= 0 {
-            *piDstPixel.add((4 * x) as usize) = *piSrcPixel.add((3 * x) as usize);
-            *piDstPixel.add((4 * x + 1) as usize) = *piSrcPixel.add((3 * x + 1) as usize);
-            *piDstPixel.add((4 * x + 2) as usize) = *piSrcPixel.add((3 * x + 2) as usize);
-            *piDstPixel.add((4 * x + 3) as usize) = 0;
-            x -= 1;
+        for x in (0..iWidth as usize).rev() {
+            row[4 * x] = row[3 * x];
+            row[4 * x + 1] = row[3 * x + 1];
+            row[4 * x + 2] = row[3 * x + 2];
+            row[4 * x + 3] = 0;
         }
-        y -= 1;
     }
 
     WMP_errSuccess
@@ -1100,25 +1131,29 @@ pub unsafe fn bgr24_bgr32(
 pub unsafe fn bgr32_bgr24(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
-    let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let mut y: I32 = 0;
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
+    let Some(rect) = pRect.as_ref() else {
+        return WMP_errInvalidParameter;
+    };
+    let Some(pb) = NonNull::new(pb) else {
+        return WMP_errInvalidParameter;
+    };
+    let iHeight = rect.Height;
+    let iWidth = rect.Width;
 
-    while y < iHeight {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize);
-        let piSrcPixel = piDstPixel;
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(
+            pb.as_ptr().add((cbStride as i32 * y) as usize),
+            (4 * iWidth) as usize,
+        );
 
-        while x < iWidth {
-            *piDstPixel.add((3 * x) as usize) = *piSrcPixel.add((4 * x) as usize);
-            *piDstPixel.add((3 * x + 1) as usize) = *piSrcPixel.add((4 * x + 1) as usize);
-            *piDstPixel.add((3 * x + 2) as usize) = *piSrcPixel.add((4 * x + 2) as usize);
-            x += 1;
+        for x in 0..iWidth as usize {
+            row[3 * x] = row[4 * x];
+            row[3 * x + 1] = row[4 * x + 1];
+            row[3 * x + 2] = row[4 * x + 2];
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -1128,24 +1163,31 @@ pub unsafe fn bgr32_bgr24(
 pub unsafe fn gray32_fixed_gray32_float(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
-    let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
+    let Some(rect) = pRect.as_ref() else {
+        return WMP_errInvalidParameter;
+    };
+    let Some(pb) = NonNull::new(pb) else {
+        return WMP_errInvalidParameter;
+    };
+    let iHeight = rect.Height;
+    let iWidth = rect.Width as usize;
     let fltCvtFactor: f32 = 1.0 / ((1_i32 << 24) as f32);
-    let mut y: I32 = 0;
 
-    while y < iHeight {
-        let pfltDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<f32>();
-        let piSrcPixel = pfltDstPixel.cast::<I32>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(
+            pb.as_ptr()
+                .add((cbStride as i32 * y) as usize)
+                .cast::<u32>(),
+            iWidth,
+        );
 
-        while x < iWidth {
-            *pfltDstPixel.add(x as usize) = (*piSrcPixel.add(x as usize) as f32) * fltCvtFactor;
-            x += 1;
+        for value in row {
+            let fixed = *value as i32;
+            *value = ((fixed as f32) * fltCvtFactor).to_bits();
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -1155,25 +1197,31 @@ pub unsafe fn gray32_fixed_gray32_float(
 pub unsafe fn gray32_float_gray32_fixed(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
-    let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
+    let Some(rect) = pRect.as_ref() else {
+        return WMP_errInvalidParameter;
+    };
+    let Some(pb) = NonNull::new(pb) else {
+        return WMP_errInvalidParameter;
+    };
+    let iHeight = rect.Height;
+    let iWidth = rect.Width as usize;
     let fltCvtFactor: f32 = (1_i32 << 24) as f32;
-    let mut y: I32 = 0;
 
-    while y < iHeight {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<I32>();
-        let pfltSrcPixel = piDstPixel.cast::<f32>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(
+            pb.as_ptr()
+                .add((cbStride as i32 * y) as usize)
+                .cast::<u32>(),
+            iWidth,
+        );
 
-        while x < iWidth {
-            *piDstPixel.add(x as usize) =
-                ((*pfltSrcPixel.add(x as usize) * fltCvtFactor) + 0.5) as I32;
-            x += 1;
+        for value in row {
+            let float = f32::from_bits(*value);
+            *value = (((float * fltCvtFactor) + 0.5) as i32) as u32;
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -1183,24 +1231,23 @@ pub unsafe fn gray32_float_gray32_fixed(
 pub unsafe fn gray16_fixed_gray32_float(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * std::mem::size_of::<f32>();
     let fltCvtFactor: f32 = 1.0 / ((1_i32 << 13) as f32);
-    let mut y: I32 = iHeight - 1;
 
-    while y >= 0 {
-        let pfltDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<f32>();
-        let piSrcPixel = pfltDstPixel.cast::<I16>();
-        let mut x: I32 = iWidth - 1;
+    for y in (0..iHeight).rev() {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x >= 0 {
-            *pfltDstPixel.add(x as usize) = (*piSrcPixel.add(x as usize) as f32) * fltCvtFactor;
-            x -= 1;
+        for x in (0..iWidth).rev() {
+            let src = 2 * x;
+            let dst = 4 * x;
+            let value = i16::from_ne_bytes([row[src], row[src + 1]]);
+            row[dst..dst + 4].copy_from_slice(&((value as f32) * fltCvtFactor).to_ne_bytes());
         }
-        y -= 1;
     }
 
     WMP_errSuccess
@@ -1210,25 +1257,24 @@ pub unsafe fn gray16_fixed_gray32_float(
 pub unsafe fn gray32_float_gray16_fixed(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * std::mem::size_of::<f32>();
     let fltCvtFactor: f32 = (1_i32 << 13) as f32;
-    let mut y: I32 = 0;
 
-    while y < iHeight {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<I16>();
-        let pfltSrcPixel = piDstPixel.cast::<f32>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x < iWidth {
-            *piDstPixel.add(x as usize) =
-                ((*pfltSrcPixel.add(x as usize) * fltCvtFactor) + 0.5) as I16;
-            x += 1;
+        for x in 0..iWidth {
+            let src = 4 * x;
+            let dst = 2 * x;
+            let value = f32::from_ne_bytes([row[src], row[src + 1], row[src + 2], row[src + 3]]);
+            row[dst..dst + 2]
+                .copy_from_slice(&(((value * fltCvtFactor) + 0.5) as i16).to_ne_bytes());
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -1238,24 +1284,23 @@ pub unsafe fn gray32_float_gray16_fixed(
 pub unsafe fn rgb48_fixed_rgb96_float(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidthX3 = 3 * (*pRect).Width;
+    let iWidthX3 = (3 * (*pRect).Width) as usize;
+    let row_len = iWidthX3 * std::mem::size_of::<f32>();
     let fltCvtFactor: f32 = 1.0 / ((1_i32 << 13) as f32);
-    let mut y: I32 = iHeight - 1;
 
-    while y >= 0 {
-        let pfltDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<f32>();
-        let piSrcPixel = pfltDstPixel.cast::<I16>();
-        let mut x: I32 = iWidthX3 - 1;
+    for y in (0..iHeight).rev() {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x >= 0 {
-            *pfltDstPixel.add(x as usize) = (*piSrcPixel.add(x as usize) as f32) * fltCvtFactor;
-            x -= 1;
+        for x in (0..iWidthX3).rev() {
+            let src = 2 * x;
+            let dst = 4 * x;
+            let value = i16::from_ne_bytes([row[src], row[src + 1]]);
+            row[dst..dst + 4].copy_from_slice(&((value as f32) * fltCvtFactor).to_ne_bytes());
         }
-        y -= 1;
     }
 
     WMP_errSuccess
@@ -1265,25 +1310,24 @@ pub unsafe fn rgb48_fixed_rgb96_float(
 pub unsafe fn rgb96_float_rgb48_fixed(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidthX3 = 3 * (*pRect).Width;
+    let iWidthX3 = (3 * (*pRect).Width) as usize;
+    let row_len = iWidthX3 * std::mem::size_of::<f32>();
     let fltCvtFactor: f32 = (1_i32 << 13) as f32;
-    let mut y: I32 = 0;
 
-    while y < iHeight {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<I16>();
-        let pfltSrcPixel = piDstPixel.cast::<f32>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x < iWidthX3 {
-            *piDstPixel.add(x as usize) =
-                ((*pfltSrcPixel.add(x as usize) * fltCvtFactor) + 0.5) as I16;
-            x += 1;
+        for x in 0..iWidthX3 {
+            let src = 4 * x;
+            let dst = 2 * x;
+            let value = f32::from_ne_bytes([row[src], row[src + 1], row[src + 2], row[src + 3]]);
+            row[dst..dst + 2]
+                .copy_from_slice(&(((value * fltCvtFactor) + 0.5) as i16).to_ne_bytes());
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -1293,29 +1337,29 @@ pub unsafe fn rgb96_float_rgb48_fixed(
 pub unsafe fn rgb64_fixed_rgb96_float(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * 3 * std::mem::size_of::<f32>();
     let fltCvtFactor: f32 = 1.0 / ((1_i32 << 13) as f32);
-    let mut y: I32 = iHeight - 1;
 
-    while y >= 0 {
-        let pfltDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<f32>();
-        let piSrcPixel = pfltDstPixel.cast::<I16>();
-        let mut x: I32 = iWidth - 1;
+    for y in (0..iHeight).rev() {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x >= 0 {
-            *pfltDstPixel.add((3 * x) as usize) =
-                (*piSrcPixel.add((4 * x) as usize) as f32) * fltCvtFactor;
-            *pfltDstPixel.add((3 * x + 1) as usize) =
-                (*piSrcPixel.add((4 * x + 1) as usize) as f32) * fltCvtFactor;
-            *pfltDstPixel.add((3 * x + 2) as usize) =
-                (*piSrcPixel.add((4 * x + 2) as usize) as f32) * fltCvtFactor;
-            x -= 1;
+        for x in (0..iWidth).rev() {
+            let src = 8 * x;
+            let dst = 12 * x;
+            let r = i16::from_ne_bytes([row[src], row[src + 1]]);
+            row[dst..dst + 4].copy_from_slice(&((r as f32) * fltCvtFactor).to_ne_bytes());
+
+            let g = i16::from_ne_bytes([row[src + 2], row[src + 3]]);
+            row[dst + 4..dst + 8].copy_from_slice(&((g as f32) * fltCvtFactor).to_ne_bytes());
+
+            let b = i16::from_ne_bytes([row[src + 4], row[src + 5]]);
+            row[dst + 8..dst + 12].copy_from_slice(&((b as f32) * fltCvtFactor).to_ne_bytes());
         }
-        y -= 1;
     }
 
     WMP_errSuccess
@@ -1325,30 +1369,31 @@ pub unsafe fn rgb64_fixed_rgb96_float(
 pub unsafe fn rgb96_float_rgb64_fixed(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * 3 * std::mem::size_of::<f32>();
     let fltCvtFactor: f32 = (1_i32 << 13) as f32;
-    let mut y: I32 = 0;
 
-    while y < iHeight {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<I16>();
-        let pfltSrcPixel = piDstPixel.cast::<f32>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x < iWidth {
-            *piDstPixel.add((4 * x) as usize) =
-                ((*pfltSrcPixel.add((3 * x) as usize) * fltCvtFactor) + 0.5) as I16;
-            *piDstPixel.add((4 * x + 1) as usize) =
-                ((*pfltSrcPixel.add((3 * x + 1) as usize) * fltCvtFactor) + 0.5) as I16;
-            *piDstPixel.add((4 * x + 2) as usize) =
-                ((*pfltSrcPixel.add((3 * x + 2) as usize) * fltCvtFactor) + 0.5) as I16;
-            *piDstPixel.add((4 * x + 3) as usize) = 0;
-            x += 1;
+        for x in 0..iWidth {
+            let src = 12 * x;
+            let dst = 8 * x;
+            let r = f32::from_ne_bytes([row[src], row[src + 1], row[src + 2], row[src + 3]]);
+            let g = f32::from_ne_bytes([row[src + 4], row[src + 5], row[src + 6], row[src + 7]]);
+            let b = f32::from_ne_bytes([row[src + 8], row[src + 9], row[src + 10], row[src + 11]]);
+
+            row[dst..dst + 2].copy_from_slice(&(((r * fltCvtFactor) + 0.5) as i16).to_ne_bytes());
+            row[dst + 2..dst + 4]
+                .copy_from_slice(&(((g * fltCvtFactor) + 0.5) as i16).to_ne_bytes());
+            row[dst + 4..dst + 6]
+                .copy_from_slice(&(((b * fltCvtFactor) + 0.5) as i16).to_ne_bytes());
+            row[dst + 6..dst + 8].copy_from_slice(&0_i16.to_ne_bytes());
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -1358,24 +1403,23 @@ pub unsafe fn rgb96_float_rgb64_fixed(
 pub unsafe fn rgba64_fixed_rgba128_float(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidthX4 = 4 * (*pRect).Width;
+    let iWidthX4 = (4 * (*pRect).Width) as usize;
+    let row_len = iWidthX4 * std::mem::size_of::<f32>();
     let fltCvtFactor: f32 = 1.0 / ((1_i32 << 13) as f32);
-    let mut y: I32 = iHeight - 1;
 
-    while y >= 0 {
-        let pfltDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<f32>();
-        let piSrcPixel = pfltDstPixel.cast::<I16>();
-        let mut x: I32 = iWidthX4 - 1;
+    for y in (0..iHeight).rev() {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x >= 0 {
-            *pfltDstPixel.add(x as usize) = (*piSrcPixel.add(x as usize) as f32) * fltCvtFactor;
-            x -= 1;
+        for x in (0..iWidthX4).rev() {
+            let src = 2 * x;
+            let dst = 4 * x;
+            let value = i16::from_ne_bytes([row[src], row[src + 1]]);
+            row[dst..dst + 4].copy_from_slice(&((value as f32) * fltCvtFactor).to_ne_bytes());
         }
-        y -= 1;
     }
 
     WMP_errSuccess
@@ -1385,25 +1429,24 @@ pub unsafe fn rgba64_fixed_rgba128_float(
 pub unsafe fn rgba128_float_rgba64_fixed(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidthX4 = 4 * (*pRect).Width;
+    let iWidthX4 = (4 * (*pRect).Width) as usize;
+    let row_len = iWidthX4 * std::mem::size_of::<f32>();
     let fltCvtFactor: f32 = (1_i32 << 13) as f32;
-    let mut y: I32 = 0;
 
-    while y < iHeight {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<I16>();
-        let pfltSrcPixel = piDstPixel.cast::<f32>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x < iWidthX4 {
-            *piDstPixel.add(x as usize) =
-                ((*pfltSrcPixel.add(x as usize) * fltCvtFactor) + 0.5) as I16;
-            x += 1;
+        for x in 0..iWidthX4 {
+            let src = 4 * x;
+            let dst = 2 * x;
+            let value = f32::from_ne_bytes([row[src], row[src + 1], row[src + 2], row[src + 3]]);
+            row[dst..dst + 2]
+                .copy_from_slice(&(((value * fltCvtFactor) + 0.5) as i16).to_ne_bytes());
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -1413,27 +1456,29 @@ pub unsafe fn rgba128_float_rgba64_fixed(
 pub unsafe fn rgbe_rgb96_float(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let mut y: I32 = iHeight - 1;
+    let width = (*pRect).Width as usize;
+    let row_len = width * 3 * std::mem::size_of::<f32>();
 
-    while y >= 0 {
-        let pfltDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<f32>();
-        let piSrcPixel = pfltDstPixel.cast::<U8>();
-        let mut x: I32 = iWidth - 1;
+    for y in (0..iHeight).rev() {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x >= 0 {
-            let rawExp = *piSrcPixel.add((4 * x + 3) as usize);
+        for x in (0..width).rev() {
+            let src = 4 * x;
+            let dst = 3 * x;
+            let rawExp = row[src + 3];
 
             if rawExp == 0 {
-                *pfltDstPixel.add((3 * x) as usize) = 0.0;
-                *pfltDstPixel.add((3 * x + 1) as usize) = 0.0;
-                *pfltDstPixel.add((3 * x + 2) as usize) = 0.0;
+                row[dst * std::mem::size_of::<f32>()..(dst + 3) * std::mem::size_of::<f32>()]
+                    .fill(0);
             } else {
-                let adjExp: I32 = rawExp as I32 - 128 - 8;
+                let red = row[src];
+                let green = row[src + 1];
+                let blue = row[src + 2];
+                let adjExp: i32 = rawExp as i32 - 128 - 8;
                 let mut fltExp: f32;
 
                 if adjExp > -32 && adjExp < 32 {
@@ -1445,16 +1490,12 @@ pub unsafe fn rgbe_rgb96_float(
                     fltExp = 2.0_f32.powi(adjExp);
                 }
 
-                *pfltDstPixel.add((3 * x) as usize) =
-                    (*piSrcPixel.add((4 * x) as usize) as f32) * fltExp;
-                *pfltDstPixel.add((3 * x + 1) as usize) =
-                    (*piSrcPixel.add((4 * x + 1) as usize) as f32) * fltExp;
-                *pfltDstPixel.add((3 * x + 2) as usize) =
-                    (*piSrcPixel.add((4 * x + 2) as usize) as f32) * fltExp;
+                let dst = dst * std::mem::size_of::<f32>();
+                row[dst..dst + 4].copy_from_slice(&((red as f32) * fltExp).to_ne_bytes());
+                row[dst + 4..dst + 8].copy_from_slice(&((green as f32) * fltExp).to_ne_bytes());
+                row[dst + 8..dst + 12].copy_from_slice(&((blue as f32) * fltExp).to_ne_bytes());
             }
-            x -= 1;
         }
-        y -= 1;
     }
 
     WMP_errSuccess
@@ -1464,23 +1505,28 @@ pub unsafe fn rgbe_rgb96_float(
 pub unsafe fn rgb96_float_rgbe(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let mut y: I32 = 0;
+    let width = (*pRect).Width as usize;
+    let row_len = width * 3 * std::mem::size_of::<f32>();
 
-    assert!(iWidth > 2);
-    while y < iHeight {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize);
-        let pfltSrcPixel = piDstPixel.cast::<f32>();
-        let mut x: I32 = 0;
+    assert!(width > 2);
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x < iWidth {
-            let fltRed = (*pfltSrcPixel.add((3 * x) as usize)).max(0.0);
-            let fltGreen = (*pfltSrcPixel.add((3 * x + 1) as usize)).max(0.0);
-            let fltBlue = (*pfltSrcPixel.add((3 * x + 2) as usize)).max(0.0);
+        for x in 0..width {
+            let src = 3 * x * std::mem::size_of::<f32>();
+            let dst = 4 * x;
+            let fltRed =
+                f32::from_ne_bytes([row[src], row[src + 1], row[src + 2], row[src + 3]]).max(0.0);
+            let fltGreen =
+                f32::from_ne_bytes([row[src + 4], row[src + 5], row[src + 6], row[src + 7]])
+                    .max(0.0);
+            let fltBlue =
+                f32::from_ne_bytes([row[src + 8], row[src + 9], row[src + 10], row[src + 11]])
+                    .max(0.0);
             let mut fltMaxPos = fltRed;
 
             if fltGreen > fltMaxPos {
@@ -1492,22 +1538,17 @@ pub unsafe fn rgb96_float_rgbe(
             }
 
             if fltMaxPos < 1e-32 {
-                *piDstPixel.add((4 * x) as usize) = 0;
-                *piDstPixel.add((4 * x + 1) as usize) = 0;
-                *piDstPixel.add((4 * x + 2) as usize) = 0;
-                *piDstPixel.add((4 * x + 3) as usize) = 0;
+                row[dst..dst + 4].fill(0);
             } else {
-                let e = fltMaxPos.log2().floor() as I32 + 1;
+                let e = fltMaxPos.log2().floor() as i32 + 1;
                 let fltScale = 256.0 / 2.0_f32.powi(e);
 
-                *piDstPixel.add((4 * x) as usize) = (fltRed * fltScale) as U8;
-                *piDstPixel.add((4 * x + 1) as usize) = (fltGreen * fltScale) as U8;
-                *piDstPixel.add((4 * x + 2) as usize) = (fltBlue * fltScale) as U8;
-                *piDstPixel.add((4 * x + 3) as usize) = (e + 128) as U8;
+                row[dst] = (fltRed * fltScale) as u8;
+                row[dst + 1] = (fltGreen * fltScale) as u8;
+                row[dst + 2] = (fltBlue * fltScale) as u8;
+                row[dst + 3] = (e + 128) as u8;
             }
-            x += 1;
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -1517,24 +1558,22 @@ pub unsafe fn rgb96_float_rgbe(
 pub unsafe fn rgba64_half_rgba128_float(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidthX4 = 4 * (*pRect).Width;
-    let mut y: I32 = iHeight - 1;
+    let iWidthX4 = (4 * (*pRect).Width) as usize;
+    let row_len = iWidthX4 * std::mem::size_of::<f32>();
 
-    while y >= 0 {
-        let pfltDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<U32>();
-        let piSrcPixel = pfltDstPixel.cast::<I16>();
-        let mut x: I32 = iWidthX4 - 1;
+    for y in (0..iHeight).rev() {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x >= 0 {
-            *pfltDstPixel.add(x as usize) =
-                convert_half_to_float(*piSrcPixel.add(x as usize) as U16);
-            x -= 1;
+        for x in (0..iWidthX4).rev() {
+            let src = 2 * x;
+            let dst = 4 * x;
+            let half = u16::from_ne_bytes([row[src], row[src + 1]]);
+            row[dst..dst + 4].copy_from_slice(&convert_half_to_float(half).to_ne_bytes());
         }
-        y -= 1;
     }
 
     WMP_errSuccess
@@ -1544,24 +1583,22 @@ pub unsafe fn rgba64_half_rgba128_float(
 pub unsafe fn rgba128_float_rgba64_half(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidthX4 = 4 * (*pRect).Width;
-    let mut y: I32 = 0;
+    let iWidthX4 = (4 * (*pRect).Width) as usize;
+    let row_len = iWidthX4 * std::mem::size_of::<f32>();
 
-    while y < iHeight {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<I16>();
-        let pfltSrcPixel = piDstPixel.cast::<f32>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x < iWidthX4 {
-            *piDstPixel.add(x as usize) =
-                convert_float_to_half(*pfltSrcPixel.add(x as usize)) as I16;
-            x += 1;
+        for x in 0..iWidthX4 {
+            let src = 4 * x;
+            let dst = 2 * x;
+            let value = f32::from_ne_bytes([row[src], row[src + 1], row[src + 2], row[src + 3]]);
+            row[dst..dst + 2].copy_from_slice(&convert_float_to_half(value).to_ne_bytes());
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -1571,28 +1608,28 @@ pub unsafe fn rgba128_float_rgba64_half(
 pub unsafe fn rgb64_half_rgb96_float(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let mut y: I32 = iHeight - 1;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * 3 * std::mem::size_of::<f32>();
 
-    while y >= 0 {
-        let pfltDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<U32>();
-        let piSrcPixel = pfltDstPixel.cast::<I16>();
-        let mut x: I32 = iWidth - 1;
+    for y in (0..iHeight).rev() {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x >= 0 {
-            *pfltDstPixel.add((3 * x) as usize) =
-                convert_half_to_float(*piSrcPixel.add((4 * x) as usize) as U16);
-            *pfltDstPixel.add((3 * x + 1) as usize) =
-                convert_half_to_float(*piSrcPixel.add((4 * x + 1) as usize) as U16);
-            *pfltDstPixel.add((3 * x + 2) as usize) =
-                convert_half_to_float(*piSrcPixel.add((4 * x + 2) as usize) as U16);
-            x -= 1;
+        for x in (0..iWidth).rev() {
+            let src = 8 * x;
+            let dst = 12 * x;
+            let r = u16::from_ne_bytes([row[src], row[src + 1]]);
+            row[dst..dst + 4].copy_from_slice(&convert_half_to_float(r).to_ne_bytes());
+
+            let g = u16::from_ne_bytes([row[src + 2], row[src + 3]]);
+            row[dst + 4..dst + 8].copy_from_slice(&convert_half_to_float(g).to_ne_bytes());
+
+            let b = u16::from_ne_bytes([row[src + 4], row[src + 5]]);
+            row[dst + 8..dst + 12].copy_from_slice(&convert_half_to_float(b).to_ne_bytes());
         }
-        y -= 1;
     }
 
     WMP_errSuccess
@@ -1602,29 +1639,28 @@ pub unsafe fn rgb64_half_rgb96_float(
 pub unsafe fn rgb96_float_rgb64_half(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let mut y: I32 = 0;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * 3 * std::mem::size_of::<f32>();
 
-    while y < iHeight {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<I16>();
-        let pfltSrcPixel = piDstPixel.cast::<f32>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x < iWidth {
-            *piDstPixel.add((4 * x) as usize) =
-                convert_float_to_half(*pfltSrcPixel.add((3 * x) as usize)) as I16;
-            *piDstPixel.add((4 * x + 1) as usize) =
-                convert_float_to_half(*pfltSrcPixel.add((3 * x + 1) as usize)) as I16;
-            *piDstPixel.add((4 * x + 2) as usize) =
-                convert_float_to_half(*pfltSrcPixel.add((3 * x + 2) as usize)) as I16;
-            *piDstPixel.add((4 * x + 3) as usize) = 0;
-            x += 1;
+        for x in 0..iWidth {
+            let src = 12 * x;
+            let dst = 8 * x;
+            let r = f32::from_ne_bytes([row[src], row[src + 1], row[src + 2], row[src + 3]]);
+            let g = f32::from_ne_bytes([row[src + 4], row[src + 5], row[src + 6], row[src + 7]]);
+            let b = f32::from_ne_bytes([row[src + 8], row[src + 9], row[src + 10], row[src + 11]]);
+
+            row[dst..dst + 2].copy_from_slice(&convert_float_to_half(r).to_ne_bytes());
+            row[dst + 2..dst + 4].copy_from_slice(&convert_float_to_half(g).to_ne_bytes());
+            row[dst + 4..dst + 6].copy_from_slice(&convert_float_to_half(b).to_ne_bytes());
+            row[dst + 6..dst + 8].copy_from_slice(&0_u16.to_ne_bytes());
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -1634,24 +1670,22 @@ pub unsafe fn rgb96_float_rgb64_half(
 pub unsafe fn rgb48_half_rgb96_float(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidthX3 = 3 * (*pRect).Width;
-    let mut y: I32 = iHeight - 1;
+    let iWidthX3 = (3 * (*pRect).Width) as usize;
+    let row_len = iWidthX3 * std::mem::size_of::<f32>();
 
-    while y >= 0 {
-        let pfltDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<U32>();
-        let piSrcPixel = pfltDstPixel.cast::<I16>();
-        let mut x: I32 = iWidthX3 - 1;
+    for y in (0..iHeight).rev() {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x >= 0 {
-            *pfltDstPixel.add(x as usize) =
-                convert_half_to_float(*piSrcPixel.add(x as usize) as U16);
-            x -= 1;
+        for x in (0..iWidthX3).rev() {
+            let src = 2 * x;
+            let dst = 4 * x;
+            let half = u16::from_ne_bytes([row[src], row[src + 1]]);
+            row[dst..dst + 4].copy_from_slice(&convert_half_to_float(half).to_ne_bytes());
         }
-        y -= 1;
     }
 
     WMP_errSuccess
@@ -1661,24 +1695,22 @@ pub unsafe fn rgb48_half_rgb96_float(
 pub unsafe fn rgb96_float_rgb48_half(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidthX3 = 3 * (*pRect).Width;
-    let mut y: I32 = 0;
+    let iWidthX3 = (3 * (*pRect).Width) as usize;
+    let row_len = iWidthX3 * std::mem::size_of::<f32>();
 
-    while y < iHeight {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<I16>();
-        let pfltSrcPixel = piDstPixel.cast::<f32>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x < iWidthX3 {
-            *piDstPixel.add(x as usize) =
-                convert_float_to_half(*pfltSrcPixel.add(x as usize)) as I16;
-            x += 1;
+        for x in 0..iWidthX3 {
+            let src = 4 * x;
+            let dst = 2 * x;
+            let value = f32::from_ne_bytes([row[src], row[src + 1], row[src + 2], row[src + 3]]);
+            row[dst..dst + 2].copy_from_slice(&convert_float_to_half(value).to_ne_bytes());
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -1688,24 +1720,22 @@ pub unsafe fn rgb96_float_rgb48_half(
 pub unsafe fn gray16_half_gray32_float(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let mut y: I32 = iHeight - 1;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * std::mem::size_of::<f32>();
 
-    while y >= 0 {
-        let pfltDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<U32>();
-        let piSrcPixel = pfltDstPixel.cast::<I16>();
-        let mut x: I32 = iWidth - 1;
+    for y in (0..iHeight).rev() {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x >= 0 {
-            *pfltDstPixel.add(x as usize) =
-                convert_half_to_float(*piSrcPixel.add(x as usize) as U16);
-            x -= 1;
+        for x in (0..iWidth).rev() {
+            let src = 2 * x;
+            let dst = 4 * x;
+            let half = u16::from_ne_bytes([row[src], row[src + 1]]);
+            row[dst..dst + 4].copy_from_slice(&convert_half_to_float(half).to_ne_bytes());
         }
-        y -= 1;
     }
 
     WMP_errSuccess
@@ -1715,24 +1745,22 @@ pub unsafe fn gray16_half_gray32_float(
 pub unsafe fn gray32_float_gray16_half(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let mut y: I32 = 0;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * std::mem::size_of::<f32>();
 
-    while y < iHeight {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<I16>();
-        let pfltSrcPixel = piDstPixel.cast::<f32>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x < iWidth {
-            *piDstPixel.add(x as usize) =
-                convert_float_to_half(*pfltSrcPixel.add(x as usize)) as I16;
-            x += 1;
+        for x in 0..iWidth {
+            let src = 4 * x;
+            let dst = 2 * x;
+            let value = f32::from_ne_bytes([row[src], row[src + 1], row[src + 2], row[src + 3]]);
+            row[dst..dst + 2].copy_from_slice(&convert_float_to_half(value).to_ne_bytes());
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -1742,30 +1770,28 @@ pub unsafe fn gray32_float_gray16_half(
 pub unsafe fn rgb555_rgb24(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let mut y: I32 = iHeight - 1;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * 3;
 
-    while y >= 0 {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize);
-        let piSrcPixel = piDstPixel.cast::<U16>();
-        let mut x: I32 = iWidth - 1;
+    for y in (0..iHeight).rev() {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x >= 0 {
-            let v = *piSrcPixel.add(x as usize);
+        for x in (0..iWidth).rev() {
+            let src = 2 * x;
+            let dst = 3 * x;
+            let v = u16::from_ne_bytes([row[src], row[src + 1]]);
             let r = (v >> 10) & 0x1f;
             let g = (v >> 5) & 0x1f;
             let b = v & 0x1f;
 
-            *piDstPixel.add((3 * x) as usize) = (r << 3) as U8;
-            *piDstPixel.add((3 * x + 1) as usize) = (g << 3) as U8;
-            *piDstPixel.add((3 * x + 2) as usize) = (b << 3) as U8;
-            x -= 1;
+            row[dst] = (r << 3) as u8;
+            row[dst + 1] = (g << 3) as u8;
+            row[dst + 2] = (b << 3) as u8;
         }
-        y -= 1;
     }
 
     WMP_errSuccess
@@ -1775,30 +1801,28 @@ pub unsafe fn rgb555_rgb24(
 pub unsafe fn rgb101010_rgb48(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let mut y: I32 = iHeight - 1;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * 3 * std::mem::size_of::<u16>();
 
-    while y >= 0 {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<U16>();
-        let piSrcPixel = piDstPixel.cast::<U32>();
-        let mut x: I32 = iWidth - 1;
+    for y in (0..iHeight).rev() {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x >= 0 {
-            let v = *piSrcPixel.add(x as usize);
+        for x in (0..iWidth).rev() {
+            let src = 4 * x;
+            let dst = 6 * x;
+            let v = u32::from_ne_bytes([row[src], row[src + 1], row[src + 2], row[src + 3]]);
             let r = (v >> 20) & 0x3ff;
             let g = (v >> 10) & 0x3ff;
             let b = v & 0x3ff;
 
-            *piDstPixel.add((3 * x) as usize) = (r << 6) as U16;
-            *piDstPixel.add((3 * x + 1) as usize) = (g << 6) as U16;
-            *piDstPixel.add((3 * x + 2) as usize) = (b << 6) as U16;
-            x -= 1;
+            row[dst..dst + 2].copy_from_slice(&((r << 6) as u16).to_ne_bytes());
+            row[dst + 2..dst + 4].copy_from_slice(&((g << 6) as u16).to_ne_bytes());
+            row[dst + 4..dst + 6].copy_from_slice(&((b << 6) as u16).to_ne_bytes());
         }
-        y -= 1;
     }
 
     WMP_errSuccess
@@ -1808,27 +1832,26 @@ pub unsafe fn rgb101010_rgb48(
 pub unsafe fn rgb24_rgb555(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let mut y: I32 = 0;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * 3;
 
-    while y < iHeight {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<U16>();
-        let piSrcPixel = piDstPixel.cast::<U8>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x < iWidth {
-            let r = *piSrcPixel.add((3 * x) as usize) as U16;
-            let g = *piSrcPixel.add((3 * x + 1) as usize) as U16;
-            let b = *piSrcPixel.add((3 * x + 2) as usize) as U16;
+        for x in 0..iWidth {
+            let src = 3 * x;
+            let dst = 2 * x;
+            let r = row[src] as u16;
+            let g = row[src + 1] as u16;
+            let b = row[src + 2] as u16;
 
-            *piDstPixel.add(x as usize) = ((r & 0xf8) << 7) | ((g & 0xf8) << 2) | (b >> 3);
-            x += 1;
+            row[dst..dst + 2]
+                .copy_from_slice(&(((r & 0xf8) << 7) | ((g & 0xf8) << 2) | (b >> 3)).to_ne_bytes());
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -1838,28 +1861,28 @@ pub unsafe fn rgb24_rgb555(
 pub unsafe fn rgb48_rgb101010(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let mut y: I32 = 0;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * 3 * std::mem::size_of::<u16>();
 
-    while y < iHeight {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<U32>();
-        let piSrcPixel = piDstPixel.cast::<U16>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x < iWidth {
-            let r = *piSrcPixel.add((3 * x) as usize) as U32;
-            let g = *piSrcPixel.add((3 * x + 1) as usize) as U32;
-            let b = *piSrcPixel.add((3 * x + 2) as usize) as U32;
+        for x in 0..iWidth {
+            let src = 6 * x;
+            let dst = 4 * x;
+            let r = u16::from_ne_bytes([row[src], row[src + 1]]) as u32;
+            let g = u16::from_ne_bytes([row[src + 2], row[src + 3]]) as u32;
+            let b = u16::from_ne_bytes([row[src + 4], row[src + 5]]) as u32;
 
-            *piDstPixel.add(x as usize) =
-                (3 << 30) | ((r & 0x0000_ffc0) << 14) | ((g & 0x0000_ffc0) << 4) | (b >> 6);
-            x += 1;
+            row[dst..dst + 4].copy_from_slice(
+                &((3 << 30) | ((r & 0x0000_ffc0) << 14) | ((g & 0x0000_ffc0) << 4) | (b >> 6))
+                    .to_ne_bytes(),
+            );
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -1869,30 +1892,28 @@ pub unsafe fn rgb48_rgb101010(
 pub unsafe fn rgb565_rgb24(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let mut y: I32 = iHeight - 1;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * 3;
 
-    while y >= 0 {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize);
-        let piSrcPixel = piDstPixel.cast::<U16>();
-        let mut x: I32 = iWidth - 1;
+    for y in (0..iHeight).rev() {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x >= 0 {
-            let v = *piSrcPixel.add(x as usize);
+        for x in (0..iWidth).rev() {
+            let src = 2 * x;
+            let dst = 3 * x;
+            let v = u16::from_ne_bytes([row[src], row[src + 1]]);
             let r = (v >> 11) & 0x1f;
             let g = (v >> 5) & 0x3f;
             let b = v & 0x1f;
 
-            *piDstPixel.add((3 * x) as usize) = (r << 3) as U8;
-            *piDstPixel.add((3 * x + 1) as usize) = (g << 2) as U8;
-            *piDstPixel.add((3 * x + 2) as usize) = (b << 3) as U8;
-            x -= 1;
+            row[dst] = (r << 3) as u8;
+            row[dst + 1] = (g << 2) as u8;
+            row[dst + 2] = (b << 3) as u8;
         }
-        y -= 1;
     }
 
     WMP_errSuccess
@@ -1902,27 +1923,26 @@ pub unsafe fn rgb565_rgb24(
 pub unsafe fn rgb24_rgb565(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let mut y: I32 = 0;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * 3;
 
-    while y < iHeight {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize).cast::<U16>();
-        let piSrcPixel = piDstPixel.cast::<U8>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x < iWidth {
-            let r = *piSrcPixel.add((3 * x) as usize) as U16;
-            let g = *piSrcPixel.add((3 * x + 1) as usize) as U16;
-            let b = *piSrcPixel.add((3 * x + 2) as usize) as U16;
+        for x in 0..iWidth {
+            let src = 3 * x;
+            let dst = 2 * x;
+            let r = row[src] as u16;
+            let g = row[src + 1] as u16;
+            let b = row[src + 2] as u16;
 
-            *piDstPixel.add(x as usize) = ((r & 0xf8) << 8) | ((g & 0xfc) << 3) | (b >> 3);
-            x += 1;
+            row[dst..dst + 2]
+                .copy_from_slice(&(((r & 0xf8) << 8) | ((g & 0xfc) << 3) | (b >> 3)).to_ne_bytes());
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -1932,24 +1952,18 @@ pub unsafe fn rgb24_rgb565(
 pub unsafe fn rgba32_bgra32(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidthX4 = 4 * (*pRect).Width;
-    let mut y: I32 = 0;
+    let iWidthX4 = (4 * (*pRect).Width) as usize;
 
-    while y < iHeight {
-        let piPixel = pb.add((cbStride as I32 * y) as usize);
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), iWidthX4);
 
-        while x < iWidthX4 {
-            let bTemp = *piPixel.add(x as usize);
-            *piPixel.add(x as usize) = *piPixel.add((x + 2) as usize);
-            *piPixel.add((x + 2) as usize) = bTemp;
-            x += 4;
+        for pixel in row.chunks_exact_mut(4) {
+            pixel.swap(0, 2);
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -1959,9 +1973,9 @@ pub unsafe fn rgba32_bgra32(
 pub unsafe fn bgra32_rgba32(
     pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     rgba32_bgra32(pFC, pRect, pb, cbStride)
 }
 
@@ -1969,50 +1983,49 @@ pub unsafe fn bgra32_rgba32(
 pub unsafe fn black_white_gray8(
     pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
     let iWidth = (*pRect).Width;
-    let bBlackWhite = (*(*pFC).pDecoder).WMP.wmiSCP.bBlackWhite;
-    let mut y: I32 = iHeight - 1;
+    let Some(pFC) = NonNull::new(pFC) else {
+        return WMP_errInvalidParameter;
+    };
+    let Some(decoder) = pFC.as_ref().pDecoder else {
+        return WMP_errInvalidParameter;
+    };
+    let decoder = decoder.as_ref();
+    let bBlackWhite = decoder.WMP.wmiSCP.bBlackWhite;
 
-    while y >= 0 {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize);
-        let piSrcPixel = piDstPixel;
+    for y in (0..iHeight).rev() {
+        let row =
+            std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), iWidth as usize);
 
         if iWidth % 8 != 0 {
-            let v = *piSrcPixel.add((iWidth / 8) as usize);
-            let mut n: I32 = 0;
+            let v = row[(iWidth / 8) as usize];
 
-            while n < iWidth % 8 {
-                *piDstPixel.add((iWidth / 8 * 8 + n) as usize) =
-                    if ((((v >> (7 - n)) & 0x1) != 0) as Bool ^ bBlackWhite) != 0 {
+            for n in 0..iWidth % 8 {
+                row[(iWidth / 8 * 8 + n) as usize] =
+                    if ((((v >> (7 - n)) & 0x1) != 0) as i32 ^ bBlackWhite) != 0 {
                         0xff
                     } else {
                         0x00
                     };
-                n += 1;
             }
         }
 
-        let mut x: I32 = iWidth / 8 - 1;
-        while x >= 0 {
-            let v = *piSrcPixel.add(x as usize);
-            let mut n: I32 = 0;
+        for x in (0..iWidth / 8).rev() {
+            let v = row[x as usize];
 
-            while n < 8 {
-                *piDstPixel.add((8 * x + n) as usize) =
-                    if ((((v >> (7 - n)) & 0x1) != 0) as Bool ^ bBlackWhite) != 0 {
+            for n in 0..8 {
+                row[(8 * x + n) as usize] =
+                    if ((((v >> (7 - n)) & 0x1) != 0) as i32 ^ bBlackWhite) != 0 {
                         0xff
                     } else {
                         0x00
                     };
-                n += 1;
             }
-            x -= 1;
         }
-        y -= 1;
     }
 
     WMP_errSuccess
@@ -2022,22 +2035,19 @@ pub unsafe fn black_white_gray8(
 pub unsafe fn gray16_gray8(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    mut pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
-    let mut i: I32 = 0;
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
+    let width = (*pRect).Width as usize;
+    let row_len = width * std::mem::size_of::<u16>();
 
-    while i < (*pRect).Height {
-        let mut j: I32 = 0;
-
-        while j < (*pRect).Width {
-            let v = *pb.cast::<U16>().add(j as usize);
-            *pb.add(j as usize) = (v >> 8) as U8;
-            j += 1;
+    for y in 0..(*pRect).Height {
+        let row = std::slice::from_raw_parts_mut(pb.add(cbStride as usize * y as usize), row_len);
+        for j in 0..width {
+            let src = 2 * j;
+            let v = u16::from_ne_bytes([row[src], row[src + 1]]);
+            row[j] = (v >> 8) as u8;
         }
-
-        pb = pb.add(cbStride as usize);
-        i += 1;
     }
 
     WMP_errSuccess
@@ -2047,29 +2057,26 @@ pub unsafe fn gray16_gray8(
 pub unsafe fn rgb48_rgb24(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let mut y: I32 = 0;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * 3 * std::mem::size_of::<u16>();
 
-    while y < iHeight {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize);
-        let piSrcPixel = piDstPixel.cast::<U16>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x < iWidth {
-            let r = *piSrcPixel.add((3 * x) as usize);
-            let g = *piSrcPixel.add((3 * x + 1) as usize);
-            let b = *piSrcPixel.add((3 * x + 2) as usize);
+        for x in 0..iWidth {
+            let src = 6 * x;
+            let r = u16::from_ne_bytes([row[src], row[src + 1]]);
+            let g = u16::from_ne_bytes([row[src + 2], row[src + 3]]);
+            let b = u16::from_ne_bytes([row[src + 4], row[src + 5]]);
 
-            *piDstPixel.add((3 * x) as usize) = (r >> 8) as U8;
-            *piDstPixel.add((3 * x + 1) as usize) = (g >> 8) as U8;
-            *piDstPixel.add((3 * x + 2) as usize) = (b >> 8) as U8;
-            x += 1;
+            row[3 * x] = (r >> 8) as u8;
+            row[3 * x + 1] = (g >> 8) as u8;
+            row[3 * x + 2] = (b >> 8) as u8;
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -2079,31 +2086,28 @@ pub unsafe fn rgb48_rgb24(
 pub unsafe fn rgba64_rgba32(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let mut y: I32 = 0;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * 4 * std::mem::size_of::<u16>();
 
-    while y < iHeight {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize);
-        let piSrcPixel = piDstPixel.cast::<U16>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x < iWidth {
-            let r = *piSrcPixel.add((4 * x) as usize);
-            let g = *piSrcPixel.add((4 * x + 1) as usize);
-            let b = *piSrcPixel.add((4 * x + 2) as usize);
-            let a = *piSrcPixel.add((4 * x + 3) as usize);
+        for x in 0..iWidth {
+            let src = 8 * x;
+            let r = u16::from_ne_bytes([row[src], row[src + 1]]);
+            let g = u16::from_ne_bytes([row[src + 2], row[src + 3]]);
+            let b = u16::from_ne_bytes([row[src + 4], row[src + 5]]);
+            let a = u16::from_ne_bytes([row[src + 6], row[src + 7]]);
 
-            *piDstPixel.add((4 * x) as usize) = (r >> 8) as U8;
-            *piDstPixel.add((4 * x + 1) as usize) = (g >> 8) as U8;
-            *piDstPixel.add((4 * x + 2) as usize) = (b >> 8) as U8;
-            *piDstPixel.add((4 * x + 3) as usize) = (a >> 8) as U8;
-            x += 1;
+            row[4 * x] = (r >> 8) as u8;
+            row[4 * x + 1] = (g >> 8) as u8;
+            row[4 * x + 2] = (b >> 8) as u8;
+            row[4 * x + 3] = (a >> 8) as u8;
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -2113,25 +2117,22 @@ pub unsafe fn rgba64_rgba32(
 pub unsafe fn gray32_float_gray8(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let mut y: I32 = 0;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * std::mem::size_of::<f32>();
 
-    while y < iHeight {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize);
-        let piSrcPixel = piDstPixel.cast::<Float>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x < iWidth {
-            let v = *piSrcPixel.add(x as usize);
+        for x in 0..iWidth {
+            let src = 4 * x;
+            let v = f32::from_ne_bytes([row[src], row[src + 1], row[src + 2], row[src + 3]]);
 
-            *piDstPixel.add(x as usize) = convert_float_to_u8(v);
-            x += 1;
+            row[x] = convert_float_to_u8(v);
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -2141,29 +2142,26 @@ pub unsafe fn gray32_float_gray8(
 pub unsafe fn rgb96_float_rgb24(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let mut y: I32 = 0;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * 3 * std::mem::size_of::<f32>();
 
-    while y < iHeight {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize);
-        let piSrcPixel = piDstPixel.cast::<Float>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x < iWidth {
-            let r = *piSrcPixel.add((3 * x) as usize);
-            let g = *piSrcPixel.add((3 * x + 1) as usize);
-            let b = *piSrcPixel.add((3 * x + 2) as usize);
+        for x in 0..iWidth {
+            let src = 12 * x;
+            let r = f32::from_ne_bytes([row[src], row[src + 1], row[src + 2], row[src + 3]]);
+            let g = f32::from_ne_bytes([row[src + 4], row[src + 5], row[src + 6], row[src + 7]]);
+            let b = f32::from_ne_bytes([row[src + 8], row[src + 9], row[src + 10], row[src + 11]]);
 
-            *piDstPixel.add((3 * x) as usize) = convert_float_to_u8(r);
-            *piDstPixel.add((3 * x + 1) as usize) = convert_float_to_u8(g);
-            *piDstPixel.add((3 * x + 2) as usize) = convert_float_to_u8(b);
-            x += 1;
+            row[3 * x] = convert_float_to_u8(r);
+            row[3 * x + 1] = convert_float_to_u8(g);
+            row[3 * x + 2] = convert_float_to_u8(b);
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -2173,29 +2171,26 @@ pub unsafe fn rgb96_float_rgb24(
 pub unsafe fn rgb128_float_rgb24(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let mut y: I32 = 0;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * 4 * std::mem::size_of::<f32>();
 
-    while y < iHeight {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize);
-        let piSrcPixel = piDstPixel.cast::<Float>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x < iWidth {
-            let r = *piSrcPixel.add((4 * x) as usize);
-            let g = *piSrcPixel.add((4 * x + 1) as usize);
-            let b = *piSrcPixel.add((4 * x + 2) as usize);
+        for x in 0..iWidth {
+            let src = 16 * x;
+            let r = f32::from_ne_bytes([row[src], row[src + 1], row[src + 2], row[src + 3]]);
+            let g = f32::from_ne_bytes([row[src + 4], row[src + 5], row[src + 6], row[src + 7]]);
+            let b = f32::from_ne_bytes([row[src + 8], row[src + 9], row[src + 10], row[src + 11]]);
 
-            *piDstPixel.add((3 * x) as usize) = convert_float_to_u8(r);
-            *piDstPixel.add((3 * x + 1) as usize) = convert_float_to_u8(g);
-            *piDstPixel.add((3 * x + 2) as usize) = convert_float_to_u8(b);
-            x += 1;
+            row[3 * x] = convert_float_to_u8(r);
+            row[3 * x + 1] = convert_float_to_u8(g);
+            row[3 * x + 2] = convert_float_to_u8(b);
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -2205,31 +2200,29 @@ pub unsafe fn rgb128_float_rgb24(
 pub unsafe fn rgba128_float_rgba32(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let mut y: I32 = 0;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * 4 * std::mem::size_of::<f32>();
 
-    while y < iHeight {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize);
-        let piSrcPixel = piDstPixel.cast::<Float>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x < iWidth {
-            let r = *piSrcPixel.add((4 * x) as usize);
-            let g = *piSrcPixel.add((4 * x + 1) as usize);
-            let b = *piSrcPixel.add((4 * x + 2) as usize);
-            let a = *piSrcPixel.add((4 * x + 3) as usize);
+        for x in 0..iWidth {
+            let src = 16 * x;
+            let r = f32::from_ne_bytes([row[src], row[src + 1], row[src + 2], row[src + 3]]);
+            let g = f32::from_ne_bytes([row[src + 4], row[src + 5], row[src + 6], row[src + 7]]);
+            let b = f32::from_ne_bytes([row[src + 8], row[src + 9], row[src + 10], row[src + 11]]);
+            let a =
+                f32::from_ne_bytes([row[src + 12], row[src + 13], row[src + 14], row[src + 15]]);
 
-            *piDstPixel.add((4 * x) as usize) = convert_float_to_u8(r);
-            *piDstPixel.add((4 * x + 1) as usize) = convert_float_to_u8(g);
-            *piDstPixel.add((4 * x + 2) as usize) = convert_float_to_u8(b);
-            *piDstPixel.add((4 * x + 3) as usize) = convert_alpha_float_to_u8(a);
-            x += 1;
+            row[4 * x] = convert_float_to_u8(r);
+            row[4 * x + 1] = convert_float_to_u8(g);
+            row[4 * x + 2] = convert_float_to_u8(b);
+            row[4 * x + 3] = convert_alpha_float_to_u8(a);
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -2239,25 +2232,22 @@ pub unsafe fn rgba128_float_rgba32(
 pub unsafe fn gray16_fixed_gray8(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let fltCvtFactor: Float = 1.0 / ((1 << 13) as Float);
-    let mut y: I32 = 0;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * std::mem::size_of::<i16>();
+    let fltCvtFactor: f32 = 1.0 / ((1 << 13) as f32);
 
-    while y < iHeight {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize);
-        let piSrcPixel = piDstPixel.cast::<I16>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x < iWidth {
-            *piDstPixel.add(x as usize) =
-                convert_float_to_u8((*piSrcPixel.add(x as usize) as Float) * fltCvtFactor);
-            x += 1;
+        for x in 0..iWidth {
+            let src = 2 * x;
+            let value = i16::from_ne_bytes([row[src], row[src + 1]]);
+            row[x] = convert_float_to_u8((value as f32) * fltCvtFactor);
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -2267,25 +2257,22 @@ pub unsafe fn gray16_fixed_gray8(
 pub unsafe fn gray32_fixed_gray8(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let fltCvtFactor: Float = 1.0 / ((1 << 24) as Float);
-    let mut y: I32 = 0;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * std::mem::size_of::<i32>();
+    let fltCvtFactor: f32 = 1.0 / ((1 << 24) as f32);
 
-    while y < iHeight {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize);
-        let piSrcPixel = piDstPixel.cast::<I32>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x < iWidth {
-            *piDstPixel.add(x as usize) =
-                convert_float_to_u8((*piSrcPixel.add(x as usize) as Float) * fltCvtFactor);
-            x += 1;
+        for x in 0..iWidth {
+            let src = 4 * x;
+            let value = i32::from_ne_bytes([row[src], row[src + 1], row[src + 2], row[src + 3]]);
+            row[x] = convert_float_to_u8((value as f32) * fltCvtFactor);
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -2295,31 +2282,27 @@ pub unsafe fn gray32_fixed_gray8(
 pub unsafe fn rgb48_fixed_rgb24(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let fltCvtFactor: Float = 1.0 / ((1 << 13) as Float);
-    let mut y: I32 = 0;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * 3 * std::mem::size_of::<i16>();
+    let fltCvtFactor: f32 = 1.0 / ((1 << 13) as f32);
 
-    while y < iHeight {
-        let pfltDstPixel = pb.add((cbStride as I32 * y) as usize);
-        let piSrcPixel = pfltDstPixel.cast::<I16>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x < iWidth {
-            *pfltDstPixel.add((3 * x) as usize) =
-                convert_float_to_u8((*piSrcPixel.add((3 * x) as usize) as Float) * fltCvtFactor);
-            *pfltDstPixel.add((3 * x + 1) as usize) = convert_float_to_u8(
-                (*piSrcPixel.add((3 * x + 1) as usize) as Float) * fltCvtFactor,
-            );
-            *pfltDstPixel.add((3 * x + 2) as usize) = convert_float_to_u8(
-                (*piSrcPixel.add((3 * x + 2) as usize) as Float) * fltCvtFactor,
-            );
-            x += 1;
+        for x in 0..iWidth {
+            let src = 6 * x;
+            let r = i16::from_ne_bytes([row[src], row[src + 1]]);
+            let g = i16::from_ne_bytes([row[src + 2], row[src + 3]]);
+            let b = i16::from_ne_bytes([row[src + 4], row[src + 5]]);
+
+            row[3 * x] = convert_float_to_u8((r as f32) * fltCvtFactor);
+            row[3 * x + 1] = convert_float_to_u8((g as f32) * fltCvtFactor);
+            row[3 * x + 2] = convert_float_to_u8((b as f32) * fltCvtFactor);
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -2329,31 +2312,27 @@ pub unsafe fn rgb48_fixed_rgb24(
 pub unsafe fn rgb64_fixed_rgb24(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let fltCvtFactor: Float = 1.0 / ((1 << 13) as Float);
-    let mut y: I32 = 0;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * 4 * std::mem::size_of::<i16>();
+    let fltCvtFactor: f32 = 1.0 / ((1 << 13) as f32);
 
-    while y < iHeight {
-        let pfltDstPixel = pb.add((cbStride as I32 * y) as usize);
-        let piSrcPixel = pfltDstPixel.cast::<I16>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x < iWidth {
-            *pfltDstPixel.add((3 * x) as usize) =
-                convert_float_to_u8((*piSrcPixel.add((4 * x) as usize) as Float) * fltCvtFactor);
-            *pfltDstPixel.add((3 * x + 1) as usize) = convert_float_to_u8(
-                (*piSrcPixel.add((4 * x + 1) as usize) as Float) * fltCvtFactor,
-            );
-            *pfltDstPixel.add((3 * x + 2) as usize) = convert_float_to_u8(
-                (*piSrcPixel.add((4 * x + 2) as usize) as Float) * fltCvtFactor,
-            );
-            x += 1;
+        for x in 0..iWidth {
+            let src = 8 * x;
+            let r = i16::from_ne_bytes([row[src], row[src + 1]]);
+            let g = i16::from_ne_bytes([row[src + 2], row[src + 3]]);
+            let b = i16::from_ne_bytes([row[src + 4], row[src + 5]]);
+
+            row[3 * x] = convert_float_to_u8((r as f32) * fltCvtFactor);
+            row[3 * x + 1] = convert_float_to_u8((g as f32) * fltCvtFactor);
+            row[3 * x + 2] = convert_float_to_u8((b as f32) * fltCvtFactor);
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -2363,31 +2342,27 @@ pub unsafe fn rgb64_fixed_rgb24(
 pub unsafe fn rgb96_fixed_rgb24(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let fltCvtFactor: Float = 1.0 / ((1 << 24) as Float);
-    let mut y: I32 = 0;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * 3 * std::mem::size_of::<i32>();
+    let fltCvtFactor: f32 = 1.0 / ((1 << 24) as f32);
 
-    while y < iHeight {
-        let pfltDstPixel = pb.add((cbStride as I32 * y) as usize);
-        let piSrcPixel = pfltDstPixel.cast::<I32>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x < iWidth {
-            *pfltDstPixel.add((3 * x) as usize) =
-                convert_float_to_u8((*piSrcPixel.add((3 * x) as usize) as Float) * fltCvtFactor);
-            *pfltDstPixel.add((3 * x + 1) as usize) = convert_float_to_u8(
-                (*piSrcPixel.add((3 * x + 1) as usize) as Float) * fltCvtFactor,
-            );
-            *pfltDstPixel.add((3 * x + 2) as usize) = convert_float_to_u8(
-                (*piSrcPixel.add((3 * x + 2) as usize) as Float) * fltCvtFactor,
-            );
-            x += 1;
+        for x in 0..iWidth {
+            let src = 12 * x;
+            let r = i32::from_ne_bytes([row[src], row[src + 1], row[src + 2], row[src + 3]]);
+            let g = i32::from_ne_bytes([row[src + 4], row[src + 5], row[src + 6], row[src + 7]]);
+            let b = i32::from_ne_bytes([row[src + 8], row[src + 9], row[src + 10], row[src + 11]]);
+
+            row[3 * x] = convert_float_to_u8((r as f32) * fltCvtFactor);
+            row[3 * x + 1] = convert_float_to_u8((g as f32) * fltCvtFactor);
+            row[3 * x + 2] = convert_float_to_u8((b as f32) * fltCvtFactor);
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -2397,31 +2372,27 @@ pub unsafe fn rgb96_fixed_rgb24(
 pub unsafe fn rgb128_fixed_rgb24(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let fltCvtFactor: Float = 1.0 / ((1 << 24) as Float);
-    let mut y: I32 = 0;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * 4 * std::mem::size_of::<i32>();
+    let fltCvtFactor: f32 = 1.0 / ((1 << 24) as f32);
 
-    while y < iHeight {
-        let pfltDstPixel = pb.add((cbStride as I32 * y) as usize);
-        let piSrcPixel = pfltDstPixel.cast::<I32>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x < iWidth {
-            *pfltDstPixel.add((3 * x) as usize) =
-                convert_float_to_u8((*piSrcPixel.add((4 * x) as usize) as Float) * fltCvtFactor);
-            *pfltDstPixel.add((3 * x + 1) as usize) = convert_float_to_u8(
-                (*piSrcPixel.add((4 * x + 1) as usize) as Float) * fltCvtFactor,
-            );
-            *pfltDstPixel.add((3 * x + 2) as usize) = convert_float_to_u8(
-                (*piSrcPixel.add((4 * x + 2) as usize) as Float) * fltCvtFactor,
-            );
-            x += 1;
+        for x in 0..iWidth {
+            let src = 16 * x;
+            let r = i32::from_ne_bytes([row[src], row[src + 1], row[src + 2], row[src + 3]]);
+            let g = i32::from_ne_bytes([row[src + 4], row[src + 5], row[src + 6], row[src + 7]]);
+            let b = i32::from_ne_bytes([row[src + 8], row[src + 9], row[src + 10], row[src + 11]]);
+
+            row[3 * x] = convert_float_to_u8((r as f32) * fltCvtFactor);
+            row[3 * x + 1] = convert_float_to_u8((g as f32) * fltCvtFactor);
+            row[3 * x + 2] = convert_float_to_u8((b as f32) * fltCvtFactor);
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -2431,34 +2402,29 @@ pub unsafe fn rgb128_fixed_rgb24(
 pub unsafe fn rgba64_fixed_rgba32(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let fltCvtFactor: Float = 1.0 / ((1 << 13) as Float);
-    let mut y: I32 = 0;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * 4 * std::mem::size_of::<i16>();
+    let fltCvtFactor: f32 = 1.0 / ((1 << 13) as f32);
 
-    while y < iHeight {
-        let pfltDstPixel = pb.add((cbStride as I32 * y) as usize);
-        let piSrcPixel = pfltDstPixel.cast::<I16>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x < iWidth {
-            *pfltDstPixel.add((4 * x) as usize) =
-                convert_float_to_u8((*piSrcPixel.add((4 * x) as usize) as Float) * fltCvtFactor);
-            *pfltDstPixel.add((4 * x + 1) as usize) = convert_float_to_u8(
-                (*piSrcPixel.add((4 * x + 1) as usize) as Float) * fltCvtFactor,
-            );
-            *pfltDstPixel.add((4 * x + 2) as usize) = convert_float_to_u8(
-                (*piSrcPixel.add((4 * x + 2) as usize) as Float) * fltCvtFactor,
-            );
-            *pfltDstPixel.add((4 * x + 3) as usize) = convert_alpha_float_to_u8(
-                (*piSrcPixel.add((4 * x + 3) as usize) as Float) * fltCvtFactor,
-            );
-            x += 1;
+        for x in 0..iWidth {
+            let src = 8 * x;
+            let r = i16::from_ne_bytes([row[src], row[src + 1]]);
+            let g = i16::from_ne_bytes([row[src + 2], row[src + 3]]);
+            let b = i16::from_ne_bytes([row[src + 4], row[src + 5]]);
+            let a = i16::from_ne_bytes([row[src + 6], row[src + 7]]);
+
+            row[4 * x] = convert_float_to_u8((r as f32) * fltCvtFactor);
+            row[4 * x + 1] = convert_float_to_u8((g as f32) * fltCvtFactor);
+            row[4 * x + 2] = convert_float_to_u8((b as f32) * fltCvtFactor);
+            row[4 * x + 3] = convert_alpha_float_to_u8((a as f32) * fltCvtFactor);
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -2468,34 +2434,30 @@ pub unsafe fn rgba64_fixed_rgba32(
 pub unsafe fn rgba128_fixed_rgba32(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let fltCvtFactor: Float = 1.0 / ((1 << 24) as Float);
-    let mut y: I32 = 0;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * 4 * std::mem::size_of::<i32>();
+    let fltCvtFactor: f32 = 1.0 / ((1 << 24) as f32);
 
-    while y < iHeight {
-        let pfltDstPixel = pb.add((cbStride as I32 * y) as usize);
-        let piSrcPixel = pfltDstPixel.cast::<I32>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x < iWidth {
-            *pfltDstPixel.add((4 * x) as usize) =
-                convert_float_to_u8((*piSrcPixel.add((4 * x) as usize) as Float) * fltCvtFactor);
-            *pfltDstPixel.add((4 * x + 1) as usize) = convert_float_to_u8(
-                (*piSrcPixel.add((4 * x + 1) as usize) as Float) * fltCvtFactor,
-            );
-            *pfltDstPixel.add((4 * x + 2) as usize) = convert_float_to_u8(
-                (*piSrcPixel.add((4 * x + 2) as usize) as Float) * fltCvtFactor,
-            );
-            *pfltDstPixel.add((4 * x + 3) as usize) = convert_alpha_float_to_u8(
-                (*piSrcPixel.add((4 * x + 3) as usize) as Float) * fltCvtFactor,
-            );
-            x += 1;
+        for x in 0..iWidth {
+            let src = 16 * x;
+            let r = i32::from_ne_bytes([row[src], row[src + 1], row[src + 2], row[src + 3]]);
+            let g = i32::from_ne_bytes([row[src + 4], row[src + 5], row[src + 6], row[src + 7]]);
+            let b = i32::from_ne_bytes([row[src + 8], row[src + 9], row[src + 10], row[src + 11]]);
+            let a =
+                i32::from_ne_bytes([row[src + 12], row[src + 13], row[src + 14], row[src + 15]]);
+
+            row[4 * x] = convert_float_to_u8((r as f32) * fltCvtFactor);
+            row[4 * x + 1] = convert_float_to_u8((g as f32) * fltCvtFactor);
+            row[4 * x + 2] = convert_float_to_u8((b as f32) * fltCvtFactor);
+            row[4 * x + 3] = convert_alpha_float_to_u8((a as f32) * fltCvtFactor);
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -2505,25 +2467,23 @@ pub unsafe fn rgba128_fixed_rgba32(
 pub unsafe fn gray16_half_gray8(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let mut y: I32 = 0;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * std::mem::size_of::<u16>();
 
-    while y < iHeight {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize);
-        let piSrcPixel = piDstPixel.cast::<U16>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x < iWidth {
-            let v = convert_half_to_float(*piSrcPixel.add(x as usize));
+        for x in 0..iWidth {
+            let src = 2 * x;
+            let half = u16::from_ne_bytes([row[src], row[src + 1]]);
+            let v = convert_half_to_float(half);
 
-            *piDstPixel.add(x as usize) = convert_float_to_u8(Float::from_bits(v));
-            x += 1;
+            row[x] = convert_float_to_u8(f32::from_bits(v));
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -2533,29 +2493,26 @@ pub unsafe fn gray16_half_gray8(
 pub unsafe fn rgb48_half_rgb24(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let mut y: I32 = 0;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * 3 * std::mem::size_of::<u16>();
 
-    while y < iHeight {
-        let pfltDstPixel = pb.add((cbStride as I32 * y) as usize);
-        let piSrcPixel = pfltDstPixel.cast::<U16>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x < iWidth {
-            let r = convert_half_to_float(*piSrcPixel.add((3 * x) as usize));
-            let g = convert_half_to_float(*piSrcPixel.add((3 * x + 1) as usize));
-            let b = convert_half_to_float(*piSrcPixel.add((3 * x + 2) as usize));
+        for x in 0..iWidth {
+            let src = 6 * x;
+            let r = convert_half_to_float(u16::from_ne_bytes([row[src], row[src + 1]]));
+            let g = convert_half_to_float(u16::from_ne_bytes([row[src + 2], row[src + 3]]));
+            let b = convert_half_to_float(u16::from_ne_bytes([row[src + 4], row[src + 5]]));
 
-            *pfltDstPixel.add((3 * x) as usize) = convert_float_to_u8(Float::from_bits(r));
-            *pfltDstPixel.add((3 * x + 1) as usize) = convert_float_to_u8(Float::from_bits(g));
-            *pfltDstPixel.add((3 * x + 2) as usize) = convert_float_to_u8(Float::from_bits(b));
-            x += 1;
+            row[3 * x] = convert_float_to_u8(f32::from_bits(r));
+            row[3 * x + 1] = convert_float_to_u8(f32::from_bits(g));
+            row[3 * x + 2] = convert_float_to_u8(f32::from_bits(b));
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -2565,29 +2522,26 @@ pub unsafe fn rgb48_half_rgb24(
 pub unsafe fn rgb64_half_rgb24(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let mut y: I32 = 0;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * 4 * std::mem::size_of::<u16>();
 
-    while y < iHeight {
-        let pfltDstPixel = pb.add((cbStride as I32 * y) as usize);
-        let piSrcPixel = pfltDstPixel.cast::<U16>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x < iWidth {
-            let r = convert_half_to_float(*piSrcPixel.add((4 * x) as usize));
-            let g = convert_half_to_float(*piSrcPixel.add((4 * x + 1) as usize));
-            let b = convert_half_to_float(*piSrcPixel.add((4 * x + 2) as usize));
+        for x in 0..iWidth {
+            let src = 8 * x;
+            let r = convert_half_to_float(u16::from_ne_bytes([row[src], row[src + 1]]));
+            let g = convert_half_to_float(u16::from_ne_bytes([row[src + 2], row[src + 3]]));
+            let b = convert_half_to_float(u16::from_ne_bytes([row[src + 4], row[src + 5]]));
 
-            *pfltDstPixel.add((3 * x) as usize) = convert_float_to_u8(Float::from_bits(r));
-            *pfltDstPixel.add((3 * x + 1) as usize) = convert_float_to_u8(Float::from_bits(g));
-            *pfltDstPixel.add((3 * x + 2) as usize) = convert_float_to_u8(Float::from_bits(b));
-            x += 1;
+            row[3 * x] = convert_float_to_u8(f32::from_bits(r));
+            row[3 * x + 1] = convert_float_to_u8(f32::from_bits(g));
+            row[3 * x + 2] = convert_float_to_u8(f32::from_bits(b));
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -2597,32 +2551,28 @@ pub unsafe fn rgb64_half_rgb24(
 pub unsafe fn rgba64_half_rgba32(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let mut y: I32 = 0;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * 4 * std::mem::size_of::<u16>();
 
-    while y < iHeight {
-        let pfltDstPixel = pb.add((cbStride as I32 * y) as usize);
-        let piSrcPixel = pfltDstPixel.cast::<U16>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x < iWidth {
-            let r = convert_half_to_float(*piSrcPixel.add((4 * x) as usize));
-            let g = convert_half_to_float(*piSrcPixel.add((4 * x + 1) as usize));
-            let b = convert_half_to_float(*piSrcPixel.add((4 * x + 2) as usize));
-            let a = convert_half_to_float(*piSrcPixel.add((4 * x + 3) as usize));
+        for x in 0..iWidth {
+            let src = 8 * x;
+            let r = convert_half_to_float(u16::from_ne_bytes([row[src], row[src + 1]]));
+            let g = convert_half_to_float(u16::from_ne_bytes([row[src + 2], row[src + 3]]));
+            let b = convert_half_to_float(u16::from_ne_bytes([row[src + 4], row[src + 5]]));
+            let a = convert_half_to_float(u16::from_ne_bytes([row[src + 6], row[src + 7]]));
 
-            *pfltDstPixel.add((4 * x) as usize) = convert_float_to_u8(Float::from_bits(r));
-            *pfltDstPixel.add((4 * x + 1) as usize) = convert_float_to_u8(Float::from_bits(g));
-            *pfltDstPixel.add((4 * x + 2) as usize) = convert_float_to_u8(Float::from_bits(b));
-            *pfltDstPixel.add((4 * x + 3) as usize) =
-                convert_alpha_float_to_u8(Float::from_bits(a));
-            x += 1;
+            row[4 * x] = convert_float_to_u8(f32::from_bits(r));
+            row[4 * x + 1] = convert_float_to_u8(f32::from_bits(g));
+            row[4 * x + 2] = convert_float_to_u8(f32::from_bits(b));
+            row[4 * x + 3] = convert_alpha_float_to_u8(f32::from_bits(a));
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -2632,30 +2582,27 @@ pub unsafe fn rgba64_half_rgba32(
 pub unsafe fn rgb101010_rgb24(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
     let iHeight = (*pRect).Height;
-    let iWidth = (*pRect).Width;
-    let mut y: I32 = 0;
+    let iWidth = (*pRect).Width as usize;
+    let row_len = iWidth * std::mem::size_of::<u32>();
 
-    while y < iHeight {
-        let piDstPixel = pb.add((cbStride as I32 * y) as usize);
-        let piSrcPixel = piDstPixel.cast::<U32>();
-        let mut x: I32 = 0;
+    for y in 0..iHeight {
+        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
 
-        while x < iWidth {
-            let v = *piSrcPixel.add(x as usize);
+        for x in 0..iWidth {
+            let src = 4 * x;
+            let v = u32::from_ne_bytes([row[src], row[src + 1], row[src + 2], row[src + 3]]);
             let r = (v >> 20) & 0x3ff;
             let g = (v >> 10) & 0x3ff;
             let b = v & 0x3ff;
 
-            *piDstPixel.add((3 * x) as usize) = (r >> 2) as U8;
-            *piDstPixel.add((3 * x + 1) as usize) = (g >> 2) as U8;
-            *piDstPixel.add((3 * x + 2) as usize) = (b >> 2) as U8;
-            x += 1;
+            row[3 * x] = (r >> 2) as u8;
+            row[3 * x + 1] = (g >> 2) as u8;
+            row[3 * x + 2] = (b >> 2) as u8;
         }
-        y += 1;
     }
 
     WMP_errSuccess
@@ -2665,27 +2612,28 @@ pub unsafe fn rgb101010_rgb24(
 pub unsafe fn rgbe_rgb24(
     _pFC: *mut tagPKFormatConverter,
     pRect: *const tagPKRect,
-    mut pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
-    let mut i: I32 = 0;
-    let mut j: I32;
+    pb: *mut u8,
+    cbStride: u32,
+) -> i32 {
+    let row_len = ((*pRect).Width * 4) as usize;
 
-    while i < (*pRect).Height {
-        j = 0;
-        while j < (*pRect).Width {
-            let rawExp = *pb.add((4 * j + 3) as usize);
+    for y in 0..(*pRect).Height {
+        let row = std::slice::from_raw_parts_mut(pb.add(cbStride as usize * y as usize), row_len);
+        for j in 0..(*pRect).Width {
+            let src = (4 * j) as usize;
+            let dst = (3 * j) as usize;
+            let rawExp = row[src + 3];
 
             if rawExp == 0 {
-                *pb.add((3 * j) as usize) = 0;
-                *pb.add((3 * j + 1) as usize) = 0;
-                *pb.add((3 * j + 2) as usize) = 0;
+                row[dst] = 0;
+                row[dst + 1] = 0;
+                row[dst + 2] = 0;
             } else {
-                let adjExp = rawExp as I32 - 128 - 8;
-                let mut fltExp: Float;
+                let adjExp = rawExp as i32 - 128 - 8;
+                let mut fltExp: f32;
 
                 if adjExp > -32 && adjExp < 32 {
-                    fltExp = ((1_u32) << adjExp.abs()) as Float;
+                    fltExp = ((1_u32) << adjExp.abs()) as f32;
                     if adjExp < 0 {
                         fltExp = 1.0 / fltExp;
                     }
@@ -2693,18 +2641,11 @@ pub unsafe fn rgbe_rgb24(
                     fltExp = 2.0_f32.powi(adjExp);
                 }
 
-                *pb.add((3 * j) as usize) =
-                    convert_float_to_u8((*pb.add((4 * j) as usize) as Float) * fltExp);
-                *pb.add((3 * j + 1) as usize) =
-                    convert_float_to_u8((*pb.add((4 * j + 1) as usize) as Float) * fltExp);
-                *pb.add((3 * j + 2) as usize) =
-                    convert_float_to_u8((*pb.add((4 * j + 2) as usize) as Float) * fltExp);
+                row[dst] = convert_float_to_u8((row[src] as f32) * fltExp);
+                row[dst + 1] = convert_float_to_u8((row[src + 1] as f32) * fltExp);
+                row[dst + 2] = convert_float_to_u8((row[src + 2] as f32) * fltExp);
             }
-            j += 1;
         }
-
-        pb = pb.add(cbStride as usize);
-        i += 1;
     }
 
     WMP_errSuccess
@@ -2714,22 +2655,28 @@ pub unsafe fn rgbe_rgb24(
 pub unsafe fn pk_format_converter_initialize(
     pFC: *mut tagPKFormatConverter,
     pID: *mut tagPKImageDecode,
-    pExt: *mut libc::c_char,
+    pExt: *const u8,
     enPF: PKPixelFormatGUID,
-) -> ERR {
-    let mut err;
+) -> i32 {
     let mut enPFFrom = GUID_PKPixelFormatDontCare;
 
-    err = ((*pID).GetPixelFormat.unwrap_unchecked())(pID, &mut enPFFrom);
+    let (Some(fc), Some(decoder)) = (pFC.as_mut(), pID.as_ref()) else {
+        return WMP_errInvalidParameter;
+    };
+
+    let mut err = match decoder.GetPixelFormat {
+        Some(get_pixel_format) => get_pixel_format(pID, Some(&mut enPFFrom)),
+        None => WMP_errAbstractMethod,
+    };
     if err != WMP_errSuccess {
         return err;
     }
-    err = pk_format_converter_initialize_convert(pFC, enPFFrom, pExt, enPF);
+    err = pk_format_converter_initialize_convert(fc, enPFFrom, pExt, enPF);
     if err != WMP_errSuccess {
         return err;
     }
 
-    (*pFC).pDecoder = pID;
+    fc.pDecoder = Some(NonNull::new_unchecked(pID));
 
     err
 }
@@ -2738,77 +2685,64 @@ pub unsafe fn pk_format_converter_initialize(
 pub unsafe fn pk_format_converter_initialize_convert(
     pFC: *mut tagPKFormatConverter,
     enPFFrom: PKPixelFormatGUID,
-    pExt: *mut libc::c_char,
+    pExt: *const u8,
     mut enPFTo: PKPixelFormatGUID,
-) -> ERR {
+) -> i32 {
     let err = WMP_errSuccess;
-    let bmp = [
-        b'.' as libc::c_char,
-        b'b' as libc::c_char,
-        b'm' as libc::c_char,
-        b'p' as libc::c_char,
-        0,
-    ];
-    let tif = [
-        b'.' as libc::c_char,
-        b't' as libc::c_char,
-        b'i' as libc::c_char,
-        b'f' as libc::c_char,
-        0,
-    ];
-    let tiff = [
-        b'.' as libc::c_char,
-        b't' as libc::c_char,
-        b'i' as libc::c_char,
-        b'f' as libc::c_char,
-        b'f' as libc::c_char,
-        0,
-    ];
+    let Some(mut pFC) = NonNull::new(pFC) else {
+        return WMP_errInvalidParameter;
+    };
+    let fc = pFC.as_mut();
 
-    (*pFC).enPixelFormat = enPFTo;
+    fc.enPixelFormat = enPFTo;
 
-    if !pExt.is_null()
-        && is_equal_guid(&enPFTo, &GUID_PKPixelFormat24bppRGB) != 0
-        && pk_strnicmp(pExt, bmp.as_ptr(), libc::strlen(pExt)) == 0
-    {
-        enPFTo = GUID_PKPixelFormat24bppBGR;
-    }
-    if !pExt.is_null()
-        && (pk_strnicmp(pExt, tif.as_ptr(), libc::strlen(pExt)) == 0
-            || pk_strnicmp(pExt, tiff.as_ptr(), libc::strlen(pExt)) == 0)
-    {
-        if is_equal_guid(&enPFTo, &GUID_PKPixelFormat32bppBGRA) != 0 {
-            enPFTo = GUID_PKPixelFormat32bppRGBA;
+    let ext = if pExt.is_null() {
+        Vec::new()
+    } else {
+        let mut ext = Vec::new();
+        let mut ext_len = 0usize;
+        while *pExt.add(ext_len) != 0 {
+            ext.push(*pExt.add(ext_len));
+            ext_len += 1;
         }
-        if is_equal_guid(&enPFTo, &GUID_PKPixelFormat32bppPBGRA) != 0 {
-            enPFTo = GUID_PKPixelFormat32bppPRGBA;
+        ext
+    };
+
+    if !ext.is_empty() {
+        const BMP_EXT: &[u8] = b".bmp";
+        const TIF_EXT: &[u8] = b".tif";
+        const TIFF_EXT: &[u8] = b".tiff";
+
+        if enPFTo == GUID_PKPixelFormat24bppRGB
+            && ext.len() <= BMP_EXT.len()
+            && ext.eq_ignore_ascii_case(&BMP_EXT[..ext.len()])
+        {
+            enPFTo = GUID_PKPixelFormat24bppBGR;
+        }
+        if (ext.len() <= TIF_EXT.len() && ext.eq_ignore_ascii_case(&TIF_EXT[..ext.len()]))
+            || (ext.len() <= TIFF_EXT.len() && ext.eq_ignore_ascii_case(&TIFF_EXT[..ext.len()]))
+        {
+            if enPFTo == GUID_PKPixelFormat32bppBGRA {
+                enPFTo = GUID_PKPixelFormat32bppRGBA;
+            }
+            if enPFTo == GUID_PKPixelFormat32bppPBGRA {
+                enPFTo = GUID_PKPixelFormat32bppPRGBA;
+            }
         }
     }
 
-    if is_equal_guid(&enPFFrom, &enPFTo) == 0 {
-        let mut i: usize = 0;
-        while i < S_PC_INFO.len() {
-            let pPCI = S_PC_INFO.as_ptr().add(i);
-
-            if is_equal_guid(&enPFFrom, (*pPCI).pGUIDPixFmtFrom) != 0
-                && is_equal_guid(&enPFTo, (*pPCI).pGUIDPixFmtTo) != 0
-            {
-                (*pFC).Convert = Some((*pPCI).Convert);
+    if enPFFrom != enPFTo {
+        for pci in &S_PC_INFO {
+            if enPFFrom == pci.pGUIDPixFmtFrom && enPFTo == pci.pGUIDPixFmtTo {
+                fc.Convert = Some(pci.Convert);
                 return err;
             }
-            i += 1;
         }
 
-        i = 0;
-        while i < S_PC_INFO2.len() {
-            let pPCI = S_PC_INFO2.as_ptr().add(i);
-
-            if is_equal_guid(&enPFFrom, (*pPCI).pGUIDPixFmtFrom) != 0
-                && is_equal_guid(&enPFTo, (*pPCI).pGUIDPixFmtTo) != 0
-            {
+        for pci in &S_PC_INFO2 {
+            if enPFFrom == pci.pGUIDPixFmtFrom && enPFTo == pci.pGUIDPixFmtTo {
                 return err;
             }
-            i += 1;
         }
         return WMP_errUnsupportedFormat;
     }
@@ -2819,28 +2753,26 @@ pub unsafe fn pk_format_converter_initialize_convert(
 /// Original function: `PKFormatConverter_EnumConversions` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:2259`.
 pub unsafe fn pk_format_converter_enum_conversions(
     pguidSourcePF: *const PKPixelFormatGUID,
-    iIndex: U32,
+    iIndex: u32,
     ppguidTargetPF: *mut *const PKPixelFormatGUID,
-) -> ERR {
-    let mut iCurrIdx: U32 = 0;
-    let mut i: U32 = 0;
+) -> i32 {
+    let mut iCurrIdx: u32 = 0;
     let mut errResult = WMP_errIndexNotFound;
+    let (Some(source_pf), Some(target_pf)) = (pguidSourcePF.as_ref(), ppguidTargetPF.as_mut())
+    else {
+        return WMP_errInvalidParameter;
+    };
 
-    *ppguidTargetPF = std::ptr::addr_of!(GUID_PKPixelFormatDontCare);
-    while (i as usize) < S_PC_INFO.len() {
-        if is_equal_guid(
-            (*S_PC_INFO.as_ptr().add(i as usize)).pGUIDPixFmtFrom,
-            pguidSourcePF,
-        ) != 0
-        {
+    *target_pf = &GUID_PKPixelFormatDontCare;
+    for pci in &S_PC_INFO {
+        if pci.pGUIDPixFmtFrom == *source_pf {
             if iCurrIdx == iIndex {
                 errResult = WMP_errSuccess;
-                *ppguidTargetPF = (*S_PC_INFO.as_ptr().add(i as usize)).pGUIDPixFmtTo;
+                *target_pf = std::ptr::addr_of!(pci.pGUIDPixFmtTo);
                 break;
             }
             iCurrIdx += 1;
         }
-        i += 1;
     }
 
     errResult
@@ -2849,9 +2781,12 @@ pub unsafe fn pk_format_converter_enum_conversions(
 /// Original function: `PKFormatConverter_GetPixelFormat` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:2286`.
 pub unsafe fn pk_format_converter_get_pixel_format(
     pFC: *mut tagPKFormatConverter,
-    pPF: *mut PKPixelFormatGUID,
-) -> ERR {
-    *pPF = (*pFC).enPixelFormat;
+    pPF: Option<&mut PKPixelFormatGUID>,
+) -> i32 {
+    let (Some(fc), Some(pixel_format)) = (pFC.as_ref(), pPF) else {
+        return WMP_errInvalidParameter;
+    };
+    *pixel_format = fc.enPixelFormat;
 
     WMP_errSuccess
 }
@@ -2859,43 +2794,97 @@ pub unsafe fn pk_format_converter_get_pixel_format(
 /// Original function: `PKFormatConverter_GetSourcePixelFormat` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:2293`.
 pub unsafe fn pk_format_converter_get_source_pixel_format(
     pFC: *mut tagPKFormatConverter,
-    pPF: *mut PKPixelFormatGUID,
-) -> ERR {
-    ((*(*pFC).pDecoder).GetPixelFormat.unwrap_unchecked())((*pFC).pDecoder, pPF)
+    pPF: Option<&mut PKPixelFormatGUID>,
+) -> i32 {
+    let (Some(fc), Some(pixel_format)) = (pFC.as_ref(), pPF) else {
+        return WMP_errInvalidParameter;
+    };
+    let Some(decoder) = fc.pDecoder else {
+        return WMP_errInvalidParameter;
+    };
+    let decoder_ptr = decoder.as_ptr();
+    let decoder = decoder.as_ref();
+
+    match decoder.GetPixelFormat {
+        Some(get_pixel_format) => get_pixel_format(decoder_ptr, Some(pixel_format)),
+        None => WMP_errAbstractMethod,
+    }
 }
 
 /// Original function: `PKFormatConverter_GetSize` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:2298`.
 pub unsafe fn pk_format_converter_get_size(
     pFC: *mut tagPKFormatConverter,
-    piWidth: *mut I32,
-    piHeight: *mut I32,
-) -> ERR {
-    ((*(*pFC).pDecoder).GetSize.unwrap_unchecked())((*pFC).pDecoder, piWidth, piHeight)
+    piWidth: Option<&mut i32>,
+    piHeight: Option<&mut i32>,
+) -> i32 {
+    let (Some(fc), Some(width), Some(height)) = (pFC.as_ref(), piWidth, piHeight) else {
+        return WMP_errInvalidParameter;
+    };
+    let Some(decoder) = fc.pDecoder else {
+        return WMP_errInvalidParameter;
+    };
+    let decoder_ptr = decoder.as_ptr();
+    let decoder = decoder.as_ref();
+
+    match decoder.GetSize {
+        Some(get_size) => get_size(decoder_ptr, Some(width), Some(height)),
+        None => WMP_errAbstractMethod,
+    }
 }
 
 /// Original function: `PKFormatConverter_GetResolution` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:2303`.
 pub unsafe fn pk_format_converter_get_resolution(
     pFC: *mut tagPKFormatConverter,
-    pfrX: *mut Float,
-    pfrY: *mut Float,
-) -> ERR {
-    ((*(*pFC).pDecoder).GetResolution.unwrap_unchecked())((*pFC).pDecoder, pfrX, pfrY)
+    pfrX: Option<&mut f32>,
+    pfrY: Option<&mut f32>,
+) -> i32 {
+    let (Some(fc), Some(res_x), Some(res_y)) = (pFC.as_ref(), pfrX, pfrY) else {
+        return WMP_errInvalidParameter;
+    };
+    let Some(decoder) = fc.pDecoder else {
+        return WMP_errInvalidParameter;
+    };
+    let decoder_ptr = decoder.as_ptr();
+    let decoder = decoder.as_ref();
+
+    match decoder.GetResolution {
+        Some(get_resolution) => get_resolution(decoder_ptr, Some(res_x), Some(res_y)),
+        None => WMP_errAbstractMethod,
+    }
 }
 
 /// Original function: `PKFormatConverter_Copy` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:2308`.
 pub unsafe fn pk_format_converter_copy(
     pFC: *mut tagPKFormatConverter,
-    pRect: *const tagPKRect,
-    pb: *mut U8,
-    cbStride: U32,
-) -> ERR {
-    let mut err;
+    pRect: Option<&tagPKRect>,
+    pb: &mut [u8],
+    cbStride: u32,
+) -> i32 {
+    let Some(pFC) = NonNull::new(pFC) else {
+        return WMP_errInvalidParameter;
+    };
+    let Some(rect) = pRect else {
+        return WMP_errInvalidParameter;
+    };
 
-    err = ((*(*pFC).pDecoder).Copy.unwrap_unchecked())((*pFC).pDecoder, pRect, pb, cbStride);
+    let fc = pFC.as_ref();
+    let Some(decoder) = fc.pDecoder else {
+        return WMP_errInvalidParameter;
+    };
+    let decoder_ptr = decoder.as_ptr();
+    let decoder = decoder.as_ref();
+
+    let mut err = match decoder.Copy {
+        Some(copy) => copy(decoder_ptr, Some(rect), pb, cbStride),
+        None => WMP_errAbstractMethod,
+    };
     if err != WMP_errSuccess {
         return err;
     }
-    err = ((*pFC).Convert.unwrap_unchecked())(pFC, pRect, pb, cbStride);
+    err = match fc.Convert {
+        Some(convert) => convert(pFC.as_ptr(), rect, pb.as_mut_ptr(), cbStride),
+        None => WMP_errAbstractMethod,
+    };
 
     err
 }
@@ -2904,19 +2893,20 @@ pub unsafe fn pk_format_converter_copy(
 pub unsafe fn pk_format_converter_convert(
     _pFC: *mut tagPKFormatConverter,
     _pRect: *const tagPKRect,
-    _pb: *mut U8,
-    _cbStride: U32,
-) -> ERR {
+    _pb: *mut u8,
+    _cbStride: u32,
+) -> i32 {
     WMP_errSuccess
 }
 
 /// Original function: `PKFormatConverter_Release` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:2329`.
-pub unsafe fn pk_format_converter_release(ppFC: *mut *mut tagPKFormatConverter) -> ERR {
-    let err;
+pub unsafe fn pk_format_converter_release(ppFC: &mut *mut tagPKFormatConverter) -> i32 {
+    let pFC = std::mem::take(ppFC);
+    if !pFC.is_null() {
+        drop(Box::from_raw(pFC));
+    }
 
-    err = crate::jxrgluelib::jxrglue::pk_free(ppFC.cast::<*mut libc::c_void>());
-
-    err
+    WMP_errSuccess
 }
 
 #[cfg(test)]
@@ -3100,22 +3090,25 @@ mod tests {
             GetDescriptiveMetadata: None,
             GetRawStream: None,
             Copy: Some(|_pID, pRect, pb, _cbStride| {
-                unsafe {
-                    let values: [U16; 6] = [1, 2, 3, 4, 5, 6];
-                    let ps = pb.cast::<U16>();
-                    let mut i = 0;
-                    while i < (*pRect).Width {
+                let Some(rect) = pRect else {
+                    return WMP_errInvalidParameter;
+                };
+                let values: [u16; 6] = [1, 2, 3, 4, 5, 6];
+                let ps = pb.as_mut_ptr().cast::<u16>();
+                let mut i = 0;
+                while i < rect.Width {
+                    unsafe {
                         *ps.add(i as usize) = values[i as usize];
-                        i += 1;
                     }
+                    i += 1;
                 }
                 WMP_errSuccess
             }),
             GetFrameCount: None,
             SelectFrame: None,
             Release: None,
-            pStream: std::ptr::null_mut(),
-            fStreamOwner: 0,
+            pStream: None,
+            fStreamOwner: false,
             offStart: 0,
             guidPixFormat: GUID_PKPixelFormatDontCare,
             uWidth: 0,
@@ -3136,7 +3129,7 @@ mod tests {
             Copy: None,
             Convert: Some(|_pFC, _pRect, _pb, _cbStride| WMP_errSuccess),
             Release: None,
-            pDecoder: &mut decoder,
+            pDecoder: Some(NonNull::from(&mut decoder)),
             enPixelFormat: GUID_PKPixelFormatDontCare,
         };
         let mut rgb_words = [0_u16; 7];
@@ -3157,11 +3150,14 @@ mod tests {
         }
 
         unsafe {
-            (*converter.pDecoder).Copy = Some(|_pID, pRect, pb, _cbStride| {
-                let values: [U16; 6] = [400, 800, 1600, 1000, 2000, 3000];
-                let ps = pb.cast::<U16>();
+            (*converter.pDecoder.unwrap().as_ptr()).Copy = Some(|_pID, pRect, pb, _cbStride| {
+                let Some(rect) = pRect else {
+                    return WMP_errInvalidParameter;
+                };
+                let values: [u16; 6] = [400, 800, 1600, 1000, 2000, 3000];
+                let ps = pb.as_mut_ptr().cast::<u16>();
                 let mut i = 0;
-                while i < (*pRect).Width {
+                while i < rect.Width {
                     *ps.add(i as usize) = values[i as usize];
                     i += 1;
                 }
@@ -3266,7 +3262,7 @@ mod tests {
                 ),
                 WMP_errSuccess
             );
-            let rgba_i = std::slice::from_raw_parts(rgba_bits.as_ptr().cast::<I32>(), 4);
+            let rgba_i = std::slice::from_raw_parts(rgba_bits.as_ptr().cast::<i32>(), 4);
             assert_eq!(rgba_i, &[1 << 24, 1 << 23, 1 << 22, -4194303]);
 
             assert_eq!(
@@ -3278,7 +3274,7 @@ mod tests {
                 ),
                 WMP_errSuccess
             );
-            let rgb_i = std::slice::from_raw_parts(rgb_bits.as_ptr().cast::<I32>(), 3);
+            let rgb_i = std::slice::from_raw_parts(rgb_bits.as_ptr().cast::<i32>(), 3);
             assert_eq!(rgb_i, &[1 << 24, 1 << 23, -4194303]);
         }
     }
@@ -3309,7 +3305,7 @@ mod tests {
                 ),
                 WMP_errSuccess
             );
-            let fixed = std::slice::from_raw_parts(fixed_bits.as_ptr().cast::<I32>(), 12);
+            let fixed = std::slice::from_raw_parts(fixed_bits.as_ptr().cast::<i32>(), 12);
             assert_eq!(
                 fixed,
                 &[
@@ -3359,8 +3355,8 @@ mod tests {
             Height: 1,
         };
         let mut float = [1.0_f32, 2.0, 3.0, 99.0, -1.0, 0.0, 0.5, 88.0];
-        let mut half_expand: [I16; 12] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 99, 98, 97];
-        let mut half_contract: [I16; 12] = [1, 2, 3, 99, 4, 5, 6, 98, 7, 8, 9, 97];
+        let mut half_expand: [i16; 12] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 99, 98, 97];
+        let mut half_contract: [i16; 12] = [1, 2, 3, 99, 4, 5, 6, 98, 7, 8, 9, 97];
 
         unsafe {
             assert_eq!(
@@ -3445,7 +3441,7 @@ mod tests {
         };
         let mut gray32_fixed = [1_i32 << 24, 1_i32 << 23, -(1_i32 << 23)];
         let mut gray32_float_bits = [1.0_f32, 0.5, -0.25].map(f32::to_bits);
-        let mut gray16_fixed: [I16; 6] = [1 << 13, 1 << 12, -(1 << 12), 111, 112, 113];
+        let mut gray16_fixed: [i16; 6] = [1 << 13, 1 << 12, -(1 << 12), 111, 112, 113];
         let mut gray16_float_bits = [1.0_f32, 0.5, -0.25].map(f32::to_bits);
 
         unsafe {
@@ -3470,7 +3466,7 @@ mod tests {
                 ),
                 WMP_errSuccess
             );
-            let gray32_i = std::slice::from_raw_parts(gray32_float_bits.as_ptr().cast::<I32>(), 3);
+            let gray32_i = std::slice::from_raw_parts(gray32_float_bits.as_ptr().cast::<i32>(), 3);
             assert_eq!(gray32_i, &[1 << 24, 1 << 23, -4194303]);
 
             assert_eq!(
@@ -3494,7 +3490,7 @@ mod tests {
                 ),
                 WMP_errSuccess
             );
-            let gray16_i = std::slice::from_raw_parts(gray16_float_bits.as_ptr().cast::<I16>(), 6);
+            let gray16_i = std::slice::from_raw_parts(gray16_float_bits.as_ptr().cast::<i16>(), 6);
             assert_eq!(&gray16_i[..3], &[1 << 13, 1 << 12, -2047]);
         }
     }
@@ -3513,7 +3509,7 @@ mod tests {
             Width: 1,
             Height: 1,
         };
-        let mut rgb_fixed: [I16; 12] = [
+        let mut rgb_fixed: [i16; 12] = [
             1 << 13,
             1 << 12,
             -(1 << 12),
@@ -3528,7 +3524,7 @@ mod tests {
             106,
         ];
         let mut rgb_float_bits = [1.0_f32, 0.5, -0.25, 0.25, 1.5, 0.0].map(f32::to_bits);
-        let mut rgba_fixed: [I16; 8] = [1 << 13, 1 << 12, -(1 << 12), 3 << 11, 91, 92, 93, 94];
+        let mut rgba_fixed: [i16; 8] = [1 << 13, 1 << 12, -(1 << 12), 3 << 11, 91, 92, 93, 94];
         let mut rgba_float_bits = [1.0_f32, 0.5, -0.25, 0.75].map(f32::to_bits);
 
         unsafe {
@@ -3553,7 +3549,7 @@ mod tests {
                 ),
                 WMP_errSuccess
             );
-            let rgb_i = std::slice::from_raw_parts(rgb_float_bits.as_ptr().cast::<I16>(), 12);
+            let rgb_i = std::slice::from_raw_parts(rgb_float_bits.as_ptr().cast::<i16>(), 12);
             assert_eq!(&rgb_i[..6], &[1 << 13, 1 << 12, -2047, 1 << 11, 3 << 12, 0]);
 
             assert_eq!(
@@ -3577,7 +3573,7 @@ mod tests {
                 ),
                 WMP_errSuccess
             );
-            let rgba_i = std::slice::from_raw_parts(rgba_float_bits.as_ptr().cast::<I16>(), 8);
+            let rgba_i = std::slice::from_raw_parts(rgba_float_bits.as_ptr().cast::<i16>(), 8);
             assert_eq!(&rgba_i[..4], &[1 << 13, 1 << 12, -2047, 3 << 11]);
         }
     }
@@ -3590,7 +3586,7 @@ mod tests {
             Width: 2,
             Height: 1,
         };
-        let mut fixed: [I16; 16] = [
+        let mut fixed: [i16; 16] = [
             1 << 13,
             1 << 12,
             -(1 << 12),
@@ -3628,7 +3624,7 @@ mod tests {
                 WMP_errSuccess
             );
             let fixed_from_float =
-                std::slice::from_raw_parts(float_bits.as_ptr().cast::<I16>(), 12);
+                std::slice::from_raw_parts(float_bits.as_ptr().cast::<i16>(), 12);
             assert_eq!(
                 &fixed_from_float[..8],
                 &[1 << 13, 1 << 12, -2047, 0, 1 << 11, 3 << 12, 0, 0]
@@ -3676,7 +3672,7 @@ mod tests {
                 rgb96_float_rgbe(std::ptr::null_mut(), &rect, data.as_mut_ptr().cast(), 48),
                 WMP_errSuccess
             );
-            let bytes = std::slice::from_raw_parts(data.as_ptr().cast::<U8>(), 12);
+            let bytes = std::slice::from_raw_parts(data.as_ptr().cast::<u8>(), 12);
             assert_eq!(bytes, &[128, 64, 32, 129, 0, 0, 0, 0, 128, 64, 32, 137]);
         }
     }
@@ -3695,12 +3691,12 @@ mod tests {
             Width: 2,
             Height: 1,
         };
-        let mut rgba_half: [I16; 8] = [0x3c00, 0x4000, 0xbc00u16 as I16, 0x0000, 91, 92, 93, 94];
+        let mut rgba_half: [i16; 8] = [0x3c00, 0x4000, 0xbc00u16 as i16, 0x0000, 91, 92, 93, 94];
         let mut rgba_float_bits = [1.0_f32, -2.0, 0.0, HLF_MAX * 2.0].map(f32::to_bits);
-        let mut rgb_half: [I16; 12] = [
+        let mut rgb_half: [i16; 12] = [
             0x3c00,
             0x4000,
-            0xbc00u16 as I16,
+            0xbc00u16 as i16,
             0x0000,
             0x3800,
             0x4200,
@@ -3735,7 +3731,7 @@ mod tests {
                 ),
                 WMP_errSuccess
             );
-            let rgba_i = std::slice::from_raw_parts(rgba_float_bits.as_ptr().cast::<U16>(), 8);
+            let rgba_i = std::slice::from_raw_parts(rgba_float_bits.as_ptr().cast::<u16>(), 8);
             assert_eq!(&rgba_i[..4], &[0x3c00, 0xc000, 0x0000, HLF_MAX_BITS]);
 
             assert_eq!(
@@ -3759,7 +3755,7 @@ mod tests {
                 ),
                 WMP_errSuccess
             );
-            let rgb_i = std::slice::from_raw_parts(rgb_float_bits.as_ptr().cast::<U16>(), 12);
+            let rgb_i = std::slice::from_raw_parts(rgb_float_bits.as_ptr().cast::<u16>(), 12);
             assert_eq!(
                 &rgb_i[..6],
                 &[0x3c00, 0xc000, 0x0000, 0x3800, HLF_MAX_BITS, 0x8000]
@@ -3775,9 +3771,9 @@ mod tests {
             Width: 1,
             Height: 1,
         };
-        let mut rgb64_half: [I16; 8] = [0x3c00, 0x4000, 0x4200, 99, 91, 92, 93, 94];
+        let mut rgb64_half: [i16; 8] = [0x3c00, 0x4000, 0x4200, 99, 91, 92, 93, 94];
         let mut rgb64_float_bits = [1.0_f32, -2.0, 0.5].map(f32::to_bits);
-        let mut gray_half: [I16; 4] = [0x3c00, 0x4000, 91, 92];
+        let mut gray_half: [i16; 4] = [0x3c00, 0x4000, 91, 92];
         let mut gray_float_bits = [1.0_f32, -2.0].map(f32::to_bits);
 
         unsafe {
@@ -3802,7 +3798,7 @@ mod tests {
                 ),
                 WMP_errSuccess
             );
-            let rgb_i = std::slice::from_raw_parts(rgb64_float_bits.as_ptr().cast::<U16>(), 6);
+            let rgb_i = std::slice::from_raw_parts(rgb64_float_bits.as_ptr().cast::<u16>(), 6);
             assert_eq!(&rgb_i[..4], &[0x3c00, 0xc000, 0x3800, 0x0000]);
 
             assert_eq!(
@@ -3826,7 +3822,7 @@ mod tests {
                 ),
                 WMP_errSuccess
             );
-            let gray_i = std::slice::from_raw_parts(gray_float_bits.as_ptr().cast::<U16>(), 4);
+            let gray_i = std::slice::from_raw_parts(gray_float_bits.as_ptr().cast::<u16>(), 4);
             assert_eq!(gray_i[0], 0x3c00);
         }
     }
@@ -3850,7 +3846,7 @@ mod tests {
                 WMP_errSuccess
             );
             assert_eq!(
-                std::slice::from_raw_parts(rgb555.as_ptr().cast::<U8>(), 3),
+                std::slice::from_raw_parts(rgb555.as_ptr().cast::<u8>(), 3),
                 &[136, 72, 24]
             );
 
@@ -3859,7 +3855,7 @@ mod tests {
                 WMP_errSuccess
             );
             assert_eq!(
-                std::slice::from_raw_parts(rgb565.as_ptr().cast::<U8>(), 3),
+                std::slice::from_raw_parts(rgb565.as_ptr().cast::<u8>(), 3),
                 &[136, 164, 24]
             );
 
@@ -3868,7 +3864,7 @@ mod tests {
                 WMP_errSuccess
             );
             assert_eq!(
-                std::slice::from_raw_parts(rgb_to_555.as_ptr().cast::<U16>(), 1)[0],
+                std::slice::from_raw_parts(rgb_to_555.as_ptr().cast::<u16>(), 1)[0],
                 0x7e03
             );
 
@@ -3877,7 +3873,7 @@ mod tests {
                 WMP_errSuccess
             );
             assert_eq!(
-                std::slice::from_raw_parts(rgb_to_565.as_ptr().cast::<U16>(), 1)[0],
+                std::slice::from_raw_parts(rgb_to_565.as_ptr().cast::<u16>(), 1)[0],
                 0xfc23
             );
         }
@@ -3893,7 +3889,7 @@ mod tests {
         };
         let packed = (3_u32 << 30) | (0x155 << 20) | (0x2aa << 10) | 0x03f;
         let mut rgb101010 = [packed, 0, 0];
-        let mut rgb48: [U16; 6] = [0xffc0, 0x8040, 0x0100, 0, 0, 0];
+        let mut rgb48: [u16; 6] = [0xffc0, 0x8040, 0x0100, 0, 0, 0];
 
         unsafe {
             assert_eq!(
@@ -3906,7 +3902,7 @@ mod tests {
                 WMP_errSuccess
             );
             assert_eq!(
-                std::slice::from_raw_parts(rgb101010.as_ptr().cast::<U16>(), 3),
+                std::slice::from_raw_parts(rgb101010.as_ptr().cast::<u16>(), 3),
                 &[0x5540, 0xaa80, 0x0fc0]
             );
 
@@ -3915,7 +3911,7 @@ mod tests {
                 WMP_errSuccess
             );
             assert_eq!(
-                std::slice::from_raw_parts(rgb48.as_ptr().cast::<U32>(), 1)[0],
+                std::slice::from_raw_parts(rgb48.as_ptr().cast::<u32>(), 1)[0],
                 0xfff8_0404
             );
         }
@@ -3967,8 +3963,8 @@ mod tests {
             GetFrameCount: None,
             SelectFrame: None,
             Release: None,
-            pStream: std::ptr::null_mut(),
-            fStreamOwner: 0,
+            pStream: None,
+            fStreamOwner: false,
             offStart: 0,
             guidPixFormat: GUID_PKPixelFormatDontCare,
             uWidth: 0,
@@ -3995,7 +3991,7 @@ mod tests {
             Copy: None,
             Convert: None,
             Release: None,
-            pDecoder: &mut decoder,
+            pDecoder: Some(NonNull::from(&mut decoder)),
             enPixelFormat: GUID_PKPixelFormatDontCare,
         };
         let mut normal = [0b1010_0101_u8, 0b0100_0000, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -4011,7 +4007,10 @@ mod tests {
                 [0xff, 0x00, 0xff, 0x00, 0x00, 0xff, 0x00, 0xff, 0x00, 0xff]
             );
 
-            (*converter.pDecoder).WMP.wmiSCP.bBlackWhite = 1;
+            (*converter.pDecoder.unwrap().as_ptr())
+                .WMP
+                .wmiSCP
+                .bBlackWhite = 1;
             assert_eq!(
                 black_white_gray8(&mut converter, &rect, inverted.as_mut_ptr(), 10),
                 WMP_errSuccess
@@ -4043,11 +4042,11 @@ mod tests {
             Width: 1,
             Height: 1,
         };
-        let mut gray: [U16; 4] = [0x1200, 0xabcd, 0x00ff, 0x7777];
-        let mut rgb: [U16; 8] = [
+        let mut gray: [u16; 4] = [0x1200, 0xabcd, 0x00ff, 0x7777];
+        let mut rgb: [u16; 8] = [
             0x1200, 0x3400, 0x5600, 0xabcd, 0x0100, 0xff00, 0x7777, 0x8888,
         ];
-        let mut rgba: [U16; 4] = [0x1200, 0x3400, 0x5600, 0xabcd];
+        let mut rgba: [u16; 4] = [0x1200, 0x3400, 0x5600, 0xabcd];
 
         unsafe {
             assert_eq!(
@@ -4060,7 +4059,7 @@ mod tests {
                 WMP_errSuccess
             );
             assert_eq!(
-                std::slice::from_raw_parts(gray.as_ptr().cast::<U8>(), 3),
+                std::slice::from_raw_parts(gray.as_ptr().cast::<u8>(), 3),
                 &[0x12, 0xab, 0x00]
             );
 
@@ -4069,7 +4068,7 @@ mod tests {
                 WMP_errSuccess
             );
             assert_eq!(
-                std::slice::from_raw_parts(rgb.as_ptr().cast::<U8>(), 6),
+                std::slice::from_raw_parts(rgb.as_ptr().cast::<u8>(), 6),
                 &[0x12, 0x34, 0x56, 0xab, 0x01, 0xff]
             );
 
@@ -4083,7 +4082,7 @@ mod tests {
                 WMP_errSuccess
             );
             assert_eq!(
-                std::slice::from_raw_parts(rgba.as_ptr().cast::<U8>(), 4),
+                std::slice::from_raw_parts(rgba.as_ptr().cast::<u8>(), 4),
                 &[0x12, 0x34, 0x56, 0xab]
             );
         }
@@ -4103,9 +4102,9 @@ mod tests {
             Width: 2,
             Height: 1,
         };
-        let mut gray: [Float; 4] = [-0.25, 0.0, 1.0, 0.5];
-        let mut rgb96: [Float; 8] = [0.0, 1.0, 2.0, -1.0, 0.0, 1.0, 0.25, 0.5];
-        let mut rgb128: [Float; 8] = [0.0, 1.0, 2.0, 99.0, -1.0, 0.0, 1.0, 77.0];
+        let mut gray: [f32; 4] = [-0.25, 0.0, 1.0, 0.5];
+        let mut rgb96: [f32; 8] = [0.0, 1.0, 2.0, -1.0, 0.0, 1.0, 0.25, 0.5];
+        let mut rgb128: [f32; 8] = [0.0, 1.0, 2.0, 99.0, -1.0, 0.0, 1.0, 77.0];
 
         unsafe {
             assert_eq!(
@@ -4118,7 +4117,7 @@ mod tests {
                 WMP_errSuccess
             );
             assert_eq!(
-                std::slice::from_raw_parts(gray.as_ptr().cast::<U8>(), 3),
+                std::slice::from_raw_parts(gray.as_ptr().cast::<u8>(), 3),
                 &[0x00, 0x00, 0xff]
             );
 
@@ -4132,7 +4131,7 @@ mod tests {
                 WMP_errSuccess
             );
             assert_eq!(
-                std::slice::from_raw_parts(rgb96.as_ptr().cast::<U8>(), 6),
+                std::slice::from_raw_parts(rgb96.as_ptr().cast::<u8>(), 6),
                 &[0x00, 0xff, 0xff, 0x00, 0x00, 0xff]
             );
 
@@ -4146,7 +4145,7 @@ mod tests {
                 WMP_errSuccess
             );
             assert_eq!(
-                std::slice::from_raw_parts(rgb128.as_ptr().cast::<U8>(), 6),
+                std::slice::from_raw_parts(rgb128.as_ptr().cast::<u8>(), 6),
                 &[0x00, 0xff, 0xff, 0x00, 0x00, 0xff]
             );
         }
@@ -4166,9 +4165,9 @@ mod tests {
             Width: 3,
             Height: 1,
         };
-        let mut rgba: [Float; 4] = [0.0, 1.0, 2.0, 0.5];
-        let mut gray16: [I16; 4] = [-1, 0, 8192, 1234];
-        let mut gray32: [I32; 4] = [-1, 0, 16_777_216, 1234];
+        let mut rgba: [f32; 4] = [0.0, 1.0, 2.0, 0.5];
+        let mut gray16: [i16; 4] = [-1, 0, 8192, 1234];
+        let mut gray32: [i32; 4] = [-1, 0, 16_777_216, 1234];
 
         unsafe {
             assert_eq!(
@@ -4181,7 +4180,7 @@ mod tests {
                 WMP_errSuccess
             );
             assert_eq!(
-                std::slice::from_raw_parts(rgba.as_ptr().cast::<U8>(), 4),
+                std::slice::from_raw_parts(rgba.as_ptr().cast::<u8>(), 4),
                 &[0x00, 0xff, 0xff, 0x80]
             );
 
@@ -4195,7 +4194,7 @@ mod tests {
                 WMP_errSuccess
             );
             assert_eq!(
-                std::slice::from_raw_parts(gray16.as_ptr().cast::<U8>(), 3),
+                std::slice::from_raw_parts(gray16.as_ptr().cast::<u8>(), 3),
                 &[0x00, 0x00, 0xff]
             );
 
@@ -4209,7 +4208,7 @@ mod tests {
                 WMP_errSuccess
             );
             assert_eq!(
-                std::slice::from_raw_parts(gray32.as_ptr().cast::<U8>(), 3),
+                std::slice::from_raw_parts(gray32.as_ptr().cast::<u8>(), 3),
                 &[0x00, 0x00, 0xff]
             );
         }
@@ -4223,12 +4222,12 @@ mod tests {
             Width: 2,
             Height: 1,
         };
-        let mut rgb48: [I16; 8] = [-1, 0, 8192, 8192, 16384, 4096, 1234, 5678];
-        let mut rgb64: [I16; 8] = [-1, 0, 8192, 30000, 8192, 16384, 4096, -30000];
-        let mut rgb96: [I32; 8] = [
+        let mut rgb48: [i16; 8] = [-1, 0, 8192, 8192, 16384, 4096, 1234, 5678];
+        let mut rgb64: [i16; 8] = [-1, 0, 8192, 30000, 8192, 16384, 4096, -30000];
+        let mut rgb96: [i32; 8] = [
             -1, 0, 16_777_216, 16_777_216, 33_554_432, 8_388_608, 1234, 5678,
         ];
-        let mut rgb128: [I32; 8] = [
+        let mut rgb128: [i32; 8] = [
             -1,
             0,
             16_777_216,
@@ -4245,7 +4244,7 @@ mod tests {
                 WMP_errSuccess
             );
             assert_eq!(
-                std::slice::from_raw_parts(rgb48.as_ptr().cast::<U8>(), 6),
+                std::slice::from_raw_parts(rgb48.as_ptr().cast::<u8>(), 6),
                 &[0x00, 0x00, 0xff, 0xff, 0xff, 0xbc]
             );
 
@@ -4254,7 +4253,7 @@ mod tests {
                 WMP_errSuccess
             );
             assert_eq!(
-                std::slice::from_raw_parts(rgb64.as_ptr().cast::<U8>(), 6),
+                std::slice::from_raw_parts(rgb64.as_ptr().cast::<u8>(), 6),
                 &[0x00, 0x00, 0xff, 0xff, 0xff, 0xbc]
             );
 
@@ -4263,7 +4262,7 @@ mod tests {
                 WMP_errSuccess
             );
             assert_eq!(
-                std::slice::from_raw_parts(rgb96.as_ptr().cast::<U8>(), 6),
+                std::slice::from_raw_parts(rgb96.as_ptr().cast::<u8>(), 6),
                 &[0x00, 0x00, 0xff, 0xff, 0xff, 0xbc]
             );
 
@@ -4272,7 +4271,7 @@ mod tests {
                 WMP_errSuccess
             );
             assert_eq!(
-                std::slice::from_raw_parts(rgb128.as_ptr().cast::<U8>(), 6),
+                std::slice::from_raw_parts(rgb128.as_ptr().cast::<u8>(), 6),
                 &[0x00, 0x00, 0xff, 0xff, 0xff, 0xbc]
             );
         }
@@ -4286,8 +4285,8 @@ mod tests {
             Width: 1,
             Height: 1,
         };
-        let mut rgba64: [I16; 4] = [-1, 0, 8192, 4096];
-        let mut rgba128: [I32; 4] = [-1, 0, 16_777_216, 8_388_608];
+        let mut rgba64: [i16; 4] = [-1, 0, 8192, 4096];
+        let mut rgba128: [i32; 4] = [-1, 0, 16_777_216, 8_388_608];
 
         unsafe {
             assert_eq!(
@@ -4295,7 +4294,7 @@ mod tests {
                 WMP_errSuccess
             );
             assert_eq!(
-                std::slice::from_raw_parts(rgba64.as_ptr().cast::<U8>(), 4),
+                std::slice::from_raw_parts(rgba64.as_ptr().cast::<u8>(), 4),
                 &[0x00, 0x00, 0xff, 0x80]
             );
 
@@ -4304,7 +4303,7 @@ mod tests {
                 WMP_errSuccess
             );
             assert_eq!(
-                std::slice::from_raw_parts(rgba128.as_ptr().cast::<U8>(), 4),
+                std::slice::from_raw_parts(rgba128.as_ptr().cast::<u8>(), 4),
                 &[0x00, 0x00, 0xff, 0x80]
             );
         }
@@ -4330,12 +4329,12 @@ mod tests {
             Width: 1,
             Height: 1,
         };
-        let mut gray: [U16; 4] = [0xbc00, 0x0000, 0x3c00, 0x3800];
-        let mut rgb48: [U16; 8] = [0x0000, 0x3c00, 0x3800, 0xbc00, 0x0000, 0x3c00, 91, 92];
-        let mut rgb64: [U16; 8] = [
+        let mut gray: [u16; 4] = [0xbc00, 0x0000, 0x3c00, 0x3800];
+        let mut rgb48: [u16; 8] = [0x0000, 0x3c00, 0x3800, 0xbc00, 0x0000, 0x3c00, 91, 92];
+        let mut rgb64: [u16; 8] = [
             0x0000, 0x3c00, 0x3800, 0x7bff, 0xbc00, 0x0000, 0x3c00, 0x7bff,
         ];
-        let mut rgba: [U16; 4] = [0xbc00, 0x0000, 0x3c00, 0x3800];
+        let mut rgba: [u16; 4] = [0xbc00, 0x0000, 0x3c00, 0x3800];
 
         unsafe {
             assert_eq!(
@@ -4348,7 +4347,7 @@ mod tests {
                 WMP_errSuccess
             );
             assert_eq!(
-                std::slice::from_raw_parts(gray.as_ptr().cast::<U8>(), 3),
+                std::slice::from_raw_parts(gray.as_ptr().cast::<u8>(), 3),
                 &[0x00, 0x00, 0xff]
             );
 
@@ -4362,7 +4361,7 @@ mod tests {
                 WMP_errSuccess
             );
             assert_eq!(
-                std::slice::from_raw_parts(rgb48.as_ptr().cast::<U8>(), 6),
+                std::slice::from_raw_parts(rgb48.as_ptr().cast::<u8>(), 6),
                 &[0x00, 0xff, 0xbc, 0x00, 0x00, 0xff]
             );
 
@@ -4376,7 +4375,7 @@ mod tests {
                 WMP_errSuccess
             );
             assert_eq!(
-                std::slice::from_raw_parts(rgb64.as_ptr().cast::<U8>(), 6),
+                std::slice::from_raw_parts(rgb64.as_ptr().cast::<u8>(), 6),
                 &[0x00, 0xff, 0xbc, 0x00, 0x00, 0xff]
             );
 
@@ -4390,7 +4389,7 @@ mod tests {
                 WMP_errSuccess
             );
             assert_eq!(
-                std::slice::from_raw_parts(rgba.as_ptr().cast::<U8>(), 4),
+                std::slice::from_raw_parts(rgba.as_ptr().cast::<u8>(), 4),
                 &[0x00, 0x00, 0xff, 0x80]
             );
         }
@@ -4424,7 +4423,7 @@ mod tests {
                 WMP_errSuccess
             );
             assert_eq!(
-                std::slice::from_raw_parts(packed.as_ptr().cast::<U8>(), 3),
+                std::slice::from_raw_parts(packed.as_ptr().cast::<u8>(), 3),
                 &[0xff, 0x80, 0x01]
             );
 
@@ -4448,43 +4447,34 @@ mod tests {
             Copy: None,
             Convert: Some(pk_format_converter_convert),
             Release: None,
-            pDecoder: std::ptr::null_mut(),
+            pDecoder: None,
             enPixelFormat: GUID_PKPixelFormatDontCare,
         };
-        let mut bmp = [
-            b'.' as libc::c_char,
-            b'b' as libc::c_char,
-            b'm' as libc::c_char,
-            b'p' as libc::c_char,
-            0,
-        ];
-        let mut tif = [
-            b'.' as libc::c_char,
-            b't' as libc::c_char,
-            b'i' as libc::c_char,
-            b'f' as libc::c_char,
-            0,
-        ];
+        let bmp = b".bmp\0";
+        let tif = b".tif\0";
 
         unsafe {
             assert_eq!(
                 pk_format_converter_initialize_convert(
                     &mut converter,
                     GUID_PKPixelFormat24bppRGB,
-                    bmp.as_mut_ptr(),
+                    bmp.as_ptr(),
                     GUID_PKPixelFormat24bppRGB,
                 ),
                 WMP_errSuccess
             );
             assert_eq!(converter.Convert.unwrap() as usize, rgb24_bgr24 as usize);
-            assert!(is_equal_guid(&converter.enPixelFormat, &GUID_PKPixelFormat24bppRGB) != 0);
+            assert!(is_equal_guid(
+                &converter.enPixelFormat,
+                &GUID_PKPixelFormat24bppRGB
+            ));
 
             converter.Convert = Some(pk_format_converter_convert);
             assert_eq!(
                 pk_format_converter_initialize_convert(
                     &mut converter,
                     GUID_PKPixelFormat32bppRGBA,
-                    tif.as_mut_ptr(),
+                    tif.as_ptr(),
                     GUID_PKPixelFormat32bppBGRA,
                 ),
                 WMP_errSuccess
@@ -4493,7 +4483,10 @@ mod tests {
                 converter.Convert.unwrap() as usize,
                 pk_format_converter_convert as usize
             );
-            assert!(is_equal_guid(&converter.enPixelFormat, &GUID_PKPixelFormat32bppBGRA) != 0);
+            assert!(is_equal_guid(
+                &converter.enPixelFormat,
+                &GUID_PKPixelFormat32bppBGRA
+            ));
         }
     }
 
@@ -4509,7 +4502,7 @@ mod tests {
             Copy: None,
             Convert: Some(pk_format_converter_convert),
             Release: None,
-            pDecoder: std::ptr::null_mut(),
+            pDecoder: None,
             enPixelFormat: GUID_PKPixelFormatDontCare,
         };
 
@@ -4518,7 +4511,7 @@ mod tests {
                 pk_format_converter_initialize_convert(
                     &mut converter,
                     GUID_PKPixelFormat128bppRGBFloat,
-                    std::ptr::null_mut(),
+                    std::ptr::null(),
                     GUID_PKPixelFormat128bppRGBAFloat,
                 ),
                 WMP_errSuccess
@@ -4532,7 +4525,7 @@ mod tests {
                 pk_format_converter_initialize_convert(
                     &mut converter,
                     GUID_PKPixelFormat8bppGray,
-                    std::ptr::null_mut(),
+                    std::ptr::null(),
                     GUID_PKPixelFormat16bppRGB555,
                 ),
                 WMP_errUnsupportedFormat
@@ -4545,9 +4538,10 @@ mod tests {
         let mut decoder = tagPKImageDecode {
             Initialize: None,
             GetPixelFormat: Some(|_pID, pPF| {
-                unsafe {
-                    *pPF = GUID_PKPixelFormat24bppRGB;
-                }
+                let Some(pixel_format) = pPF else {
+                    return WMP_errInvalidParameter;
+                };
+                *pixel_format = GUID_PKPixelFormat24bppRGB;
                 WMP_errSuccess
             }),
             GetSize: None,
@@ -4559,8 +4553,8 @@ mod tests {
             GetFrameCount: None,
             SelectFrame: None,
             Release: None,
-            pStream: std::ptr::null_mut(),
-            fStreamOwner: 0,
+            pStream: None,
+            fStreamOwner: false,
             offStart: 0,
             guidPixFormat: GUID_PKPixelFormatDontCare,
             uWidth: 0,
@@ -4581,7 +4575,7 @@ mod tests {
             Copy: None,
             Convert: Some(pk_format_converter_convert),
             Release: None,
-            pDecoder: std::ptr::null_mut(),
+            pDecoder: None,
             enPixelFormat: GUID_PKPixelFormatDontCare,
         };
 
@@ -4590,12 +4584,15 @@ mod tests {
                 pk_format_converter_initialize(
                     &mut converter,
                     &mut decoder,
-                    std::ptr::null_mut(),
+                    std::ptr::null(),
                     GUID_PKPixelFormat24bppBGR,
                 ),
                 WMP_errSuccess
             );
-            assert_eq!(converter.pDecoder, &mut decoder as *mut tagPKImageDecode);
+            assert_eq!(
+                converter.pDecoder.map(|decoder| decoder.as_ptr()),
+                Some(&mut decoder as *mut tagPKImageDecode)
+            );
             assert_eq!(converter.Convert.unwrap() as usize, rgb24_bgr24 as usize);
         }
     }
@@ -4609,19 +4606,19 @@ mod tests {
                 pk_format_converter_enum_conversions(&GUID_PKPixelFormat24bppRGB, 0, &mut target),
                 WMP_errSuccess
             );
-            assert!(is_equal_guid(target, &GUID_PKPixelFormat24bppBGR) != 0);
+            assert!(is_equal_guid(&*target, &GUID_PKPixelFormat24bppBGR));
 
             assert_eq!(
                 pk_format_converter_enum_conversions(&GUID_PKPixelFormat24bppRGB, 1, &mut target),
                 WMP_errSuccess
             );
-            assert!(is_equal_guid(target, &GUID_PKPixelFormat32bppBGR) != 0);
+            assert!(is_equal_guid(&*target, &GUID_PKPixelFormat32bppBGR));
 
             assert_eq!(
                 pk_format_converter_enum_conversions(&GUID_PKPixelFormat48bppRGB, 99, &mut target),
                 WMP_errIndexNotFound
             );
-            assert!(is_equal_guid(target, &GUID_PKPixelFormatDontCare) != 0);
+            assert!(is_equal_guid(&*target, &GUID_PKPixelFormatDontCare));
         }
     }
 }

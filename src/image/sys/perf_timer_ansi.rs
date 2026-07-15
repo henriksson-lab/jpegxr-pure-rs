@@ -1,182 +1,127 @@
 // Auto-generated scaffold for a faithful JXRLib translation restart.
 // Keep one Rust item per original C item; replace stubs bottom-up.
 
+use std::time::{Duration, Instant};
+
 use crate::image::sys::perf_timer::{
-    CS_RUNNING, CS_STOPPED, NANOSECONDS_PER_SECOND, PERFTIMERRESULTS, PERFTIMERSTATE, PERFTIMERTIME,
+    PerfTimerClockState, PerfTimerResults, PerfTimerState, NANOSECONDS_PER_SECOND,
 };
-use crate::{Bool, FALSE, TRUE};
-
-extern "C" {
-    fn clock() -> libc::clock_t;
-}
-
-const CLOCKS_PER_SEC: libc::clock_t = 1_000_000;
 
 /// Original function: `AccumulateTime` at `original/jxrlib/image/sys/perfTimerANSI.c:44`.
-pub unsafe fn accumulate_time(
-    p_state: *mut PERFTIMERSTATE,
-    pt_accumulator: *mut PERFTIMERTIME,
-) -> Bool {
-    let mut f_result = FALSE;
-    let i_stop_time = clock();
-
-    if i_stop_time == -1 {
-        return f_result;
+pub unsafe fn accumulate_time(state: &mut PerfTimerState, accumulator: &mut Duration) -> bool {
+    let Some(previous_start_time) = state.previous_start_time else {
+        return false;
+    };
+    let interval_time = previous_start_time.elapsed();
+    if interval_time.is_zero() {
+        state.zero_time_intervals += 1;
     }
 
-    let i_interval_time = i_stop_time - (*p_state).iPrevStartTime as libc::clock_t;
-
-    if i_interval_time == 0 {
-        (*p_state).iZeroTimeIntervals += 1;
-    }
-
-    *pt_accumulator += i_interval_time as PERFTIMERTIME;
-    f_result = TRUE;
-
-    f_result
+    *accumulator += interval_time;
+    true
 }
 
 /// Original function: `PerfTimerNew` at `original/jxrlib/image/sys/perfTimerANSI.c:78`.
-pub unsafe fn perf_timer_new(pp_new_perf_timer: *mut *mut PERFTIMERSTATE) -> Bool {
-    let mut f_result = FALSE;
-    let mut p_state: *mut PERFTIMERSTATE = std::ptr::null_mut();
-
-    let ct_result = clock();
-    if ct_result == -1 {
-        return f_result;
-    }
-
-    p_state = libc::malloc(std::mem::size_of::<PERFTIMERSTATE>()) as *mut PERFTIMERSTATE;
-    if p_state.is_null() {
-        return f_result;
-    }
-    std::ptr::write_bytes(
-        p_state.cast::<u8>(),
-        0,
-        std::mem::size_of::<PERFTIMERSTATE>(),
-    );
-    (*p_state).eState = CS_STOPPED;
-    (*p_state).iElapsedTime = 0;
-    (*p_state).iPrevStartTime = 0;
-    (*p_state).iZeroTimeIntervals = 0;
-
-    *pp_new_perf_timer = p_state;
-    f_result = TRUE;
-
-    f_result
+pub unsafe fn perf_timer_new() -> Option<Box<PerfTimerState>> {
+    Some(Box::new(PerfTimerState {
+        state: PerfTimerClockState::Stopped,
+        elapsed_time: Duration::ZERO,
+        previous_start_time: None,
+        zero_time_intervals: 0,
+    }))
 }
 
 /// Original function: `PerfTimerDelete` at `original/jxrlib/image/sys/perfTimerANSI.c:114`.
-pub unsafe fn perf_timer_delete(p_state: *mut PERFTIMERSTATE) {
-    libc::free(p_state.cast::<libc::c_void>());
+pub unsafe fn perf_timer_delete(state: &mut Option<Box<PerfTimerState>>) {
+    *state = None;
 }
 
 /// Original function: `PerfTimerStart` at `original/jxrlib/image/sys/perfTimerANSI.c:121`.
-pub unsafe fn perf_timer_start(p_state: *mut PERFTIMERSTATE) -> Bool {
-    let mut f_result = FALSE;
+pub unsafe fn perf_timer_start<T: AsMut<PerfTimerState>>(state: Option<T>) -> bool {
+    let Some(mut state) = state else {
+        return false;
+    };
+    let state = state.as_mut();
 
-    if p_state.is_null() {
-        return f_result;
+    if state.state != PerfTimerClockState::Stopped {
+        return false;
     }
 
-    if CS_STOPPED != (*p_state).eState {
-        return f_result;
-    }
-
-    let start = clock();
-    (*p_state).iPrevStartTime = start as PERFTIMERTIME;
-
-    if start == -1 {
-        return f_result;
-    }
-
-    (*p_state).eState = CS_RUNNING;
-    f_result = TRUE;
-
-    f_result
+    state.previous_start_time = Some(Instant::now());
+    state.state = PerfTimerClockState::Running;
+    true
 }
 
 /// Original function: `PerfTimerStop` at `original/jxrlib/image/sys/perfTimerANSI.c:157`.
-pub unsafe fn perf_timer_stop(p_state: *mut PERFTIMERSTATE) -> Bool {
-    let mut f_result = FALSE;
+pub unsafe fn perf_timer_stop<T: AsMut<PerfTimerState>>(state: Option<T>) -> bool {
+    let Some(mut state) = state else {
+        return false;
+    };
+    let state = state.as_mut();
 
-    if p_state.is_null() {
-        return f_result;
+    if state.state != PerfTimerClockState::Running {
+        return false;
     }
 
-    if CS_RUNNING != (*p_state).eState {
-        return f_result;
-    }
-
-    f_result = accumulate_time(p_state, std::ptr::addr_of_mut!((*p_state).iElapsedTime));
-    (*p_state).eState = CS_STOPPED;
-    f_result = TRUE;
-
-    f_result
+    let mut elapsed_time = state.elapsed_time;
+    let result = accumulate_time(state, &mut elapsed_time);
+    state.elapsed_time = elapsed_time;
+    state.state = PerfTimerClockState::Stopped;
+    result
 }
 
 /// Original function: `PerfTimerGetResults` at `original/jxrlib/image/sys/perfTimerANSI.c:185`.
-pub unsafe fn perf_timer_get_results(
-    p_state: *mut PERFTIMERSTATE,
-    p_results: *mut PERFTIMERRESULTS,
-) -> Bool {
-    let mut f_result = FALSE;
+pub unsafe fn perf_timer_get_results<T: AsMut<PerfTimerState>>(
+    state: Option<T>,
+) -> Option<PerfTimerResults> {
+    let mut state = state?;
+    let state = state.as_mut();
 
-    if p_state.is_null() {
-        return f_result;
+    if state.state != PerfTimerClockState::Stopped && state.state != PerfTimerClockState::Running {
+        return None;
     }
 
-    if CS_STOPPED != (*p_state).eState && CS_RUNNING != (*p_state).eState {
-        return f_result;
-    }
-
-    let mut i_elapsed_time = (*p_state).iElapsedTime;
-    if CS_RUNNING == (*p_state).eState {
-        f_result = accumulate_time(p_state, std::ptr::addr_of_mut!(i_elapsed_time));
-        if f_result == FALSE {
-            return f_result;
+    let mut i_elapsed_time = state.elapsed_time;
+    if state.state == PerfTimerClockState::Running {
+        if !accumulate_time(state, &mut i_elapsed_time) {
+            return None;
         }
     }
 
-    (*p_results).iElapsedTime = ((i_elapsed_time as libc::c_float)
-        * (NANOSECONDS_PER_SECOND as libc::c_float / CLOCKS_PER_SEC as libc::c_float))
-        as PERFTIMERTIME;
-    (*p_results).iTicksPerSecond = CLOCKS_PER_SEC as PERFTIMERTIME;
-    (*p_results).iZeroTimeIntervals = (*p_state).iZeroTimeIntervals;
-    f_result = TRUE;
-
-    f_result
+    Some(PerfTimerResults {
+        elapsed_time: i_elapsed_time.as_nanos() as u64,
+        ticks_per_second: NANOSECONDS_PER_SECOND,
+        zero_time_intervals: state.zero_time_intervals,
+    })
 }
 
 /// Original function: `PerfTimerCopyStartTime` at `original/jxrlib/image/sys/perfTimerANSI.c:229`.
-pub unsafe fn perf_timer_copy_start_time(
-    p_dest_perf_timer: *mut PERFTIMERSTATE,
-    p_src_perf_timer: *mut PERFTIMERSTATE,
-) -> Bool {
-    let mut f_result = FALSE;
+pub unsafe fn perf_timer_copy_start_time<D: AsMut<PerfTimerState>, S: AsRef<PerfTimerState>>(
+    dest_perf_timer: Option<D>,
+    src_perf_timer: Option<S>,
+) -> bool {
+    let Some(mut dest_perf_timer) = dest_perf_timer else {
+        return false;
+    };
+    let dest_perf_timer = dest_perf_timer.as_mut();
 
-    if p_dest_perf_timer.is_null() {
-        return f_result;
+    let Some(src_perf_timer) = src_perf_timer else {
+        return false;
+    };
+    let src_perf_timer = src_perf_timer.as_ref();
+
+    if dest_perf_timer.state != PerfTimerClockState::Running {
+        return false;
     }
 
-    if p_src_perf_timer.is_null() {
-        return f_result;
+    if src_perf_timer.state != PerfTimerClockState::Running {
+        return false;
     }
 
-    if CS_RUNNING != (*p_dest_perf_timer).eState {
-        return f_result;
+    if !dest_perf_timer.elapsed_time.is_zero() {
+        return false;
     }
 
-    if CS_RUNNING != (*p_src_perf_timer).eState {
-        return f_result;
-    }
-
-    if 0 != (*p_dest_perf_timer).iElapsedTime {
-        return f_result;
-    }
-
-    (*p_dest_perf_timer).iPrevStartTime = (*p_src_perf_timer).iPrevStartTime;
-    f_result = TRUE;
-
-    f_result
+    dest_perf_timer.previous_start_time = src_perf_timer.previous_start_time;
+    true
 }

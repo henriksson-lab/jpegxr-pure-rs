@@ -1,123 +1,153 @@
 // Auto-generated scaffold for a faithful JXRLib translation restart.
 // Keep one Rust item per original C item; replace stubs bottom-up.
 
-use crate::image::sys::adapthuff::{allocate, clean, ENCODER};
+use std::ptr::NonNull;
+
+use crate::image::sys::adapthuff::{allocate, clean, CodingMode};
 use crate::image::sys::common::NUMVLCTABLES;
 use crate::image::sys::image::{init_zigzag_scan, reset_coding_context};
 use crate::image::sys::strcodec::{CCodingContext, CWMImageStrCodec};
-use crate::jxrgluelib::jxrglue::{CMYK, NCOMPONENT, Y_ONLY};
-use crate::{CccOpaque, CccTodo, Int, ICERR_ERROR, ICERR_OK};
+use crate::jxrgluelib::jxrglue::ColorFormat;
+use crate::{ICERR_ERROR, ICERR_OK};
 
 use super::segenc::{adapt_highpass_enc, adapt_lowpass_enc};
 
 /// Original function: `AllocateCodingContextEnc` at `original/jxrlib/image/encode/encode.c:48`.
 pub unsafe fn allocate_coding_context_enc(
     p_sc: *mut CWMImageStrCodec,
-    i_num_contexts: Int,
-    mut i_trim_flex_bits: Int,
-) -> Int {
-    const A_ALPHABET: [Int; NUMVLCTABLES as usize] = [
+    i_num_contexts: i32,
+    mut i_trim_flex_bits: i32,
+) -> i32 {
+    const A_ALPHABET: [i32; NUMVLCTABLES as usize] = [
         5, 4, 8, 7, 7, 12, 6, 6, 12, 6, 6, 7, 7, 12, 6, 6, 12, 6, 6, 7, 7,
     ];
 
-    if i_trim_flex_bits < 0 {
-        i_trim_flex_bits = 0;
-    } else if i_trim_flex_bits > 15 {
-        i_trim_flex_bits = 15;
-    }
-    (*p_sc).m_param.bTrimFlexbitsFlag = (i_trim_flex_bits > 0) as i32;
+    let Some(sc) = p_sc.as_mut() else {
+        return ICERR_ERROR;
+    };
 
-    if i_num_contexts < 1 || i_num_contexts > crate::image::sys::windowsmediaphoto::MAX_TILES as Int
+    i_trim_flex_bits = i_trim_flex_bits.clamp(0, 15);
+    sc.m_param.bTrimFlexbitsFlag = (i_trim_flex_bits > 0) as i32;
+
+    if i_num_contexts < 1 || i_num_contexts > crate::image::sys::windowsmediaphoto::MAX_TILES as i32
     {
         return ICERR_ERROR;
     }
 
-    if p_sc.is_null() {
+    let context_count = i_num_contexts as usize;
+    let mut contexts = Vec::new();
+    if contexts.try_reserve_exact(context_count).is_err() {
+        sc.cNumCodingContext = 0;
         return ICERR_ERROR;
     }
+    contexts.resize_with(context_count, CCodingContext::default);
+    let mut contexts = contexts.into_boxed_slice();
 
-    (*p_sc).m_pCodingContext =
-        libc::malloc(i_num_contexts as usize * std::mem::size_of::<CCodingContext>())
-            .cast::<CCodingContext>();
-    if (*p_sc).m_pCodingContext.is_null() {
-        (*p_sc).cNumCodingContext = 0;
-        return ICERR_ERROR;
-    }
-    std::ptr::write_bytes((*p_sc).m_pCodingContext, 0, i_num_contexts as usize);
-
-    (*p_sc).cNumCodingContext = i_num_contexts as usize;
-    let i_cbp_size = if (*p_sc).m_param.cfColorFormat == Y_ONLY
-        || (*p_sc).m_param.cfColorFormat == NCOMPONENT
-        || (*p_sc).m_param.cfColorFormat == CMYK
+    sc.m_pCodingContext = NonNull::new(contexts.as_mut_ptr());
+    sc.cNumCodingContext = context_count;
+    sc.pCodingContextMemory = Some(contexts);
+    let i_cbp_size = if sc.m_param.cfColorFormat == ColorFormat::YOnly
+        || sc.m_param.cfColorFormat == ColorFormat::NComponent
+        || sc.m_param.cfColorFormat == ColorFormat::Cmyk
     {
         5
     } else {
         9
     };
 
-    let mut i = 0;
-    while i < i_num_contexts {
-        let p_context = (*p_sc).m_pCodingContext.add(i as usize);
+    let Some(contexts) = sc.pCodingContextMemory.as_mut() else {
+        sc.m_pCodingContext = None;
+        sc.cNumCodingContext = 0;
+        return ICERR_ERROR;
+    };
 
-        (*p_context).m_pAdaptHuffCBPCY = allocate(i_cbp_size, ENCODER);
-        if (*p_context).m_pAdaptHuffCBPCY.is_null() {
-            return ICERR_ERROR;
-        }
-        (*p_context).m_pAdaptHuffCBPCY1 = allocate(5, ENCODER);
-        if (*p_context).m_pAdaptHuffCBPCY1.is_null() {
-            return ICERR_ERROR;
+    let mut allocation_failed = false;
+    'context_loop: for context in contexts.iter_mut() {
+        context.m_pAdaptHuffCBPCYMemory = allocate(i_cbp_size, CodingMode::Encoder);
+        let Some(adapt_huff_cbpcy) = context.m_pAdaptHuffCBPCYMemory.as_mut() else {
+            allocation_failed = true;
+            break 'context_loop;
+        };
+        context.m_pAdaptHuffCBPCY = Some(NonNull::from(adapt_huff_cbpcy.as_mut()));
+
+        context.m_pAdaptHuffCBPCY1Memory = allocate(5, CodingMode::Encoder);
+        let Some(adapt_huff_cbpcy1) = context.m_pAdaptHuffCBPCY1Memory.as_mut() else {
+            allocation_failed = true;
+            break 'context_loop;
+        };
+        context.m_pAdaptHuffCBPCY1 = Some(NonNull::from(adapt_huff_cbpcy1.as_mut()));
+
+        for k in 0..NUMVLCTABLES {
+            context.m_pAHexptMemory[k as usize] =
+                allocate(A_ALPHABET[k as usize], CodingMode::Encoder);
+            let Some(ahexpt) = context.m_pAHexptMemory[k as usize].as_mut() else {
+                allocation_failed = true;
+                break 'context_loop;
+            };
+            context.m_pAHexpt[k as usize] = Some(NonNull::from(ahexpt.as_mut()));
         }
 
-        let mut k = 0;
-        while k < NUMVLCTABLES {
-            (*p_context).m_pAHexpt[k as usize] = allocate(A_ALPHABET[k as usize], ENCODER);
-            if (*p_context).m_pAHexpt[k as usize].is_null() {
-                return ICERR_ERROR;
-            }
-            k += 1;
-        }
-
-        reset_coding_context_enc(p_context);
-        (*p_context).m_iTrimFlexBits = i_trim_flex_bits;
-        i += 1;
+        reset_coding_context_enc(context);
+        context.m_iTrimFlexBits = i_trim_flex_bits;
+    }
+    if allocation_failed {
+        free_coding_context_enc(sc);
+        return ICERR_ERROR;
     }
 
     ICERR_OK
 }
 
 /// Original function: `ResetCodingContextEnc` at `original/jxrlib/image/encode/encode.c:107`.
-pub unsafe fn reset_coding_context_enc(p_context: *mut CCodingContext) {
-    (*(*p_context).m_pAdaptHuffCBPCY).m_bInitialize = 0;
-    (*(*p_context).m_pAdaptHuffCBPCY1).m_bInitialize = 0;
-    let mut k = 0;
-    while k < NUMVLCTABLES {
-        (*(*p_context).m_pAHexpt[k as usize]).m_bInitialize = 0;
-        k += 1;
+pub unsafe fn reset_coding_context_enc(context: &mut CCodingContext) {
+    if let Some(adapt_huff_cbpcy) = context.m_pAdaptHuffCBPCYMemory.as_deref_mut() {
+        adapt_huff_cbpcy.m_bInitialize = 0;
+        context.m_pAdaptHuffCBPCY = Some(NonNull::from(adapt_huff_cbpcy));
+    } else if let Some(mut adapt_huff_cbpcy) = context.m_pAdaptHuffCBPCY {
+        adapt_huff_cbpcy.as_mut().m_bInitialize = 0;
+    } else {
+        return;
     }
 
-    adapt_lowpass_enc(p_context);
-    adapt_highpass_enc(p_context);
+    if let Some(adapt_huff_cbpcy1) = context.m_pAdaptHuffCBPCY1Memory.as_deref_mut() {
+        adapt_huff_cbpcy1.m_bInitialize = 0;
+        context.m_pAdaptHuffCBPCY1 = Some(NonNull::from(adapt_huff_cbpcy1));
+    } else if let Some(mut adapt_huff_cbpcy1) = context.m_pAdaptHuffCBPCY1 {
+        adapt_huff_cbpcy1.as_mut().m_bInitialize = 0;
+    } else {
+        return;
+    }
 
-    init_zigzag_scan(p_context);
-    reset_coding_context(p_context);
+    for k in 0..NUMVLCTABLES {
+        if let Some(ahexpt) = context.m_pAHexptMemory[k as usize].as_deref_mut() {
+            ahexpt.m_bInitialize = 0;
+            context.m_pAHexpt[k as usize] = Some(NonNull::from(ahexpt));
+        } else if let Some(mut ahexpt) = context.m_pAHexpt[k as usize] {
+            ahexpt.as_mut().m_bInitialize = 0;
+        } else {
+            return;
+        }
+    }
+
+    adapt_lowpass_enc(context);
+    adapt_highpass_enc(context);
+
+    init_zigzag_scan(context);
+    reset_coding_context(context);
 }
 
 /// Original function: `FreeCodingContextEnc` at `original/jxrlib/image/encode/encode.c:129`.
-pub unsafe fn free_coding_context_enc(p_sc: *mut CWMImageStrCodec) {
-    let i_contexts = (*p_sc).cNumCodingContext as Int;
-    if i_contexts > 0 && !(*p_sc).m_pCodingContext.is_null() {
-        let mut i = 0;
-        while i < i_contexts {
-            let p_context = (*p_sc).m_pCodingContext.add(i as usize);
-            clean((*p_context).m_pAdaptHuffCBPCY);
-            clean((*p_context).m_pAdaptHuffCBPCY1);
-            let mut k = 0;
-            while k < NUMVLCTABLES {
-                clean((*p_context).m_pAHexpt[k as usize]);
-                k += 1;
+pub unsafe fn free_coding_context_enc(sc: &mut CWMImageStrCodec) {
+    if let Some(contexts) = sc.pCodingContextMemory.as_mut() {
+        for context in contexts.iter_mut().take(sc.cNumCodingContext) {
+            clean(&mut context.m_pAdaptHuffCBPCYMemory);
+            clean(&mut context.m_pAdaptHuffCBPCY1Memory);
+            for k in 0..NUMVLCTABLES {
+                clean(&mut context.m_pAHexptMemory[k as usize]);
             }
-            i += 1;
         }
-        libc::free((*p_sc).m_pCodingContext.cast::<libc::c_void>());
     }
+    sc.pCodingContextMemory = None;
+    sc.m_pCodingContext = None;
+    sc.cNumCodingContext = 0;
 }

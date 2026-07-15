@@ -1,68 +1,179 @@
 // Auto-generated scaffold for a faithful JXRLib translation restart.
 // Keep one Rust item per original C item; replace stubs bottom-up.
 
-use crate::jxrgluelib::jxrglue::COLORFORMAT;
-use crate::{Bool, CccOpaque, CccTodo, ERR, I8, U32, U8};
+use crate::jxrgluelib::jxrglue::{BitDepth, ColorFormat};
+use std::ops::{BitAnd, BitXor, BitXorAssign, Shr, Sub};
+use std::ptr::NonNull;
 
-pub type ORIENTATION = libc::c_int;
-pub type BITDEPTH = libc::c_int;
-pub type BITSTREAMFORMAT = libc::c_int;
-pub type SUBBAND = libc::c_int;
+#[repr(i32)]
+#[derive(Debug, Copy, Clone, Default, Eq, PartialEq, Ord, PartialOrd)]
+pub enum BitDepthLayout {
+    #[default]
+    Short = 0,
+    Long = 1,
+    Max = 2,
+}
 
-pub const BD_SHORT: BITDEPTH = 0;
-pub const BD_LONG: BITDEPTH = 1;
-pub const BD_MAX: BITDEPTH = 2;
+#[repr(i32)]
+#[derive(Debug, Copy, Clone, Default, Eq, PartialEq, Ord, PartialOrd)]
+pub enum Orientation {
+    #[default]
+    None = 0,
+    FlipV = 1,
+    FlipH = 2,
+    FlipVH = 3,
+    RotateCw = 4,
+    RotateCwFlipV = 5,
+    RotateCwFlipH = 6,
+    RotateCwFlipVH = 7,
+    Max = 8,
+}
 
-pub const O_NONE: ORIENTATION = 0;
-pub const O_FLIPV: ORIENTATION = 1;
-pub const O_FLIPH: ORIENTATION = 2;
-pub const O_FLIPVH: ORIENTATION = 3;
-pub const O_RCW: ORIENTATION = 4;
-pub const O_RCW_FLIPV: ORIENTATION = 5;
-pub const O_RCW_FLIPH: ORIENTATION = 6;
-pub const O_RCW_FLIPVH: ORIENTATION = 7;
-pub const O_MAX: ORIENTATION = 8;
+#[repr(i32)]
+#[derive(Debug, Copy, Clone, Default, Eq, PartialEq)]
+pub enum BitstreamFormat {
+    #[default]
+    Spatial = 0,
+    Frequency = 1,
+}
 
-pub const SPATIAL: BITSTREAMFORMAT = 0;
-pub const FREQUENCY: BITSTREAMFORMAT = 1;
+#[repr(i32)]
+#[derive(Debug, Copy, Clone, Eq, PartialEq)]
+pub enum Overlap {
+    None = 0,
+    One = 1,
+    Two = 2,
+    Max = 3,
+}
 
-pub type OVERLAP = libc::c_int;
-pub const OL_NONE: OVERLAP = 0;
-pub const OL_ONE: OVERLAP = 1;
-pub const OL_TWO: OVERLAP = 2;
-pub const OL_MAX: OVERLAP = 3;
+#[repr(i32)]
+#[derive(Debug, Copy, Clone, Default, Eq, PartialEq, Ord, PartialOrd)]
+pub enum Subband {
+    #[default]
+    All = 0,
+    NoFlexbits = 1,
+    NoHighpass = 2,
+    DcOnly = 3,
+    Isolated = 4,
+    Max = 5,
+}
 
-pub const SB_ALL: SUBBAND = 0;
-pub const SB_NO_FLEXBITS: SUBBAND = 1;
-pub const SB_NO_HIGHPASS: SUBBAND = 2;
-pub const SB_DC_ONLY: SUBBAND = 3;
-pub const SB_ISOLATED: SUBBAND = 4;
-pub const SB_MAX: SUBBAND = 5;
+#[repr(u8)]
+#[derive(Debug, Copy, Clone, Eq, PartialEq)]
+pub enum AlphaMode {
+    None = 0,
+    Interleaved = 1,
+    Planar = 2,
+    Only = 3,
+}
 
-pub const LOG_MAX_TILES: U32 = 12;
-pub const MAX_TILES: U32 = 1 << LOG_MAX_TILES;
+impl AlphaMode {
+    pub fn from_u8(value: u8) -> Option<Self> {
+        match value {
+            0 => Some(Self::None),
+            1 => Some(Self::Interleaved),
+            2 => Some(Self::Planar),
+            3 => Some(Self::Only),
+            _ => None,
+        }
+    }
 
-pub type WMPStreamCloseFn = unsafe fn(*mut *mut WMPStream) -> ERR;
-pub type WMPStreamEosFn = unsafe fn(*mut WMPStream) -> Bool;
-pub type WMPStreamReadFn = unsafe fn(*mut WMPStream, *mut libc::c_void, usize) -> ERR;
-pub type WMPStreamWriteFn = unsafe fn(*mut WMPStream, *const libc::c_void, usize) -> ERR;
-pub type WMPStreamSetPosFn = unsafe fn(*mut WMPStream, usize) -> ERR;
-pub type WMPStreamGetPosFn = unsafe fn(*mut WMPStream, *mut usize) -> ERR;
+    pub fn is_any(self) -> bool {
+        self != Self::None
+    }
+}
 
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub union WMPStreamState {
+impl Sub<i32> for Orientation {
+    type Output = Self;
+
+    fn sub(self, rhs: i32) -> Self::Output {
+        match self as i32 - rhs {
+            0 => Self::None,
+            1 => Self::FlipV,
+            2 => Self::FlipH,
+            3 => Self::FlipVH,
+            4 => Self::RotateCw,
+            5 => Self::RotateCwFlipV,
+            6 => Self::RotateCwFlipH,
+            7 => Self::RotateCwFlipVH,
+            _ => Self::Max,
+        }
+    }
+}
+
+impl BitXorAssign for Orientation {
+    fn bitxor_assign(&mut self, rhs: Self) {
+        *self = match *self as i32 ^ rhs as i32 {
+            0 => Self::None,
+            1 => Self::FlipV,
+            2 => Self::FlipH,
+            3 => Self::FlipVH,
+            4 => Self::RotateCw,
+            5 => Self::RotateCwFlipV,
+            6 => Self::RotateCwFlipH,
+            7 => Self::RotateCwFlipVH,
+            _ => Self::Max,
+        };
+    }
+}
+
+impl BitXor<i32> for Orientation {
+    type Output = Self;
+
+    fn bitxor(self, rhs: i32) -> Self::Output {
+        match self as i32 ^ rhs {
+            0 => Self::None,
+            1 => Self::FlipV,
+            2 => Self::FlipH,
+            3 => Self::FlipVH,
+            4 => Self::RotateCw,
+            5 => Self::RotateCwFlipV,
+            6 => Self::RotateCwFlipH,
+            7 => Self::RotateCwFlipVH,
+            _ => Self::Max,
+        }
+    }
+}
+
+impl BitAnd<i32> for Orientation {
+    type Output = i32;
+
+    fn bitand(self, rhs: i32) -> Self::Output {
+        self as i32 & rhs
+    }
+}
+
+impl Shr<i32> for Orientation {
+    type Output = i32;
+
+    fn shr(self, rhs: i32) -> Self::Output {
+        (self as i32) >> rhs
+    }
+}
+
+pub const LOG_MAX_TILES: u32 = 12;
+pub const MAX_TILES: u32 = 1 << LOG_MAX_TILES;
+
+pub type WMPStreamCloseFn = unsafe fn(&mut *mut WMPStream) -> i32;
+pub type WMPStreamEosFn = unsafe fn(&WMPStream) -> i32;
+pub type WMPStreamReadFn = unsafe fn(&mut WMPStream, &mut [u8]) -> i32;
+pub type WMPStreamWriteFn = unsafe fn(&mut WMPStream, &[u8]) -> i32;
+pub type WMPStreamSetPosFn = unsafe fn(&mut WMPStream, usize) -> i32;
+pub type WMPStreamGetPosFn = unsafe fn(&mut WMPStream, &mut usize) -> i32;
+
+#[derive(Debug, Default)]
+pub struct WMPStreamState {
     pub file: tagFile,
     pub buf: tagBuf,
-    pub pvObj: *mut libc::c_void,
+    pub pv_obj: Option<NonNull<u8>>,
 }
 
 /// Original struct: `WMPStream` at `original/jxrlib/image/sys/windowsmediaphoto.h:282`.
 #[repr(C)]
-#[derive(Copy, Clone)]
+#[derive(Default)]
 pub struct WMPStream {
     pub state: WMPStreamState,
-    pub fMem: Bool,
+    pub fMem: i32,
     pub Close: Option<WMPStreamCloseFn>,
     pub EOS: Option<WMPStreamEosFn>,
     pub Read: Option<WMPStreamReadFn>,
@@ -72,17 +183,17 @@ pub struct WMPStream {
 }
 
 /// Original struct: `tagFile` at `original/jxrlib/image/sys/windowsmediaphoto.h:286`.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
+#[derive(Debug, Default)]
 pub struct tagFile {
-    pub pFile: *mut libc::FILE,
+    pub file: Option<std::fs::File>,
+    pub eos: i32,
 }
 
 /// Original struct: `tagBuf` at `original/jxrlib/image/sys/windowsmediaphoto.h:291`.
 #[repr(C)]
-#[derive(Debug, Copy, Clone)]
+#[derive(Debug, Copy, Clone, Default)]
 pub struct tagBuf {
-    pub pbBuf: *mut U8,
+    pub pbBuf: Option<NonNull<u8>>,
     pub cbBuf: usize,
     pub cbCur: usize,
     pub cbBufCount: usize,
@@ -94,61 +205,61 @@ pub struct tagBuf {
 pub struct tagCWMImageInfo {
     pub cWidth: usize,
     pub cHeight: usize,
-    pub cfColorFormat: libc::c_int,
-    pub bdBitDepth: libc::c_int,
+    pub cfColorFormat: ColorFormat,
+    pub bdBitDepth: BitDepth,
     pub cBitsPerUnit: usize,
     pub cLeadingPadding: usize,
-    pub bRGB: Bool,
-    pub cChromaCenteringX: U8,
-    pub cChromaCenteringY: U8,
+    pub bRGB: i32,
+    pub cChromaCenteringX: u8,
+    pub cChromaCenteringY: u8,
     pub cROILeftX: usize,
     pub cROIWidth: usize,
     pub cROITopY: usize,
     pub cROIHeight: usize,
-    pub bSkipFlexbits: Bool,
+    pub bSkipFlexbits: i32,
     pub cThumbnailWidth: usize,
     pub cThumbnailHeight: usize,
-    pub oOrientation: ORIENTATION,
-    pub cPostProcStrength: U8,
-    pub fPaddedUserBuffer: Bool,
+    pub oOrientation: Orientation,
+    pub cPostProcStrength: u8,
+    pub fPaddedUserBuffer: i32,
 }
 
 /// Original struct: `tagCWMIStrCodecParam` at `original/jxrlib/image/sys/windowsmediaphoto.h:358`.
 #[derive(Debug, Clone, Copy)]
 pub struct tagCWMIStrCodecParam {
-    pub bVerbose: Bool,
-    pub uiDefaultQPIndex: U8,
-    pub uiDefaultQPIndexYLP: U8,
-    pub uiDefaultQPIndexYHP: U8,
-    pub uiDefaultQPIndexU: U8,
-    pub uiDefaultQPIndexULP: U8,
-    pub uiDefaultQPIndexUHP: U8,
-    pub uiDefaultQPIndexV: U8,
-    pub uiDefaultQPIndexVLP: U8,
-    pub uiDefaultQPIndexVHP: U8,
-    pub uiDefaultQPIndexAlpha: U8,
-    pub cfColorFormat: COLORFORMAT,
-    pub bdBitDepth: BITDEPTH,
-    pub olOverlap: OVERLAP,
-    pub bfBitstreamFormat: BITSTREAMFORMAT,
+    pub bVerbose: i32,
+    pub uiDefaultQPIndex: u8,
+    pub uiDefaultQPIndexYLP: u8,
+    pub uiDefaultQPIndexYHP: u8,
+    pub uiDefaultQPIndexU: u8,
+    pub uiDefaultQPIndexULP: u8,
+    pub uiDefaultQPIndexUHP: u8,
+    pub uiDefaultQPIndexV: u8,
+    pub uiDefaultQPIndexVLP: u8,
+    pub uiDefaultQPIndexVHP: u8,
+    pub uiDefaultQPIndexAlpha: u8,
+    pub cfColorFormat: ColorFormat,
+    pub bdBitDepth: BitDepthLayout,
+    pub olOverlap: Overlap,
+    pub bfBitstreamFormat: BitstreamFormat,
     pub cChannel: usize,
-    pub uAlphaMode: U8,
-    pub sbSubband: SUBBAND,
-    pub uiTrimFlexBits: U8,
-    pub pWStream: *mut WMPStream,
+    pub uAlphaMode: u8,
+    pub sbSubband: Subband,
+    pub uiTrimFlexBits: u8,
+    pub pWStream: Option<NonNull<WMPStream>>,
     pub cbStream: usize,
-    pub cNumOfSliceMinus1V: U32,
-    pub uiTileX: [U32; MAX_TILES as usize],
-    pub cNumOfSliceMinus1H: U32,
-    pub uiTileY: [U32; MAX_TILES as usize],
-    pub nLenMantissaOrShift: U8,
-    pub nExpBias: I8,
-    pub bBlackWhite: Bool,
-    pub bUseHardTileBoundaries: Bool,
-    pub bProgressiveMode: Bool,
-    pub bYUVData: Bool,
-    pub bUnscaledArith: Bool,
-    pub fMeasurePerf: Bool,
+    pub cNumOfSliceMinus1V: u32,
+    pub uiTileX: [u32; MAX_TILES as usize],
+    pub cNumOfSliceMinus1H: u32,
+    pub uiTileY: [u32; MAX_TILES as usize],
+    pub nLenMantissaOrShift: u8,
+    pub nExpBias: i8,
+    pub bBlackWhite: i32,
+    pub bUseHardTileBoundaries: i32,
+    pub bProgressiveMode: i32,
+    pub bYUVData: i32,
+    pub bUnscaledArith: i32,
+    pub fMeasurePerf: i32,
 }
 
 impl Default for tagCWMIStrCodecParam {
@@ -165,15 +276,15 @@ impl Default for tagCWMIStrCodecParam {
             uiDefaultQPIndexVLP: 0,
             uiDefaultQPIndexVHP: 0,
             uiDefaultQPIndexAlpha: 0,
-            cfColorFormat: 0,
-            bdBitDepth: 0,
-            olOverlap: 0,
-            bfBitstreamFormat: 0,
+            cfColorFormat: ColorFormat::YOnly,
+            bdBitDepth: BitDepthLayout::Short,
+            olOverlap: Overlap::None,
+            bfBitstreamFormat: BitstreamFormat::Spatial,
             cChannel: 0,
             uAlphaMode: 0,
-            sbSubband: 0,
+            sbSubband: Subband::All,
             uiTrimFlexBits: 0,
-            pWStream: std::ptr::null_mut(),
+            pWStream: None,
             cbStream: 0,
             cNumOfSliceMinus1V: 0,
             uiTileX: [0; MAX_TILES as usize],
@@ -194,7 +305,7 @@ impl Default for tagCWMIStrCodecParam {
 /// Original struct: `tagCWMImageBufferInfo` at `original/jxrlib/image/sys/windowsmediaphoto.h:409`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct tagCWMImageBufferInfo {
-    pub pv: *mut libc::c_void,
+    pub pv: Option<NonNull<u8>>,
     pub cLine: usize,
     pub cbStride: usize,
 }
@@ -206,25 +317,43 @@ pub struct tagCWMTranscodingParam {
     pub cWidth: usize,
     pub cTopY: usize,
     pub cHeight: usize,
-    pub bfBitstreamFormat: BITSTREAMFORMAT,
-    pub uAlphaMode: U8,
-    pub sbSubband: SUBBAND,
-    pub oOrientation: ORIENTATION,
-    pub bIgnoreOverlap: Bool,
+    pub bfBitstreamFormat: BitstreamFormat,
+    pub uAlphaMode: u8,
+    pub sbSubband: Subband,
+    pub oOrientation: Orientation,
+    pub bIgnoreOverlap: i32,
 }
 
 /// Original struct: `tagCWMDetilingParam` at `original/jxrlib/image/sys/windowsmediaphoto.h:492`.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct tagCWMDetilingParam {
-    pub cWidth: CccOpaque,
-    pub cHeight: CccOpaque,
-    pub cChannel: CccOpaque,
-    pub olOverlap: CccOpaque,
-    pub bdBitdepth: CccOpaque,
-    pub cNumOfSliceMinus1V: CccOpaque,
-    pub uiTileX: CccOpaque,
-    pub cNumOfSliceMinus1H: CccOpaque,
-    pub uiTileY: CccOpaque,
-    pub pImage: CccOpaque,
-    pub cbStride: CccOpaque,
+    pub cWidth: usize,
+    pub cHeight: usize,
+    pub cChannel: usize,
+    pub olOverlap: Overlap,
+    pub bdBitdepth: BitDepthLayout,
+    pub cNumOfSliceMinus1V: u32,
+    pub uiTileX: [u32; MAX_TILES as usize],
+    pub cNumOfSliceMinus1H: u32,
+    pub uiTileY: [u32; MAX_TILES as usize],
+    pub pImage: Option<NonNull<u8>>,
+    pub cbStride: usize,
+}
+
+impl Default for tagCWMDetilingParam {
+    fn default() -> Self {
+        Self {
+            cWidth: 0,
+            cHeight: 0,
+            cChannel: 0,
+            olOverlap: Overlap::None,
+            bdBitdepth: BitDepthLayout::Short,
+            cNumOfSliceMinus1V: 0,
+            uiTileX: [0; MAX_TILES as usize],
+            cNumOfSliceMinus1H: 0,
+            uiTileY: [0; MAX_TILES as usize],
+            pImage: None,
+            cbStride: 0,
+        }
+    }
 }

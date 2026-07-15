@@ -1,12 +1,11 @@
 use jpegxr_translated::common::include::guiddef::is_equal_guid;
 use jpegxr_translated::jxrgluelib::jxrglue::{
     pixel_format_lookup, pk_codec_factory_create_decoder_from_file, tagPKImageDecode,
-    tagPKPixelInfo, tagPKRect, GUID_PKPixelFormatDontCare, LOOKUP_FORWARD,
+    tagPKPixelInfo, tagPKRect, BitDepth, ColorFormat, GUID_PKPixelFormatDontCare, PixelFormatFlags,
+    PixelFormatInterpretation, LOOKUP_FORWARD,
 };
 use jpegxr_translated::WMP_errSuccess;
-use std::ffi::CString;
 use std::fs;
-use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 
 fn collect_jxr_paths(dir: &Path, paths: &mut Vec<PathBuf>) {
@@ -21,10 +20,9 @@ fn collect_jxr_paths(dir: &Path, paths: &mut Vec<PathBuf>) {
 }
 
 unsafe fn decode_one(path: &Path) -> usize {
-    let c_path = CString::new(path.to_string_lossy().as_bytes()).unwrap();
     let mut decoder: *mut tagPKImageDecode = std::ptr::null_mut();
     assert_eq!(
-        pk_codec_factory_create_decoder_from_file(c_path.as_ptr(), &mut decoder),
+        pk_codec_factory_create_decoder_from_file(Some(path), &mut decoder),
         WMP_errSuccess
     );
     assert!(!decoder.is_null());
@@ -32,24 +30,24 @@ unsafe fn decode_one(path: &Path) -> usize {
     let mut width = 0;
     let mut height = 0;
     assert_eq!(
-        ((*decoder).GetSize.unwrap_unchecked())(&mut *decoder, &mut width, &mut height),
+        ((*decoder).GetSize.unwrap())(&mut *decoder, Some(&mut width), Some(&mut height)),
         WMP_errSuccess
     );
     let mut pixel_format = GUID_PKPixelFormatDontCare;
     assert_eq!(
-        ((*decoder).GetPixelFormat.unwrap_unchecked())(&mut *decoder, &mut pixel_format),
+        ((*decoder).GetPixelFormat.unwrap())(&mut *decoder, Some(&mut pixel_format)),
         WMP_errSuccess
     );
-    assert_eq!(is_equal_guid(&pixel_format, &GUID_PKPixelFormatDontCare), 0);
+    assert!(!is_equal_guid(&pixel_format, &GUID_PKPixelFormatDontCare));
 
     let mut pixel_info = tagPKPixelInfo {
-        pGUIDPixFmt: &pixel_format,
+        pGUIDPixFmt: Some(pixel_format),
         cChannel: 0,
-        cfColorFormat: 0,
-        bdBitDepth: 0,
+        cfColorFormat: ColorFormat::YOnly,
+        bdBitDepth: BitDepth::One,
         cbitUnit: 0,
-        grBit: 0,
-        uInterpretation: 0,
+        grBit: PixelFormatFlags::NONE,
+        uInterpretation: PixelFormatInterpretation::WhiteIsZero,
         uSamplePerPixel: 0,
         uBitsPerSample: 0,
         uSampleFormat: 0,
@@ -67,18 +65,10 @@ unsafe fn decode_one(path: &Path) -> usize {
         Height: height,
     };
     assert_eq!(
-        ((*decoder).Copy.unwrap_unchecked())(
-            &mut *decoder,
-            &rect,
-            pixels.as_mut_ptr(),
-            stride as u32,
-        ),
+        ((*decoder).Copy.unwrap())(&mut *decoder, Some(&rect), &mut pixels, stride as u32,),
         WMP_errSuccess
     );
-    assert_eq!(
-        ((*decoder).Release.unwrap_unchecked())(&mut decoder),
-        WMP_errSuccess
-    );
+    assert_eq!(((*decoder).Release.unwrap())(&mut decoder), WMP_errSuccess);
     pixels.len()
 }
 
@@ -94,14 +84,6 @@ fn main() {
     collect_jxr_paths(&root, &mut paths);
     paths.sort();
 
-    let saved_stdout = unsafe {
-        libc::fflush(std::ptr::null_mut());
-        let saved = libc::dup(libc::STDOUT_FILENO);
-        let dev_null = fs::File::options().write(true).open("/dev/null").unwrap();
-        libc::dup2(dev_null.as_raw_fd(), libc::STDOUT_FILENO);
-        saved
-    };
-
     let mut bytes = 0usize;
     for _ in 0..iterations {
         for path in &paths {
@@ -109,11 +91,6 @@ fn main() {
         }
     }
 
-    unsafe {
-        libc::fflush(std::ptr::null_mut());
-        libc::dup2(saved_stdout, libc::STDOUT_FILENO);
-        libc::close(saved_stdout);
-    }
     eprintln!(
         "decoder=translated iterations={} files={} decoded_bytes={}",
         iterations,

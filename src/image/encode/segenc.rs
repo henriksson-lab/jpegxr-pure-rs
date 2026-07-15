@@ -1,19 +1,21 @@
 // Auto-generated scaffold for a faithful JXRLib translation restart.
 // Keep one Rust item per original C item; replace stubs bottom-up.
 
+use std::ptr::NonNull;
+
 use crate::image::encode::str_pred_quant_enc::{pred_cbp_enc, pred_macroblock_enc};
 use crate::image::sys::adapthuff::adapt_discriminant;
-use crate::image::sys::common::{CAdaptiveHuffman, CONTEXTX, CTDC, MAXTOTAL};
+use crate::image::sys::common::{CAdaptiveHuffman, CONTEXTX, CTDC, MAXTOTAL, NUMVLCTABLES};
 use crate::image::sys::image::{gSignificantRunBin, gSignificantRunFixedLength, update_model_mb};
 use crate::image::sys::strcodec::{
     blk_offset, blk_offset_uv, blk_offset_uv_422, dct_index, put_bit16, put_bit16z, put_bit32,
     tagBitIOInfo, write_is, CAdaptiveScan, CCodingContext, CWMImageStrCodec, MAX_CHANNELS,
 };
-use crate::image::sys::windowsmediaphoto::{SB_DC_ONLY, SB_NO_FLEXBITS, SB_NO_HIGHPASS, SPATIAL};
-use crate::jxrgluelib::jxrglue::{CMYK, NCOMPONENT, YUV_420, YUV_422, YUV_444, Y_ONLY};
-use crate::{Bool, Int, PixelI, UInt, FALSE, I32, ICERR_ERROR, ICERR_OK, TRUE, U32, U8};
+use crate::image::sys::windowsmediaphoto::{BitstreamFormat, Subband};
+use crate::jxrgluelib::jxrglue::ColorFormat;
+use crate::{ICERR_ERROR, ICERR_OK};
 
-static G_RES: [Int; 65] = [
+static G_RES: [i32; 65] = [
     65 * 2 + 1,
     63 * 2 + 1,
     61 * 2 + 1,
@@ -83,22 +85,28 @@ static G_RES: [Int; 65] = [
 
 /// Original function: `EncodeSignificantAbsLevel` at `original/jxrlib/image/encode/segenc.c:55`.
 pub unsafe fn encode_significant_abs_level(
-    mut iAbsLevel: UInt,
+    mut iAbsLevel: u32,
     pAHexpt: *mut CAdaptiveHuffman,
     pOut: *mut tagBitIOInfo,
 ) {
-    let iIndex: Int;
-    let iFixed: Int;
-    let aIndex: [Int; 16] = [0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5];
-    let aFixedLength: [Int; 6] = [0, 0, 1, 2, 2, 2];
+    let iIndex: i32;
+    let iFixed: i32;
+    let aIndex: [i32; 16] = [0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5];
+    let aFixedLength: [i32; 6] = [0, 0, 1, 2, 2, 2];
 
     debug_assert!(iAbsLevel > 0);
+    let Some(delta) = (*pAHexpt).m_pDelta else {
+        return;
+    };
+    let Some(table) = (*pAHexpt).m_pTable else {
+        return;
+    };
     iAbsLevel = iAbsLevel.wrapping_sub(1);
     if iAbsLevel >= 16 {
-        let mut i = iAbsLevel as Int;
+        let mut i = iAbsLevel as i32;
         iIndex = 6;
         i >>= 5;
-        let mut iFixedMut: Int = 4;
+        let mut iFixedMut: i32 = 4;
         while i != 0 {
             iFixedMut += 1;
             debug_assert!(iFixedMut < 30);
@@ -108,11 +116,11 @@ pub unsafe fn encode_significant_abs_level(
 
         (*pAHexpt).m_iDiscriminant = (*pAHexpt)
             .m_iDiscriminant
-            .wrapping_add(*(*pAHexpt).m_pDelta.add(iIndex as usize));
+            .wrapping_add(delta[iIndex as usize]);
         put_bit16z(
             pOut,
-            *(*pAHexpt).m_pTable.add((iIndex * 2 + 1) as usize) as _,
-            *(*pAHexpt).m_pTable.add((iIndex * 2 + 2) as usize) as _,
+            table[(iIndex * 2 + 1) as usize] as _,
+            table[(iIndex * 2 + 2) as usize] as _,
         );
         if iFixed > 18 {
             put_bit16z(pOut, 15, 4);
@@ -132,18 +140,18 @@ pub unsafe fn encode_significant_abs_level(
 
         (*pAHexpt).m_iDiscriminant = (*pAHexpt)
             .m_iDiscriminant
-            .wrapping_add(*(*pAHexpt).m_pDelta.add(iIndex as usize));
+            .wrapping_add(delta[iIndex as usize]);
         put_bit16z(
             pOut,
-            *(*pAHexpt).m_pTable.add((iIndex * 2 + 1) as usize) as _,
-            *(*pAHexpt).m_pTable.add((iIndex * 2 + 2) as usize) as _,
+            table[(iIndex * 2 + 1) as usize] as _,
+            table[(iIndex * 2 + 2) as usize] as _,
         );
         put_bit32(pOut, iAbsLevel, iFixed as _);
     }
 }
 
 /// Original function: `encodeQPIndex` at `original/jxrlib/image/encode/segenc.c:104`.
-pub unsafe fn encode_qp_index(pIO: *mut tagBitIOInfo, iIndex: U8, cBits: U8) {
+pub unsafe fn encode_qp_index(pIO: &mut tagBitIOInfo, iIndex: u8, cBits: u8) {
     if iIndex == 0 {
         put_bit16z(pIO, 0, 1);
     } else {
@@ -154,33 +162,49 @@ pub unsafe fn encode_qp_index(pIO: *mut tagBitIOInfo, iIndex: U8, cBits: U8) {
 
 /// Original function: `EncodeMacroblockDC` at `original/jxrlib/image/encode/segenc.c:114`.
 pub unsafe fn encode_macroblock_dc(
-    pSC: *mut CWMImageStrCodec,
-    pContext: *mut CCodingContext,
-    _iMBX: Int,
-    _iMBY: Int,
-) -> Int {
-    let p_tile = (*pSC).pTile.add((*pSC).cTileColumn);
+    pSC: &mut CWMImageStrCodec,
+    pContext: &mut CCodingContext,
+    iMBX: i32,
+    iMBY: i32,
+) -> i32 {
+    let pSC = pSC as *mut CWMImageStrCodec;
+    let pContext = pContext as *mut CCodingContext;
+    let p_tile = (*pSC)
+        .pTile
+        .map_or(std::ptr::null_mut(), NonNull::as_ptr)
+        .add((*pSC).cTileColumn);
     let p_io = (*pContext).m_pIODC;
     let p_mb_info = std::ptr::addr_of_mut!((*pSC).MBInfo);
-    let i_index: Int;
-    let mut j: Int = 0;
+    let i_index: i32;
+    let mut j: i32 = 0;
     let p_ah: *mut CAdaptiveHuffman;
-    let mut a_laplacian_mean: [Int; 2] = [0, 0];
+    let mut a_laplacian_mean: [i32; 2] = [0, 0];
     let mut p_lm = a_laplacian_mean.as_mut_ptr();
     let mut i_model_bits = (*pContext).m_aModelDC.m_iFlcBits[0];
     let cf = (*pSC).m_param.cfColorFormat;
-    let i_channels = (*pSC).m_param.cNumChannels as Int;
+    let i_channels = (*pSC).m_param.cNumChannels as i32;
+    let mut qp_random_state = 0x4a58_4d42_u32
+        ^ ((*pSC).cTileRow as u32).wrapping_mul(0x9e37_79b9)
+        ^ ((*pSC).cTileColumn as u32).wrapping_mul(0x85eb_ca6b)
+        ^ (iMBX as u32).wrapping_mul(0xc2b2_ae35)
+        ^ (iMBY as u32).wrapping_mul(0x27d4_eb2f);
 
     write_is(pSC, p_io);
 
-    if (*pSC).m_param.bTranscode == FALSE {
+    if (*pSC).m_param.bTranscode == 0 {
         (*p_mb_info).iQIndexLP = if (*p_tile).cNumQPLP > 1 {
-            (libc::rand() % (*p_tile).cNumQPLP as Int) as U8
+            qp_random_state = qp_random_state
+                .wrapping_mul(1_103_515_245)
+                .wrapping_add(12_345);
+            (((qp_random_state >> 16) as i32) % (*p_tile).cNumQPLP as i32) as u8
         } else {
             0
         };
         (*p_mb_info).iQIndexHP = if (*p_tile).cNumQPHP > 1 {
-            (libc::rand() % (*p_tile).cNumQPHP as Int) as U8
+            qp_random_state = qp_random_state
+                .wrapping_mul(1_103_515_245)
+                .wrapping_add(12_345);
+            (((qp_random_state >> 16) as i32) % (*p_tile).cNumQPHP as i32) as u8
         } else {
             0
         };
@@ -189,44 +213,49 @@ pub unsafe fn encode_macroblock_dc(
         (*p_mb_info).iQIndexHP = (*p_mb_info).iQIndexLP;
     }
 
-    if (*pSC).WMISCP.bfBitstreamFormat == SPATIAL && (*pSC).WMISCP.sbSubband != SB_DC_ONLY {
+    if (*pSC).WMISCP.bfBitstreamFormat == BitstreamFormat::Spatial
+        && (*pSC).WMISCP.sbSubband != Subband::DcOnly
+    {
         if (*p_tile).cBitsLP > 0 {
-            encode_qp_index(p_io, (*p_mb_info).iQIndexLP, (*p_tile).cBitsLP);
+            encode_qp_index(&mut *p_io, (*p_mb_info).iQIndexLP, (*p_tile).cBitsLP);
         }
-        if (*pSC).WMISCP.sbSubband != SB_NO_HIGHPASS && (*p_tile).cBitsHP > 0 {
-            encode_qp_index(p_io, (*p_mb_info).iQIndexHP, (*p_tile).cBitsHP);
+        if (*pSC).WMISCP.sbSubband != Subband::NoHighpass && (*p_tile).cBitsHP > 0 {
+            encode_qp_index(&mut *p_io, (*p_mb_info).iQIndexHP, (*p_tile).cBitsHP);
         }
     }
 
-    if (*pSC).m_param.bTranscode == FALSE {
+    if (*pSC).m_param.bTranscode == 0 {
         if let Some(quantize) = (*pSC).Quantize {
-            quantize(pSC);
+            quantize(&mut *pSC);
         }
     }
 
-    pred_macroblock_enc(pSC);
+    pred_macroblock_enc(&mut *pSC);
 
-    if cf == Y_ONLY || cf == CMYK || cf == NCOMPONENT {
-        let mut i_qdc: Int;
-        let mut i_dc: Int;
-        let mut i_sign: Int;
+    if cf == ColorFormat::YOnly || cf == ColorFormat::Cmyk || cf == ColorFormat::NComponent {
+        let mut i_qdc: i32;
+        let mut i_dc: i32;
+        let mut i_sign: i32;
         while j < i_channels {
             i_dc = (*p_mb_info).iBlockDC[j as usize][0];
-            i_sign = (i_dc < 0) as Int;
+            i_sign = (i_dc < 0) as i32;
             i_dc = i_dc.abs();
             i_qdc = i_dc >> i_model_bits;
 
             if i_qdc != 0 {
                 put_bit16z(p_io, 1, 1);
-                encode_significant_abs_level(i_qdc as UInt, (*pContext).m_pAHexpt[3], p_io);
+                let Some(ahexpt) = (*pContext).m_pAHexpt[3] else {
+                    return ICERR_ERROR;
+                };
+                encode_significant_abs_level(i_qdc as u32, ahexpt.as_ptr(), p_io);
                 *p_lm += 1;
             } else {
                 put_bit16z(p_io, 0, 1);
             }
 
-            put_bit16(p_io, i_dc as U32, i_model_bits as U32);
+            put_bit16(p_io, i_dc as u32, i_model_bits as u32);
             if i_dc != 0 {
-                put_bit16z(p_io, i_sign as U32, 1);
+                put_bit16z(p_io, i_sign as u32, 1);
             }
 
             p_lm = a_laplacian_mean.as_mut_ptr().add(1);
@@ -234,14 +263,17 @@ pub unsafe fn encode_macroblock_dc(
             j += 1;
         }
     } else {
-        let i_dcy: Int;
-        let i_dcu: Int;
-        let i_dcv: Int;
-        let mut i_qdcy: Int;
-        let mut i_qdcu: Int;
-        let mut i_qdcv: Int;
+        let i_dcy: i32;
+        let i_dcu: i32;
+        let i_dcv: i32;
+        let mut i_qdcy: i32;
+        let mut i_qdcu: i32;
+        let mut i_qdcv: i32;
 
-        p_ah = (*pContext).m_pAHexpt[2];
+        let Some(ahexpt) = (*pContext).m_pAHexpt[2] else {
+            return ICERR_ERROR;
+        };
+        p_ah = ahexpt.as_ptr();
         i_dcy = (*p_mb_info).iBlockDC[0][0];
         i_qdcy = i_dcy.abs();
         i_dcu = (*p_mb_info).iBlockDC[1][0];
@@ -259,55 +291,76 @@ pub unsafe fn encode_macroblock_dc(
         }
         i_model_bits = (*pContext).m_aModelDC.m_iFlcBits[0];
 
-        i_index = ((i_qdcy != 0) as Int) * 4 + ((i_qdcu != 0) as Int) * 2 + ((i_qdcv != 0) as Int);
+        i_index = ((i_qdcy != 0) as i32) * 4 + ((i_qdcu != 0) as i32) * 2 + ((i_qdcv != 0) as i32);
+        let Some(table) = (*p_ah).m_pTable else {
+            return ICERR_ERROR;
+        };
         put_bit16z(
             p_io,
-            *(*p_ah).m_pTable.add((i_index * 2 + 1) as usize) as U32,
-            *(*p_ah).m_pTable.add((i_index * 2 + 2) as usize) as U32,
+            table[(i_index * 2 + 1) as usize] as u32,
+            table[(i_index * 2 + 2) as usize] as u32,
         );
 
         if i_qdcy != 0 {
-            encode_significant_abs_level(i_qdcy as UInt, (*pContext).m_pAHexpt[3], p_io);
+            let Some(ahexpt) = (*pContext).m_pAHexpt[3] else {
+                return ICERR_ERROR;
+            };
+            encode_significant_abs_level(i_qdcy as u32, ahexpt.as_ptr(), p_io);
             *p_lm += 1;
         }
-        put_bit16(p_io, i_dcy.abs() as U32, i_model_bits as U32);
+        put_bit16(p_io, i_dcy.abs() as u32, i_model_bits as u32);
         if i_dcy != 0 {
-            put_bit16z(p_io, (i_dcy < 0) as U32, 1);
+            put_bit16z(p_io, (i_dcy < 0) as u32, 1);
         }
 
         p_lm = a_laplacian_mean.as_mut_ptr().add(1);
         i_model_bits = (*pContext).m_aModelDC.m_iFlcBits[1];
 
         if i_qdcu != 0 {
-            encode_significant_abs_level(i_qdcu as UInt, (*pContext).m_pAHexpt[4], p_io);
+            let Some(ahexpt) = (*pContext).m_pAHexpt[4] else {
+                return ICERR_ERROR;
+            };
+            encode_significant_abs_level(i_qdcu as u32, ahexpt.as_ptr(), p_io);
             *p_lm += 1;
         }
-        put_bit16(p_io, i_dcu.abs() as U32, i_model_bits as U32);
+        put_bit16(p_io, i_dcu.abs() as u32, i_model_bits as u32);
         if i_dcu != 0 {
-            put_bit16z(p_io, (i_dcu < 0) as U32, 1);
+            put_bit16z(p_io, (i_dcu < 0) as u32, 1);
         }
 
         if i_qdcv != 0 {
-            encode_significant_abs_level(i_qdcv as UInt, (*pContext).m_pAHexpt[4], p_io);
+            let Some(ahexpt) = (*pContext).m_pAHexpt[4] else {
+                return ICERR_ERROR;
+            };
+            encode_significant_abs_level(i_qdcv as u32, ahexpt.as_ptr(), p_io);
             *p_lm += 1;
         }
-        put_bit16(p_io, i_dcv.abs() as U32, i_model_bits as U32);
+        put_bit16(p_io, i_dcv.abs() as u32, i_model_bits as u32);
         if i_dcv != 0 {
-            put_bit16z(p_io, (i_dcv < 0) as U32, 1);
+            put_bit16z(p_io, (i_dcv < 0) as u32, 1);
         }
     }
 
     update_model_mb(
         cf,
         i_channels,
-        a_laplacian_mean.as_mut_ptr(),
-        std::ptr::addr_of_mut!((*pContext).m_aModelDC),
+        &mut a_laplacian_mean,
+        &mut (*pContext).m_aModelDC,
     );
 
-    if (*pSC).m_bResetContext != 0 && (*pSC).WMISCP.sbSubband == SB_DC_ONLY {
-        adapt_discriminant((*pContext).m_pAHexpt[2]);
-        adapt_discriminant((*pContext).m_pAHexpt[3]);
-        adapt_discriminant((*pContext).m_pAHexpt[4]);
+    if (*pSC).m_bResetContext != 0 && (*pSC).WMISCP.sbSubband == Subband::DcOnly {
+        let Some(mut ahexpt2) = (*pContext).m_pAHexpt[2] else {
+            return ICERR_ERROR;
+        };
+        let Some(mut ahexpt3) = (*pContext).m_pAHexpt[3] else {
+            return ICERR_ERROR;
+        };
+        let Some(mut ahexpt4) = (*pContext).m_pAHexpt[4] else {
+            return ICERR_ERROR;
+        };
+        adapt_discriminant(ahexpt2.as_mut());
+        adapt_discriminant(ahexpt3.as_mut());
+        adapt_discriminant(ahexpt4.as_mut());
     }
 
     ICERR_OK
@@ -315,13 +368,13 @@ pub unsafe fn encode_macroblock_dc(
 
 /// Original function: `AdaptiveScanZero` at `original/jxrlib/image/encode/segenc.c:247`.
 pub unsafe fn adaptive_scan_zero(
-    pCoeffs: *const PixelI,
+    pCoeffs: *const i32,
     pScan: *mut CAdaptiveScan,
-    pRLCoeffs: *mut Int,
-    iCount: Int,
-) -> Int {
-    let mut iRun: Int = 1;
-    let mut iNumNonzero: Int = 0;
+    pRLCoeffs: *mut i32,
+    iCount: i32,
+) -> i32 {
+    let mut iRun: i32 = 1;
+    let mut iNumNonzero: i32 = 0;
 
     let mut iLevel = *pCoeffs.add((*pScan.add(1)).uScan as usize);
     if iLevel != 0 {
@@ -332,7 +385,7 @@ pub unsafe fn adaptive_scan_zero(
         iRun = 0;
     }
 
-    let mut k: Int = 2;
+    let mut k: i32 = 2;
     while k < iCount {
         iLevel = *pCoeffs.add((*pScan.add(k as usize)).uScan as usize);
         iRun += 1;
@@ -356,19 +409,19 @@ pub unsafe fn adaptive_scan_zero(
 
 /// Original function: `AdaptiveScanTrim` at `original/jxrlib/image/encode/segenc.c:285`.
 pub unsafe fn adaptive_scan_trim(
-    pCoeffs: *const PixelI,
+    pCoeffs: *const i32,
     pScan: *mut CAdaptiveScan,
-    iModelBits: Int,
-    pRLCoeffs: *mut Int,
-    iCount: Int,
-) -> Int {
-    let mut iRun: Int = 1;
-    let mut iNumNonzero: Int = 0;
-    let iThOff: UInt = (1u32 << iModelBits).wrapping_sub(1);
-    let iTh: UInt = iThOff.wrapping_mul(2).wrapping_add(1);
+    iModelBits: i32,
+    pRLCoeffs: *mut i32,
+    iCount: i32,
+) -> i32 {
+    let mut iRun: i32 = 1;
+    let mut iNumNonzero: i32 = 0;
+    let iThOff: u32 = (1u32 << iModelBits).wrapping_sub(1);
+    let iTh: u32 = iThOff.wrapping_mul(2).wrapping_add(1);
 
     let mut iLevel = *pCoeffs.add((*pScan.add(1)).uScan as usize);
-    if (iLevel as UInt).wrapping_add(iThOff) >= iTh {
+    if (iLevel as u32).wrapping_add(iThOff) >= iTh {
         let iTemp = if iLevel < 0 {
             iLevel.wrapping_neg()
         } else {
@@ -381,11 +434,11 @@ pub unsafe fn adaptive_scan_trim(
         iRun = 0;
     }
 
-    let mut k: Int = 2;
+    let mut k: i32 = 2;
     while k < iCount {
         iRun += 1;
         iLevel = *pCoeffs.add((*pScan.add(k as usize)).uScan as usize);
-        if (iLevel as UInt).wrapping_add(iThOff) >= iTh {
+        if (iLevel as u32).wrapping_add(iThOff) >= iTh {
             let iTemp = if iLevel < 0 {
                 iLevel.wrapping_neg()
             } else {
@@ -411,33 +464,33 @@ pub unsafe fn adaptive_scan_trim(
 
 /// Original function: `AdaptiveScan` at `original/jxrlib/image/encode/segenc.c:343`.
 pub unsafe fn adaptive_scan(
-    pCoeffs: *const PixelI,
-    pResidual: *mut Int,
+    pCoeffs: *const i32,
+    pResidual: *mut i32,
     pScan: *mut CAdaptiveScan,
-    iModelBits: Int,
-    iTrimBits: Int,
-    pRLCoeffs: *mut Int,
-    iCount: Int,
-) -> Int {
+    iModelBits: i32,
+    iTrimBits: i32,
+    pRLCoeffs: *mut i32,
+    iCount: i32,
+) -> i32 {
     if iModelBits == 0 {
         adaptive_scan_zero(pCoeffs, pScan, pRLCoeffs, iCount)
     } else if iModelBits <= iTrimBits {
         adaptive_scan_trim(pCoeffs, pScan, iModelBits, pRLCoeffs, iCount)
     } else if iTrimBits == 0 && iModelBits < 6 {
-        let mut iRun: Int = 0;
-        let mut iNumNonzero: Int = 0;
-        let iThOff: UInt = (1u32 << iModelBits).wrapping_sub(1);
-        let iTh: UInt = iThOff.wrapping_mul(2).wrapping_add(1);
+        let mut iRun: i32 = 0;
+        let mut iNumNonzero: i32 = 0;
+        let iThOff: u32 = (1u32 << iModelBits).wrapping_sub(1);
+        let iTh: u32 = iThOff.wrapping_mul(2).wrapping_add(1);
 
         let mut iLevel = *pCoeffs.add((*pScan.add(1)).uScan as usize);
-        if (iLevel as UInt).wrapping_add(iThOff) >= iTh {
+        if (iLevel as u32).wrapping_add(iThOff) >= iTh {
             let iTemp1 = if iLevel < 0 {
                 iLevel.wrapping_neg()
             } else {
                 iLevel
             };
             let iTemp = iTemp1 >> iModelBits;
-            *pResidual.add((*pScan.add(1)).uScan as usize) = (iTemp1 & iThOff as Int) * 2;
+            *pResidual.add((*pScan.add(1)).uScan as usize) = (iTemp1 & iThOff as i32) * 2;
             (*pScan.add(1)).uTotal = (*pScan.add(1)).uTotal.wrapping_add(1);
             *pRLCoeffs.add((iNumNonzero * 2) as usize) = iRun;
             *pRLCoeffs.add((iNumNonzero * 2 + 1) as usize) =
@@ -449,15 +502,15 @@ pub unsafe fn adaptive_scan(
             *pResidual.add((*pScan.add(1)).uScan as usize) = G_RES[(iLevel + 32) as usize];
         }
 
-        let mut k: Int = 2;
+        let mut k: i32 = 2;
         while k < iCount {
             let sk = (*pScan.add(k as usize)).uScan as usize;
             iLevel = *pCoeffs.add(sk);
-            if (iLevel as UInt).wrapping_add(iThOff) >= iTh {
-                let iSign: Int = if iLevel < 0 { -1 } else { 0 };
+            if (iLevel as u32).wrapping_add(iThOff) >= iTh {
+                let iSign: i32 = if iLevel < 0 { -1 } else { 0 };
                 let iTemp1 = (iSign ^ iLevel) - iSign;
                 let iTemp = iTemp1 >> iModelBits;
-                *pResidual.add(sk) = (iTemp1 & iThOff as Int) * 2;
+                *pResidual.add(sk) = (iTemp1 & iThOff as i32) * 2;
                 (*pScan.add(k as usize)).uTotal = (*pScan.add(k as usize)).uTotal.wrapping_add(1);
                 if (*pScan.add(k as usize)).uTotal > (*pScan.add((k - 1) as usize)).uTotal {
                     let cTemp = *pScan.add(k as usize);
@@ -476,13 +529,13 @@ pub unsafe fn adaptive_scan(
         }
         iNumNonzero
     } else {
-        let mut iRun: Int = 0;
-        let mut iNumNonzero: Int = 0;
-        let iThOff: UInt = (1u32 << iModelBits).wrapping_sub(1);
-        let iTh: UInt = iThOff.wrapping_mul(2).wrapping_add(1);
+        let mut iRun: i32 = 0;
+        let mut iNumNonzero: i32 = 0;
+        let iThOff: u32 = (1u32 << iModelBits).wrapping_sub(1);
+        let iTh: u32 = iThOff.wrapping_mul(2).wrapping_add(1);
 
         let mut iLevel = *pCoeffs.add((*pScan.add(1)).uScan as usize);
-        if (iLevel as UInt).wrapping_add(iThOff) >= iTh {
+        if (iLevel as u32).wrapping_add(iThOff) >= iTh {
             let iTemp1 = if iLevel < 0 {
                 iLevel.wrapping_neg()
             } else {
@@ -490,7 +543,7 @@ pub unsafe fn adaptive_scan(
             };
             let iTemp = iTemp1 >> iModelBits;
             *pResidual.add((*pScan.add(1)).uScan as usize) =
-                ((iTemp1 & iThOff as Int) >> iTrimBits) * 2;
+                ((iTemp1 & iThOff as i32) >> iTrimBits) * 2;
             (*pScan.add(1)).uTotal = (*pScan.add(1)).uTotal.wrapping_add(1);
             *pRLCoeffs.add((iNumNonzero * 2) as usize) = iRun;
             *pRLCoeffs.add((iNumNonzero * 2 + 1) as usize) =
@@ -503,21 +556,21 @@ pub unsafe fn adaptive_scan(
             iLevel = ((iLevel + iTemp) >> iTrimBits) - iTemp;
             iTemp = if iLevel < 0 { -1 } else { 0 };
             *pResidual.add((*pScan.add(1)).uScan as usize) =
-                (iLevel ^ iTemp) * 4 + (6 & iTemp) + (iLevel != 0) as Int;
+                (iLevel ^ iTemp) * 4 + (6 & iTemp) + (iLevel != 0) as i32;
         }
 
-        let mut k: Int = 2;
+        let mut k: i32 = 2;
         while k < iCount {
             let sk = (*pScan.add(k as usize)).uScan as usize;
             iLevel = *pCoeffs.add(sk);
-            if (iLevel as UInt).wrapping_add(iThOff) >= iTh {
+            if (iLevel as u32).wrapping_add(iThOff) >= iTh {
                 let iTemp1 = if iLevel < 0 {
                     iLevel.wrapping_neg()
                 } else {
                     iLevel
                 };
                 let iTemp = iTemp1 >> iModelBits;
-                *pResidual.add(sk) = ((iTemp1 & iThOff as Int) >> iTrimBits) * 2;
+                *pResidual.add(sk) = ((iTemp1 & iThOff as i32) >> iTrimBits) * 2;
                 (*pScan.add(k as usize)).uTotal = (*pScan.add(k as usize)).uTotal.wrapping_add(1);
                 if (*pScan.add(k as usize)).uTotal > (*pScan.add((k - 1) as usize)).uTotal {
                     let cTemp = *pScan.add(k as usize);
@@ -534,7 +587,7 @@ pub unsafe fn adaptive_scan(
                 let mut iTemp = if iLevel < 0 { -1 } else { 0 };
                 iLevel = ((iLevel + iTemp) >> iTrimBits) - iTemp;
                 iTemp = if iLevel < 0 { -1 } else { 0 };
-                *pResidual.add(sk) = (iLevel ^ iTemp) * 4 + (6 & iTemp) + (iLevel != 0) as Int;
+                *pResidual.add(sk) = (iLevel ^ iTemp) * 4 + (6 & iTemp) + (iLevel != 0) as i32;
             }
             k += 1;
         }
@@ -544,14 +597,16 @@ pub unsafe fn adaptive_scan(
 
 /// Original function: `EncodeMacroblockLowpass` at `original/jxrlib/image/encode/segenc.c:475`.
 pub unsafe fn encode_macroblock_lowpass(
-    p_sc: *mut CWMImageStrCodec,
-    p_context: *mut CCodingContext,
-    _i_mbx: Int,
-    _i_mby: Int,
-) -> Int {
+    p_sc: &mut CWMImageStrCodec,
+    p_context: &mut CCodingContext,
+    _i_mbx: i32,
+    _i_mby: i32,
+) -> i32 {
+    let p_sc = p_sc as *mut CWMImageStrCodec;
+    let p_context = p_context as *mut CCodingContext;
     let cf = (*p_sc).m_param.cfColorFormat;
-    let i_channels = (*p_sc).m_param.cNumChannels as Int;
-    let mut i_full_channels = if cf == YUV_420 || cf == YUV_422 {
+    let i_channels = (*p_sc).m_param.cNumChannels as i32;
+    let mut i_full_channels = if cf == ColorFormat::Yuv420 || cf == ColorFormat::Yuv422 {
         1
     } else {
         i_channels
@@ -559,80 +614,78 @@ pub unsafe fn encode_macroblock_lowpass(
     let p_mb_info = std::ptr::addr_of_mut!((*p_sc).MBInfo);
     let p_io = (*p_context).m_pIOLP;
     let p_scan = (*p_context).m_aScanLowpass.as_mut_ptr();
-    let mut i_run: Int;
+    let mut i_run: i32;
     let mut i_model_bits = (*p_context).m_aModelLP.m_iFlcBits[0];
-    let mut a_buf: [[PixelI; 8]; 2] = [[0; 8]; 2];
-    let mut a_laplacian_mean: [Int; 2] = [0, 0];
-    let mut p_lm = a_laplacian_mean.as_mut_ptr();
-    let mut i_val: Int = 0;
-    let mut a_rl_coeffs: [[Int; 32]; MAX_CHANNELS] = [[0; 32]; MAX_CHANNELS];
-    let mut i_num_coeffs: [Int; MAX_CHANNELS] = [0; MAX_CHANNELS];
-    let mut a_dc: [*const I32; MAX_CHANNELS] = [std::ptr::null(); MAX_CHANNELS];
-    let mut a_residual: [[Int; 16]; MAX_CHANNELS] = [[0; 16]; MAX_CHANNELS];
+    let mut a_buf: [[i32; 8]; 2] = [[0; 8]; 2];
+    let mut a_laplacian_mean: [i32; 2] = [0, 0];
+    let mut lm_index = 0usize;
+    let mut i_val: i32;
+    let mut a_rl_coeffs: [[i32; 32]; MAX_CHANNELS] = [[0; 32]; MAX_CHANNELS];
+    let mut i_num_coeffs: [i32; MAX_CHANNELS] = [0; MAX_CHANNELS];
+    let a_dc = &(*p_mb_info).iBlockDC;
+    let mut a_residual: [[i32; 16]; MAX_CHANNELS] = [[0; 16]; MAX_CHANNELS];
 
-    if i_channels > MAX_CHANNELS as Int {
+    if i_channels > MAX_CHANNELS as i32 {
         return ICERR_ERROR;
     }
 
-    if (*p_sc).WMISCP.bfBitstreamFormat != SPATIAL
-        && (*(*p_sc).pTile.add((*p_sc).cTileColumn)).cBitsLP > 0
+    if (*p_sc).WMISCP.bfBitstreamFormat != BitstreamFormat::Spatial
+        && (*(*p_sc)
+            .pTile
+            .map_or(std::ptr::null_mut(), NonNull::as_ptr)
+            .add((*p_sc).cTileColumn))
+        .cBitsLP
+            > 0
     {
         encode_qp_index(
-            p_io,
+            &mut *p_io,
             (*p_mb_info).iQIndexLP,
-            (*(*p_sc).pTile.add((*p_sc).cTileColumn)).cBitsLP,
+            (*(*p_sc)
+                .pTile
+                .map_or(std::ptr::null_mut(), NonNull::as_ptr)
+                .add((*p_sc).cTileColumn))
+            .cBitsLP,
         );
     }
 
-    let mut k = 0;
-    while k < i_channels {
-        a_dc[k as usize] = (*p_mb_info).iBlockDC[k as usize].as_ptr();
-        k += 1;
-    }
-
     if (*p_sc).m_bResetRGITotals != 0 {
-        let i_scale: Int = 2;
-        let mut i_weight: Int = i_scale * 16;
+        let i_scale: i32 = 2;
+        let mut i_weight: i32 = i_scale * 16;
         (*p_scan).uTotal = MAXTOTAL;
-        k = 1;
-        while k < 16 {
-            (*p_scan.add(k as usize)).uTotal = i_weight as U32;
+        for scan in &mut (&mut (*p_context).m_aScanLowpass)[1..16] {
+            scan.uTotal = i_weight as u32;
             i_weight -= i_scale;
-            k += 1;
         }
     }
 
-    let mut i_channel = 0;
-    while i_channel < i_full_channels {
-        i_num_coeffs[i_channel as usize] = adaptive_scan(
-            a_dc[i_channel as usize],
-            a_residual[i_channel as usize].as_mut_ptr(),
+    for i_channel in 0..i_full_channels as usize {
+        i_num_coeffs[i_channel] = adaptive_scan(
+            a_dc[i_channel].as_ptr(),
+            a_residual[i_channel].as_mut_ptr(),
             p_scan,
             i_model_bits,
             0,
-            a_rl_coeffs[i_channel as usize].as_mut_ptr(),
+            a_rl_coeffs[i_channel].as_mut_ptr(),
             16,
         );
 
         i_model_bits = (*p_context).m_aModelLP.m_iFlcBits[1];
-        i_channel += 1;
     }
 
-    if cf == YUV_420 || cf == YUV_422 {
-        const A_REMAP: [Int; 7] = [4, 1, 2, 3, 5, 6, 7];
-        let p_remap = A_REMAP.as_ptr().add((cf == YUV_420) as usize);
-        let i_count = if cf == YUV_420 { 6 } else { 14 };
-        let mut i_coef: Int = 0;
+    if cf == ColorFormat::Yuv420 || cf == ColorFormat::Yuv422 {
+        const A_REMAP: [i32; 7] = [4, 1, 2, 3, 5, 6, 7];
+        let remap = &A_REMAP[(cf == ColorFormat::Yuv420) as usize..];
+        let i_count = if cf == ColorFormat::Yuv420 { 6 } else { 14 };
+        let mut i_coef: i32 = 0;
 
         i_run = 0;
         i_model_bits = (*p_context).m_aModelLP.m_iFlcBits[1];
 
-        k = 0;
-        while k < i_count {
-            let i_index = *p_remap.add((k >> 1) as usize);
-            let i_dc = *a_dc[((k & 1) + 1) as usize].add(i_index as usize);
+        for k in 0..i_count {
+            let i_index = remap[(k >> 1) as usize] as usize;
+            let i_dc = a_dc[((k & 1) + 1) as usize][i_index];
             i_val = if i_dc < 0 { i_dc.wrapping_neg() } else { i_dc } >> i_model_bits;
-            a_buf[(k & 1) as usize][i_index as usize] = i_val;
+            a_buf[(k & 1) as usize][i_index] = i_val;
 
             if i_val != 0 {
                 a_rl_coeffs[1][(i_coef * 2) as usize] = i_run;
@@ -642,25 +695,24 @@ pub unsafe fn encode_macroblock_lowpass(
             } else {
                 i_run += 1;
             }
-            k += 1;
         }
         i_num_coeffs[1] = i_coef;
     }
 
-    if cf == YUV_420 || cf == YUV_422 {
+    if cf == ColorFormat::Yuv420 || cf == ColorFormat::Yuv422 {
         i_full_channels = 2;
     }
 
-    if cf == YUV_420 || cf == YUV_422 || cf == YUV_444 {
-        let i_cbp: Int;
+    if cf == ColorFormat::Yuv420 || cf == ColorFormat::Yuv422 || cf == ColorFormat::Yuv444 {
+        let i_cbp: i32;
         let i_max = i_full_channels * 4 - 5;
         let mut i_count_m = (*p_context).m_iCBPCountMax;
         let mut i_count_z = (*p_context).m_iCBPCountZero;
 
-        i_cbp = ((i_num_coeffs[0] > 0) as Int)
-            + ((i_num_coeffs[1] > 0) as Int) * 2
+        i_cbp = ((i_num_coeffs[0] > 0) as i32)
+            + ((i_num_coeffs[1] > 0) as i32) * 2
             + if i_full_channels == 3 {
-                ((i_num_coeffs[2] > 0) as Int) * 4
+                ((i_num_coeffs[2] > 0) as i32) * 4
             } else {
                 0
             };
@@ -675,22 +727,22 @@ pub unsafe fn encode_macroblock_lowpass(
             } else if i_val == 1 {
                 put_bit16z(
                     p_io,
-                    ((i_full_channels + 1) & 0x6) as UInt,
-                    i_full_channels as UInt,
+                    ((i_full_channels + 1) & 0x6) as u32,
+                    i_full_channels as u32,
                 );
             } else {
                 put_bit16z(
                     p_io,
-                    (i_val + i_max + 1) as UInt,
-                    (i_full_channels + 1) as UInt,
+                    (i_val + i_max + 1) as u32,
+                    (i_full_channels + 1) as u32,
                 );
             }
         } else {
-            put_bit16z(p_io, i_cbp as UInt, i_full_channels as UInt);
+            put_bit16z(p_io, i_cbp as u32, i_full_channels as u32);
         }
 
-        i_count_m += 1 - 4 * ((i_cbp == i_max) as Int);
-        i_count_z += 1 - 4 * ((i_cbp == 0) as Int);
+        i_count_m += 1 - 4 * ((i_cbp == i_max) as i32);
+        i_count_z += 1 - 4 * ((i_cbp == 0) as i32);
         if i_count_m < -8 {
             i_count_m = -8;
         } else if i_count_m > 7 {
@@ -705,31 +757,29 @@ pub unsafe fn encode_macroblock_lowpass(
         }
         (*p_context).m_iCBPCountZero = i_count_z;
     } else {
-        i_channel = 0;
-        while i_channel < i_channels {
-            put_bit16z(p_io, (i_num_coeffs[i_channel as usize] > 0) as UInt, 1);
-            i_channel += 1;
+        for &i_num_coeff in &i_num_coeffs[..i_channels as usize] {
+            put_bit16z(p_io, (i_num_coeff > 0) as u32, 1);
         }
     }
 
     i_model_bits = (*p_context).m_aModelLP.m_iFlcBits[0];
 
-    i_channel = 0;
-    while i_channel < i_full_channels {
-        let p_rl = a_rl_coeffs[i_channel as usize].as_ptr();
-        let i_coef = i_num_coeffs[i_channel as usize];
+    for i_channel in 0..i_full_channels as usize {
+        let p_rl = a_rl_coeffs[i_channel].as_ptr();
+        let i_coef = i_num_coeffs[i_channel];
 
         if i_coef != 0 {
-            *p_lm += i_coef;
+            a_laplacian_mean[lm_index] += i_coef;
             if encode_block(
-                (i_channel > 0) as Bool,
+                (i_channel != 0) as i32,
                 p_rl,
                 i_coef,
-                (*p_context).m_pAHexpt.as_mut_ptr(),
+                &mut (*p_context).m_pAHexpt,
                 CTDC,
                 p_io,
-                (1 + 9 * ((cf == YUV_420 && i_channel == 1) as Int)
-                    + ((cf == YUV_422 && i_channel == 1) as Int)) as UInt,
+                (1 + 9 * ((cf == ColorFormat::Yuv420 && i_channel == 1) as i32)
+                    + ((cf == ColorFormat::Yuv422 && i_channel == 1) as i32))
+                    as u32,
             ) != ICERR_OK
             {
                 return ICERR_ERROR;
@@ -737,54 +787,47 @@ pub unsafe fn encode_macroblock_lowpass(
         }
 
         if i_model_bits != 0 {
-            if (cf == YUV_420 || cf == YUV_422) && i_channel != 0 {
-                k = 1;
-                while k < if cf == YUV_420 { 4 } else { 8 } {
-                    let dc_u = *a_dc[1].add(k as usize);
+            if (cf == ColorFormat::Yuv420 || cf == ColorFormat::Yuv422) && i_channel != 0 {
+                for k in 1..if cf == ColorFormat::Yuv420 { 4 } else { 8 } {
+                    let dc_u = a_dc[1][k];
                     let abs_u = if dc_u < 0 { dc_u.wrapping_neg() } else { dc_u };
                     if (*p_context).m_aModelLP.m_iFlcBits[0] > 14
                         || (*p_context).m_aModelLP.m_iFlcBits[1] > 14
                     {
-                        put_bit32(p_io, abs_u as UInt, i_model_bits as UInt);
+                        put_bit32(p_io, abs_u as u32, i_model_bits as u32);
                     } else {
-                        put_bit16(p_io, abs_u as UInt, i_model_bits as UInt);
+                        put_bit16(p_io, abs_u as u32, i_model_bits as u32);
                     }
                     if a_buf[0][k as usize] == 0 && dc_u != 0 {
-                        put_bit16z(p_io, (dc_u < 0) as UInt, 1);
+                        put_bit16z(p_io, (dc_u < 0) as u32, 1);
                     }
 
-                    let dc_v = *a_dc[2].add(k as usize);
+                    let dc_v = a_dc[2][k];
                     let abs_v = if dc_v < 0 { dc_v.wrapping_neg() } else { dc_v };
                     if (*p_context).m_aModelLP.m_iFlcBits[0] > 14
                         || (*p_context).m_aModelLP.m_iFlcBits[1] > 14
                     {
-                        put_bit32(p_io, abs_v as UInt, i_model_bits as UInt);
+                        put_bit32(p_io, abs_v as u32, i_model_bits as u32);
                     } else {
-                        put_bit16(p_io, abs_v as UInt, i_model_bits as UInt);
+                        put_bit16(p_io, abs_v as u32, i_model_bits as u32);
                     }
                     if a_buf[1][k as usize] == 0 && dc_v != 0 {
-                        put_bit16z(p_io, (dc_v < 0) as UInt, 1);
+                        put_bit16z(p_io, (dc_v < 0) as u32, 1);
                     }
-
-                    k += 1;
                 }
             } else {
-                k = 1;
-                while k < 16 {
-                    let residual = a_residual[i_channel as usize][k as usize];
+                for &residual in &a_residual[i_channel][1..16] {
                     put_bit16z(
                         p_io,
-                        (residual >> 1) as UInt,
-                        (i_model_bits + (residual & 1)) as UInt,
+                        (residual >> 1) as u32,
+                        (i_model_bits + (residual & 1)) as u32,
                     );
-                    k += 1;
                 }
             }
         }
 
-        p_lm = a_laplacian_mean.as_mut_ptr().add(1);
+        lm_index = 1;
         i_model_bits = (*p_context).m_aModelLP.m_iFlcBits[1];
-        i_channel += 1;
     }
 
     write_is(p_sc, p_io);
@@ -792,56 +835,68 @@ pub unsafe fn encode_macroblock_lowpass(
     update_model_mb(
         cf,
         i_channels,
-        a_laplacian_mean.as_mut_ptr(),
-        std::ptr::addr_of_mut!((*p_context).m_aModelLP),
+        &mut a_laplacian_mean,
+        &mut (*p_context).m_aModelLP,
     );
 
     if (*p_sc).m_bResetContext != 0 {
-        adapt_lowpass_enc(p_context);
+        adapt_lowpass_enc(&mut *p_context);
     }
 
     ICERR_OK
 }
 
 /// Original function: `AdaptLowpassEnc` at `original/jxrlib/image/encode/segenc.c:657`.
-pub unsafe fn adapt_lowpass_enc(p_sc: *mut CCodingContext) {
+pub unsafe fn adapt_lowpass_enc(p_sc: &mut CCodingContext) {
     let mut kk = 0;
     while kk < CONTEXTX + CTDC {
-        adapt_discriminant((*p_sc).m_pAHexpt[kk as usize]);
+        let Some(mut ahexpt) = p_sc.m_pAHexpt[kk as usize] else {
+            return;
+        };
+        adapt_discriminant(ahexpt.as_mut());
         kk += 1;
     }
 }
 
 /// Original function: `AdaptHighpassEnc` at `original/jxrlib/image/encode/segenc.c:665`.
-pub unsafe fn adapt_highpass_enc(p_sc: *mut CCodingContext) {
+pub unsafe fn adapt_highpass_enc(p_sc: &mut CCodingContext) {
     let mut kk = 0;
-    adapt_discriminant((*p_sc).m_pAdaptHuffCBPCY);
-    adapt_discriminant((*p_sc).m_pAdaptHuffCBPCY1);
+    let Some(mut adapt_huff_cbpcy) = p_sc.m_pAdaptHuffCBPCY else {
+        return;
+    };
+    let Some(mut adapt_huff_cbpcy1) = p_sc.m_pAdaptHuffCBPCY1 else {
+        return;
+    };
+    adapt_discriminant(adapt_huff_cbpcy.as_mut());
+    adapt_discriminant(adapt_huff_cbpcy1.as_mut());
     while kk < CONTEXTX {
-        adapt_discriminant((*p_sc).m_pAHexpt[(kk + CONTEXTX + CTDC) as usize]);
+        let Some(mut ahexpt) = p_sc.m_pAHexpt[(kk + CONTEXTX + CTDC) as usize] else {
+            return;
+        };
+        adapt_discriminant(ahexpt.as_mut());
         kk += 1;
     }
 }
 
 /// Original function: `EncodeSignificantRun` at `original/jxrlib/image/encode/segenc.c:693`.
 pub unsafe fn encode_significant_run(
-    iRun: Int,
-    iMaxRun: Int,
+    iRun: i32,
+    iMaxRun: i32,
     pAHexpt: *mut CAdaptiveHuffman,
     pOut: *mut tagBitIOInfo,
 ) {
-    let aIndex: [Int; 34] = [
+    let aIndex: [i32; 34] = [
         0, 1, 2, 2, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 0, 1, 2, 2, 3, 3, 4, 4, 4, 4, 0, 0, 0, 0, 0, 1,
         2, 3, 4, 4,
     ];
 
     if iMaxRun < 5 {
-        let gLen: [Int; 4] = [3, 3, 2, 1];
+        let gLen: [i32; 4] = [3, 3, 2, 1];
         if iMaxRun > 1 {
             put_bit16z(
                 pOut,
-                (iMaxRun != iRun) as UInt,
-                (gLen[(iMaxRun - iRun) as usize] - (4 - iMaxRun)) as UInt,
+                (iMaxRun != iRun) as u32,
+                (gLen[(iMaxRun - iRun) as usize] - (4 - iMaxRun)) as u32,
             );
         }
         return;
@@ -850,89 +905,114 @@ pub unsafe fn encode_significant_run(
     let iBin = gSignificantRunBin[iMaxRun as usize];
     let iIndex = aIndex[(iRun + iBin * 14 - 1) as usize];
     let iFLC = gSignificantRunFixedLength[(iIndex + iBin * 5) as usize];
+    let Some(table) = (*pAHexpt).m_pTable else {
+        return;
+    };
     put_bit16z(
         pOut,
-        *(*pAHexpt).m_pTable.add((iIndex * 2 + 1) as usize) as UInt,
-        *(*pAHexpt).m_pTable.add((iIndex * 2 + 2) as usize) as UInt,
+        table[(iIndex * 2 + 1) as usize] as u32,
+        table[(iIndex * 2 + 2) as usize] as u32,
     );
-    put_bit16(pOut, (iRun + 1) as UInt, iFLC as UInt);
+    put_bit16(pOut, (iRun + 1) as u32, iFLC as u32);
 }
 
 /// Original function: `EncodeFirstIndex` at `original/jxrlib/image/encode/segenc.c:735`.
 pub unsafe fn encode_first_index(
-    bChroma: Bool,
-    _iLoc: Int,
-    _iCont: Int,
-    iIndex: Int,
-    iSign: Int,
-    ppAHexpt: *mut *mut CAdaptiveHuffman,
+    _bChroma: i32,
+    _iLoc: i32,
+    _iCont: i32,
+    iIndex: i32,
+    iSign: i32,
+    pAHexpt: &mut Option<NonNull<CAdaptiveHuffman>>,
     pOut: *mut tagBitIOInfo,
 ) {
-    let pAHexpt = *ppAHexpt.add((bChroma * 3) as usize);
+    let Some(pAHexpt) = *pAHexpt else {
+        return;
+    };
+    let pAHexpt = pAHexpt.as_ptr();
+    let Some(delta) = (*pAHexpt).m_pDelta else {
+        return;
+    };
+    let Some(delta1) = (*pAHexpt).m_pDelta1 else {
+        return;
+    };
+    let Some(table) = (*pAHexpt).m_pTable else {
+        return;
+    };
     (*pAHexpt).m_iDiscriminant = (*pAHexpt)
         .m_iDiscriminant
-        .wrapping_add(*(*pAHexpt).m_pDelta.add(iIndex as usize));
+        .wrapping_add(delta[iIndex as usize]);
     (*pAHexpt).m_iDiscriminant1 = (*pAHexpt)
         .m_iDiscriminant1
-        .wrapping_add(*(*pAHexpt).m_pDelta1.add(iIndex as usize));
+        .wrapping_add(delta1[iIndex as usize]);
     put_bit16z(
         pOut,
-        (*(*pAHexpt).m_pTable.add((iIndex * 2 + 1) as usize) * 2 + iSign) as UInt,
-        (*(*pAHexpt).m_pTable.add((iIndex * 2 + 2) as usize) + 1) as UInt,
+        (table[(iIndex * 2 + 1) as usize] * 2 + iSign) as u32,
+        (table[(iIndex * 2 + 2) as usize] + 1) as u32,
     );
 }
 
 /// Original function: `EncodeIndex` at `original/jxrlib/image/encode/segenc.c:751`.
 pub unsafe fn encode_index(
-    bChroma: Bool,
-    iLoc: Int,
-    iCont: Int,
-    iIndex: Int,
-    iSign: Int,
-    ppAHexpt: *mut *mut CAdaptiveHuffman,
+    _bChroma: i32,
+    iLoc: i32,
+    _iCont: i32,
+    iIndex: i32,
+    iSign: i32,
+    pAHexpt: &mut Option<NonNull<CAdaptiveHuffman>>,
     pOut: *mut tagBitIOInfo,
 ) {
-    let iContext = iCont + 1 + bChroma * 3;
-
     if iLoc < 15 {
-        let pAHexpt = *ppAHexpt.add(iContext as usize);
+        let Some(pAHexpt) = *pAHexpt else {
+            return;
+        };
+        let pAHexpt = pAHexpt.as_ptr();
+        let Some(delta) = (*pAHexpt).m_pDelta else {
+            return;
+        };
+        let Some(delta1) = (*pAHexpt).m_pDelta1 else {
+            return;
+        };
+        let Some(table) = (*pAHexpt).m_pTable else {
+            return;
+        };
         (*pAHexpt).m_iDiscriminant = (*pAHexpt)
             .m_iDiscriminant
-            .wrapping_add(*(*pAHexpt).m_pDelta.add(iIndex as usize));
+            .wrapping_add(delta[iIndex as usize]);
         (*pAHexpt).m_iDiscriminant1 = (*pAHexpt)
             .m_iDiscriminant1
-            .wrapping_add(*(*pAHexpt).m_pDelta1.add(iIndex as usize));
+            .wrapping_add(delta1[iIndex as usize]);
         put_bit16z(
             pOut,
-            (*(*pAHexpt).m_pTable.add((iIndex * 2 + 1) as usize) * 2 + iSign) as UInt,
-            (*(*pAHexpt).m_pTable.add((iIndex * 2 + 2) as usize) + 1) as UInt,
+            (table[(iIndex * 2 + 1) as usize] * 2 + iSign) as u32,
+            (table[(iIndex * 2 + 2) as usize] + 1) as u32,
         );
     } else if iLoc == 15 {
-        let gCode: [UInt; 4] = [0, 6, 2, 7];
-        let gLen: [UInt; 4] = [1, 3, 2, 3];
+        let gCode: [u32; 4] = [0, 6, 2, 7];
+        let gLen: [u32; 4] = [1, 3, 2, 3];
         put_bit16z(
             pOut,
-            gCode[iIndex as usize] * 2 + iSign as UInt,
+            gCode[iIndex as usize] * 2 + iSign as u32,
             gLen[iIndex as usize] + 1,
         );
     } else {
-        put_bit16z(pOut, (iIndex * 2 + iSign) as UInt, 2);
+        put_bit16z(pOut, (iIndex * 2 + iSign) as u32, 2);
     }
 }
 
 /// Original function: `EncodeBlock` at `original/jxrlib/image/encode/segenc.c:777`.
 pub unsafe fn encode_block(
-    bChroma: Bool,
-    aLocalCoef: *const Int,
-    iNumNonzero: Int,
-    pAHexpt: *mut *mut CAdaptiveHuffman,
-    iContextOffset: Int,
+    bChroma: i32,
+    aLocalCoef: *const i32,
+    iNumNonzero: i32,
+    pAHexpt: &mut [Option<NonNull<CAdaptiveHuffman>>; NUMVLCTABLES as usize],
+    iContextOffset: i32,
     pOut: *mut tagBitIOInfo,
-    mut iLocation: UInt,
-) -> Int {
+    mut iLocation: u32,
+) -> i32 {
     let mut iLev = *aLocalCoef.add(1);
-    let iSR = (*aLocalCoef.add(0) == 0) as Int;
-    let iSL = ((iLev + 1) as UInt > 2) as Int;
+    let iSR = (*aLocalCoef.add(0) == 0) as i32;
+    let iSL = ((iLev + 1) as u32 > 2) as i32;
     let mut iSRn = 1;
     if iNumNonzero == 1 {
         iSRn = 0;
@@ -942,43 +1022,48 @@ pub unsafe fn encode_block(
     let mut iIndex = iSRn * 4 + iSL * 2 + iSR;
     encode_first_index(
         bChroma,
-        iLocation as Int,
+        iLocation as i32,
         0,
         iIndex,
-        (iLev < 0) as Int,
-        pAHexpt.add(iContextOffset as usize),
+        (iLev < 0) as i32,
+        &mut pAHexpt[(iContextOffset + bChroma * 3) as usize],
         pOut,
     );
     let mut iCont = iSR & iSRn;
     if iSL != 0 {
         let abs_lev = if iLev < 0 { iLev.wrapping_neg() } else { iLev };
-        encode_significant_abs_level(
-            (abs_lev - 1) as UInt,
-            *pAHexpt.add((6 + iContextOffset + iCont) as usize),
-            pOut,
-        );
+        let Some(ahexpt) = pAHexpt[(6 + iContextOffset + iCont) as usize] else {
+            return ICERR_ERROR;
+        };
+        encode_significant_abs_level((abs_lev - 1) as u32, ahexpt.as_ptr(), pOut);
     }
     if iSR == 0 {
+        let Some(ahexpt) = pAHexpt[0] else {
+            return ICERR_ERROR;
+        };
         encode_significant_run(
             *aLocalCoef.add(0),
-            15 - iLocation as Int,
-            *pAHexpt.add(0),
+            15 - iLocation as i32,
+            ahexpt.as_ptr(),
             pOut,
         );
     }
-    iLocation = iLocation.wrapping_add((*aLocalCoef.add(0) + 1) as UInt);
+    iLocation = iLocation.wrapping_add((*aLocalCoef.add(0) + 1) as u32);
 
     let mut k = 1;
     while k < iNumNonzero {
         if iSRn == 2 {
+            let Some(ahexpt) = pAHexpt[0] else {
+                return ICERR_ERROR;
+            };
             encode_significant_run(
                 *aLocalCoef.add((k * 2) as usize),
-                15 - iLocation as Int,
-                *pAHexpt.add(0),
+                15 - iLocation as i32,
+                ahexpt.as_ptr(),
                 pOut,
             );
         }
-        iLocation = iLocation.wrapping_add((*aLocalCoef.add((k * 2) as usize) + 1) as UInt);
+        iLocation = iLocation.wrapping_add((*aLocalCoef.add((k * 2) as usize) + 1) as u32);
         iSRn = 1;
         if k == iNumNonzero - 1 {
             iSRn = 0;
@@ -986,26 +1071,25 @@ pub unsafe fn encode_block(
             iSRn = 2;
         }
         iLev = *aLocalCoef.add((k * 2 + 1) as usize);
-        let iSL = ((iLev + 1) as UInt > 2) as Int;
+        let iSL = ((iLev + 1) as u32 > 2) as i32;
         iIndex = iSRn * 2 + iSL;
         encode_index(
             bChroma,
-            iLocation as Int,
+            iLocation as i32,
             iCont,
             iIndex,
-            (iLev < 0) as Int,
-            pAHexpt.add(iContextOffset as usize),
+            (iLev < 0) as i32,
+            &mut pAHexpt[(iContextOffset + iCont + 1 + bChroma * 3) as usize],
             pOut,
         );
 
         iCont &= iSRn;
         if iSL != 0 {
             let abs_lev = if iLev < 0 { iLev.wrapping_neg() } else { iLev };
-            encode_significant_abs_level(
-                (abs_lev - 1) as UInt,
-                *pAHexpt.add((6 + iContextOffset + iCont) as usize),
-                pOut,
-            );
+            let Some(ahexpt) = pAHexpt[(6 + iContextOffset + iCont) as usize] else {
+                return ICERR_ERROR;
+            };
+            encode_significant_abs_level((abs_lev - 1) as u32, ahexpt.as_ptr(), pOut);
         }
         k += 1;
     }
@@ -1017,101 +1101,99 @@ pub unsafe fn encode_block(
 pub unsafe fn code_coeffs(
     p_sc: *mut CWMImageStrCodec,
     p_context: *mut CCodingContext,
-    _i_mbx: Int,
-    _i_mby: Int,
+    _i_mbx: i32,
+    _i_mby: i32,
     p_io: *mut tagBitIOInfo,
     p_io_fl: *mut tagBitIOInfo,
-) -> Int {
+) -> i32 {
     let cf = (*p_sc).m_param.cfColorFormat;
-    let i_channels = (*p_sc).m_param.cNumChannels as Int;
-    let i_planes = if cf == YUV_420 || cf == YUV_422 {
+    let i_channels = (*p_sc).m_param.cNumChannels as i32;
+    let i_planes = if cf == ColorFormat::Yuv420 || cf == ColorFormat::Yuv422 {
         1
     } else {
         i_channels
     };
     let p_mb_info = std::ptr::addr_of_mut!((*p_sc).MBInfo);
-    let mut p_scan: *mut CAdaptiveScan;
-    let mut i_n_blocks: Int = 4;
+    let mut i_n_blocks: i32 = 4;
     let mut i_model_bits = (*p_context).m_aModelAC.m_iFlcBits[0];
-    let mut i_flex: Int = 0;
-    let mut i_trim: Int = 0;
-    let mut i_mask: Int = 0;
-    let mut a_laplacian_mean: [Int; 2] = [0, 0];
-    let mut p_lm = a_laplacian_mean.as_mut_ptr();
-    let mut b_chroma: Bool = FALSE;
+    let mut i_flex: i32 = 0;
+    let mut i_trim: i32 = 0;
+    let mut i_mask: i32 = 0;
+    let mut a_laplacian_mean: [i32; 2] = [0, 0];
+    let mut lm_index = 0usize;
+    let mut b_chroma: i32 = 0;
 
     debug_assert!(i_model_bits < 16);
-    if (*p_context).m_iTrimFlexBits <= i_model_bits && (*p_sc).WMISCP.sbSubband != SB_NO_FLEXBITS {
+    if (*p_context).m_iTrimFlexBits <= i_model_bits
+        && (*p_sc).WMISCP.sbSubband != Subband::NoFlexbits
+    {
         i_trim = (*p_context).m_iTrimFlexBits;
         i_flex = i_model_bits - (*p_context).m_iTrimFlexBits;
         i_mask = (1 << i_flex) - 1;
     }
 
-    if (*p_sc).WMISCP.sbSubband != SB_NO_FLEXBITS {
+    if (*p_sc).WMISCP.sbSubband != Subband::NoFlexbits {
         write_is(p_sc, p_io_fl);
     }
 
-    if (*p_mb_info).iOrientation == 1 {
-        p_scan = (*p_context).m_aScanVert.as_mut_ptr();
+    let p_scan = if (*p_mb_info).iOrientation == 1 {
+        (*p_context).m_aScanVert.as_mut_ptr()
     } else {
-        p_scan = (*p_context).m_aScanHoriz.as_mut_ptr();
-    }
+        (*p_context).m_aScanHoriz.as_mut_ptr()
+    };
 
-    let mut i = 0;
-    while i < i_planes {
-        let mut i_pattern = (*p_mb_info).iCBP[i as usize];
+    for i in 0..i_planes as usize {
+        let mut i_pattern = (*p_mb_info).iCBP[i];
 
-        if cf == YUV_420 {
+        if cf == ColorFormat::Yuv420 {
             i_n_blocks = 6;
             i_pattern += ((*p_mb_info).iCBP[1] << 16) + ((*p_mb_info).iCBP[2] << 20);
-        } else if cf == YUV_422 {
+        } else if cf == ColorFormat::Yuv422 {
             i_n_blocks = 8;
             i_pattern += ((*p_mb_info).iCBP[1] << 16) + ((*p_mb_info).iCBP[2] << 24);
         }
 
-        let mut i_block = 0;
-        let mut i_index = 0;
-        while i_block < i_n_blocks {
+        let mut i_index = 0usize;
+        for i_block in 0..i_n_blocks {
             write_is(p_sc, p_io);
             if p_io != p_io_fl {
                 write_is(p_sc, p_io_fl);
             }
 
-            let mut i_subblock = 0;
-            while i_subblock < 4 {
-                let mut p_coeffs: *const PixelI = std::ptr::null();
-
-                if i_block < 4 {
-                    p_coeffs =
-                        (*p_sc).pPlane[i as usize].add(blk_offset[i_index as usize] as usize);
-                } else if cf == YUV_420 {
-                    p_coeffs = (*p_sc).pPlane[(i_block - 3) as usize]
-                        .add(blk_offset_uv[i_subblock as usize] as usize);
-                } else if cf == YUV_422 {
-                    p_coeffs = (*p_sc).pPlane[(1 + ((i_block - 4) >> 1)) as usize]
-                        .add(blk_offset_uv_422[((i_block & 1) * 4 + i_subblock) as usize] as usize);
-                }
+            for i_subblock in 0..4 {
+                let p_coeffs = if i_block < 4 {
+                    (*p_sc).pPlane[i]
+                        .map_or(std::ptr::null_mut(), std::ptr::NonNull::as_ptr)
+                        .add(blk_offset[i_index] as usize)
+                } else if cf == ColorFormat::Yuv420 {
+                    (*p_sc).pPlane[(i_block - 3) as usize]
+                        .map_or(std::ptr::null_mut(), std::ptr::NonNull::as_ptr)
+                        .add(blk_offset_uv[i_subblock as usize] as usize)
+                } else {
+                    debug_assert_eq!(cf, ColorFormat::Yuv422);
+                    (*p_sc).pPlane[(1 + ((i_block - 4) >> 1)) as usize]
+                        .map_or(std::ptr::null_mut(), std::ptr::NonNull::as_ptr)
+                        .add(blk_offset_uv_422[((i_block & 1) * 4 + i_subblock) as usize] as usize)
+                };
 
                 if (i_pattern & 1) == 0 {
                     if i_flex != 0 {
-                        let mut k = 1;
-                        while k < 16 {
-                            let data = *p_coeffs.add(dct_index[0][k as usize] as usize);
+                        for &dct in &dct_index[0][1..16] {
+                            let data = *p_coeffs.add(dct as usize);
                             let atdata =
                                 (if data < 0 { data.wrapping_neg() } else { data }) >> i_trim;
                             let mut word = atdata & i_mask;
                             let mut len = i_flex;
                             if atdata != 0 {
-                                word += word + ((data < 0) as Int);
+                                word += word + ((data < 0) as i32);
                                 len += 1;
                             }
-                            put_bit16z(p_io_fl, word as UInt, len as UInt);
-                            k += 1;
+                            put_bit16z(p_io_fl, word as u32, len as u32);
                         }
                     }
                 } else {
-                    let mut a_local_coef: [Int; 32] = [0; 32];
-                    let mut a_residual: [Int; 16] = [0; 16];
+                    let mut a_local_coef: [i32; 32] = [0; 32];
+                    let mut a_residual: [i32; 16] = [0; 16];
 
                     let i_num_nonzero = adaptive_scan(
                         p_coeffs,
@@ -1122,32 +1204,32 @@ pub unsafe fn code_coeffs(
                         a_local_coef.as_mut_ptr(),
                         16,
                     );
-                    *p_lm += i_num_nonzero;
-                    encode_block(
+                    a_laplacian_mean[lm_index] += i_num_nonzero;
+                    if encode_block(
                         b_chroma,
                         a_local_coef.as_ptr(),
                         i_num_nonzero,
-                        (*p_context).m_pAHexpt.as_mut_ptr(),
+                        &mut (*p_context).m_pAHexpt,
                         CTDC + CONTEXTX,
                         p_io,
                         1,
-                    );
+                    ) != ICERR_OK
+                    {
+                        return ICERR_ERROR;
+                    }
 
                     if i_flex != 0 {
-                        let mut k = 1;
-                        while k < 16 {
-                            let residual = a_residual[dct_index[0][k as usize] as usize];
+                        for &dct in &dct_index[0][1..16] {
+                            let residual = a_residual[dct as usize];
                             put_bit16z(
                                 p_io_fl,
-                                (residual >> 1) as UInt,
-                                (i_flex + (residual & 1)) as UInt,
+                                (residual >> 1) as u32,
+                                (i_flex + (residual & 1)) as u32,
                             );
-                            k += 1;
                         }
                     }
                 }
 
-                i_subblock += 1;
                 i_pattern >>= 1;
                 i_index += 1;
             }
@@ -1155,29 +1237,27 @@ pub unsafe fn code_coeffs(
             if i_block == 3 {
                 i_model_bits = (*p_context).m_aModelAC.m_iFlcBits[1];
                 debug_assert!(i_model_bits < 16);
-                p_lm = a_laplacian_mean.as_mut_ptr().add(1);
-                b_chroma = TRUE;
+                lm_index = 1;
+                b_chroma = 1;
                 i_trim = 0;
                 i_flex = 0;
                 i_mask = 0;
                 if (*p_context).m_iTrimFlexBits <= i_model_bits
-                    && (*p_sc).WMISCP.sbSubband != SB_NO_FLEXBITS
+                    && (*p_sc).WMISCP.sbSubband != Subband::NoFlexbits
                 {
                     i_trim = (*p_context).m_iTrimFlexBits;
                     i_flex = i_model_bits - i_trim;
                     i_mask = (1 << i_flex) - 1;
                 }
             }
-            i_block += 1;
         }
-        i += 1;
     }
 
     update_model_mb(
         cf,
         i_channels,
-        a_laplacian_mean.as_mut_ptr(),
-        std::ptr::addr_of_mut!((*p_context).m_aModelAC),
+        &mut a_laplacian_mean,
+        &mut (*p_context).m_aModelAC,
     );
 
     ICERR_OK
@@ -1187,34 +1267,34 @@ pub unsafe fn code_coeffs(
 pub unsafe fn code_cbp(
     p_sc: *mut CWMImageStrCodec,
     p_context: *mut CCodingContext,
-    _i_mbx: Int,
-    _i_mby: Int,
+    _i_mbx: i32,
+    _i_mby: i32,
     p_io: *mut tagBitIOInfo,
 ) {
     let cf = (*p_sc).m_param.cfColorFormat;
-    let i_channel = if cf == NCOMPONENT || cf == CMYK {
-        (*p_sc).m_param.cNumChannels as Int
+    let i_channel = if cf == ColorFormat::NComponent || cf == ColorFormat::Cmyk {
+        (*p_sc).m_param.cNumChannels as i32
     } else {
         1
     };
-    let mut i_diff_cbpcu: Int;
-    let mut i_diff_cbpcv: Int;
-    let mut i_diff_cbpcy: Int;
-    let mut i_dy: Int;
-    let mut i_block: Int;
-    let mut i: Int;
-    let mut k: Int;
-    const A_NUM_ONES: [Int; 16] = [0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4];
-    const A_TAB_LEN: [Int; 16] = [0, 2, 2, 2, 2, 2, 3, 2, 2, 3, 3, 2, 3, 2, 2, 0];
-    const A_TAB_CODE: [Int; 16] = [0, 0, 1, 0, 2, 1, 4, 3, 3, 5, 6, 2, 7, 1, 0, 0];
+    let mut i_diff_cbpcu: i32;
+    let mut i_diff_cbpcv: i32;
+    let mut i_diff_cbpcy: i32;
+    let mut i_dy: i32;
+    let mut i_block: i32;
+    let mut i: i32;
+    let mut k: i32;
+    const A_NUM_ONES: [i32; 16] = [0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4];
+    const A_TAB_LEN: [i32; 16] = [0, 2, 2, 2, 2, 2, 3, 2, 2, 3, 3, 2, 3, 2, 2, 0];
+    const A_TAB_CODE: [i32; 16] = [0, 0, 1, 0, 2, 1, 4, 3, 3, 5, 6, 2, 7, 1, 0, 0];
     let mut p_ah: *mut CAdaptiveHuffman;
-    let mut i_count: Int;
-    let mut i_pattern: Int;
-    let mut i_code: Int;
-    let mut i_code_u: Int = 0;
-    let mut i_code_v: Int = 0;
+    let mut i_count: i32;
+    let mut i_pattern: i32;
+    let mut i_code: i32;
+    let mut i_code_u: i32 = 0;
+    let mut i_code_v: i32 = 0;
 
-    pred_cbp_enc(p_sc, p_context);
+    pred_cbp_enc(&mut *p_sc, &mut *p_context);
     write_is(p_sc, p_io);
 
     i_diff_cbpcu = (*p_sc).MBInfo.iDiffCBP[1];
@@ -1224,7 +1304,7 @@ pub unsafe fn code_cbp(
     while i < i_channel {
         i_diff_cbpcy = (*p_sc).MBInfo.iDiffCBP[i as usize];
 
-        if cf == YUV_420 {
+        if cf == ColorFormat::Yuv420 {
             i_diff_cbpcy = (i_diff_cbpcy & 0xf)
                 + ((i_diff_cbpcu & 1) << 4)
                 + ((i_diff_cbpcv & 1) << 5)
@@ -1237,7 +1317,7 @@ pub unsafe fn code_cbp(
                 + ((i_diff_cbpcy & 0xf000) << 6)
                 + ((i_diff_cbpcu & 8) << 19)
                 + ((i_diff_cbpcv & 8) << 20);
-        } else if cf == YUV_422 {
+        } else if cf == ColorFormat::Yuv422 {
             i_diff_cbpcy = (i_diff_cbpcy & 0xf)
                 + ((i_diff_cbpcu & 1) << 4)
                 + ((i_diff_cbpcu & 4) << 3)
@@ -1262,36 +1342,45 @@ pub unsafe fn code_cbp(
 
         i_pattern = 0;
         i_dy = i_diff_cbpcy;
-        if cf == YUV_444 {
+        if cf == ColorFormat::Yuv444 {
             i_dy |= i_diff_cbpcu | i_diff_cbpcv;
         }
 
         i_block = 0;
         while i_block < 4 {
-            if cf == YUV_422 {
-                i_pattern |= (((i_dy & 0xff) != 0) as Int) * 0x10;
+            if cf == ColorFormat::Yuv422 {
+                i_pattern |= (((i_dy & 0xff) != 0) as i32) * 0x10;
                 i_dy >>= 8;
-            } else if cf == YUV_420 {
-                i_pattern |= (((i_dy & 0x3f) != 0) as Int) * 0x10;
+            } else if cf == ColorFormat::Yuv420 {
+                i_pattern |= (((i_dy & 0x3f) != 0) as i32) * 0x10;
                 i_dy >>= 6;
             } else {
-                i_pattern |= (((i_dy & 0xf) != 0) as Int) * 0x10;
+                i_pattern |= (((i_dy & 0xf) != 0) as i32) * 0x10;
                 i_dy >>= 4;
             }
             i_pattern >>= 1;
             i_block += 1;
         }
 
-        p_ah = (*p_context).m_pAdaptHuffCBPCY1;
+        let Some(adapt_huff_cbpcy1) = (*p_context).m_pAdaptHuffCBPCY1 else {
+            return;
+        };
+        p_ah = adapt_huff_cbpcy1.as_ptr();
         i_count = A_NUM_ONES[i_pattern as usize];
+        let Some(table) = (*p_ah).m_pTable else {
+            return;
+        };
+        let Some(delta) = (*p_ah).m_pDelta else {
+            return;
+        };
         put_bit16z(
             p_io,
-            *(*p_ah).m_pTable.add((i_count * 2 + 1) as usize) as _,
-            *(*p_ah).m_pTable.add((i_count * 2 + 2) as usize) as _,
+            table[(i_count * 2 + 1) as usize] as _,
+            table[(i_count * 2 + 2) as usize] as _,
         );
         (*p_ah).m_iDiscriminant = (*p_ah)
             .m_iDiscriminant
-            .wrapping_add(*(*p_ah).m_pDelta.add(i_count as usize));
+            .wrapping_add(delta[i_count as usize]);
         if A_TAB_LEN[i_pattern as usize] != 0 {
             put_bit16z(
                 p_io,
@@ -1302,19 +1391,19 @@ pub unsafe fn code_cbp(
 
         i_block = 0;
         while i_block < 4 {
-            if cf == YUV_444 {
+            if cf == ColorFormat::Yuv444 {
                 i_code = i_diff_cbpcy & 0xf;
                 i_code_u = i_diff_cbpcu & 0xf;
                 i_code_v = i_diff_cbpcv & 0xf;
-                i_code |= ((i_code_u != 0) as Int) << 4;
-                i_code |= ((i_code_v != 0) as Int) << 5;
+                i_code |= ((i_code_u != 0) as i32) << 4;
+                i_code |= ((i_code_v != 0) as i32) << 5;
                 i_diff_cbpcy >>= 4;
                 i_diff_cbpcu >>= 4;
                 i_diff_cbpcv >>= 4;
-            } else if cf == YUV_422 {
+            } else if cf == ColorFormat::Yuv422 {
                 i_code = i_diff_cbpcy & 0xff;
                 i_diff_cbpcy >>= 8;
-            } else if cf == YUV_420 {
+            } else if cf == ColorFormat::Yuv420 {
                 i_code = i_diff_cbpcy & 0x3f;
                 i_diff_cbpcy >>= 6;
             } else {
@@ -1323,14 +1412,14 @@ pub unsafe fn code_cbp(
             }
 
             if i_code != 0 {
-                const G_TAB0: [Int; 16] = [0, 1, 1, 2, 1, 3, 3, 4, 1, 3, 3, 4, 2, 4, 4, 5];
-                const G_FL0: [Int; 16] = [0, 2, 2, 1, 2, 2, 2, 2, 2, 2, 2, 2, 1, 2, 2, 0];
-                const G_CODE0: [Int; 16] = [0, 0, 1, 0, 2, 0, 1, 0, 3, 2, 3, 1, 1, 2, 3, 0];
-                let val: Int;
+                const G_TAB0: [i32; 16] = [0, 1, 1, 2, 1, 3, 3, 4, 1, 3, 3, 4, 2, 4, 4, 5];
+                const G_FL0: [i32; 16] = [0, 2, 2, 1, 2, 2, 2, 2, 2, 2, 2, 2, 1, 2, 2, 0];
+                const G_CODE0: [i32; 16] = [0, 0, 1, 0, 2, 0, 1, 0, 3, 2, 3, 1, 1, 2, 3, 0];
+                let val: i32;
                 let mut i_chroma = i_code >> 4;
                 i_code &= 0xf;
 
-                if cf == YUV_422 {
+                if cf == ColorFormat::Yuv422 {
                     i_code_u = i_chroma & 3;
                     i_code_v = (i_chroma >> 2) & 3;
                     i_chroma = if i_code_u == 0 { 0 } else { 1 };
@@ -1348,15 +1437,22 @@ pub unsafe fn code_cbp(
                 } else {
                     val = G_TAB0[i_code as usize] - 1;
                 }
-                p_ah = (*p_context).m_pAdaptHuffCBPCY;
+                let Some(adapt_huff_cbpcy) = (*p_context).m_pAdaptHuffCBPCY else {
+                    return;
+                };
+                p_ah = adapt_huff_cbpcy.as_ptr();
+                let Some(table) = (*p_ah).m_pTable else {
+                    return;
+                };
+                let Some(delta) = (*p_ah).m_pDelta else {
+                    return;
+                };
                 put_bit16z(
                     p_io,
-                    *(*p_ah).m_pTable.add((val * 2 + 1) as usize) as _,
-                    *(*p_ah).m_pTable.add((val * 2 + 2) as usize) as _,
+                    table[(val * 2 + 1) as usize] as _,
+                    table[(val * 2 + 2) as usize] as _,
                 );
-                (*p_ah).m_iDiscriminant = (*p_ah)
-                    .m_iDiscriminant
-                    .wrapping_add(*(*p_ah).m_pDelta.add(val as usize));
+                (*p_ah).m_iDiscriminant = (*p_ah).m_iDiscriminant.wrapping_add(delta[val as usize]);
 
                 if i_chroma != 0 {
                     if i_chroma == 1 {
@@ -1380,18 +1476,24 @@ pub unsafe fn code_cbp(
                     );
                 }
 
-                if cf == YUV_444 {
-                    p_ah = (*p_context).m_pAHexpt[1];
+                if cf == ColorFormat::Yuv444 {
+                    let Some(ahexpt) = (*p_context).m_pAHexpt[1] else {
+                        return;
+                    };
+                    p_ah = ahexpt.as_ptr();
                     i_pattern = i_code_u;
                     k = 0;
                     while k < 2 {
                         if i_pattern != 0 {
                             i_count = A_NUM_ONES[i_pattern as usize];
                             i_count -= 1;
+                            let Some(table) = (*p_ah).m_pTable else {
+                                return;
+                            };
                             put_bit16z(
                                 p_io,
-                                *(*p_ah).m_pTable.add((i_count * 2 + 1) as usize) as _,
-                                *(*p_ah).m_pTable.add((i_count * 2 + 2) as usize) as _,
+                                table[(i_count * 2 + 1) as usize] as _,
+                                table[(i_count * 2 + 2) as usize] as _,
                             );
                             if A_TAB_LEN[i_pattern as usize] != 0 {
                                 put_bit16z(
@@ -1404,7 +1506,7 @@ pub unsafe fn code_cbp(
                         i_pattern = i_code_v;
                         k += 1;
                     }
-                } else if cf == YUV_422 {
+                } else if cf == ColorFormat::Yuv422 {
                     i_pattern = i_code_u;
                     k = 0;
                     while k < 2 {
@@ -1429,33 +1531,44 @@ pub unsafe fn code_cbp(
 
 /// Original function: `EncodeMacroblockHighpass` at `original/jxrlib/image/encode/segenc.c:1158`.
 pub unsafe fn encode_macroblock_highpass(
-    p_sc: *mut CWMImageStrCodec,
-    p_context: *mut CCodingContext,
-    i_mbx: Int,
-    i_mby: Int,
-) -> Int {
+    p_sc: &mut CWMImageStrCodec,
+    p_context: &mut CCodingContext,
+    i_mbx: i32,
+    i_mby: i32,
+) -> i32 {
+    let p_sc = p_sc as *mut CWMImageStrCodec;
+    let p_context = p_context as *mut CCodingContext;
     let p_io = (*p_context).m_pIOAC;
     let p_io_fl = (*p_context).m_pIOFL;
 
-    if (*p_sc).WMISCP.bfBitstreamFormat != SPATIAL
-        && (*(*p_sc).pTile.add((*p_sc).cTileColumn)).cBitsHP > 0
+    if (*p_sc).WMISCP.bfBitstreamFormat != BitstreamFormat::Spatial
+        && (*(*p_sc)
+            .pTile
+            .map_or(std::ptr::null_mut(), NonNull::as_ptr)
+            .add((*p_sc).cTileColumn))
+        .cBitsHP
+            > 0
     {
         encode_qp_index(
-            p_io,
+            &mut *p_io,
             (*p_sc).MBInfo.iQIndexHP,
-            (*(*p_sc).pTile.add((*p_sc).cTileColumn)).cBitsHP,
+            (*(*p_sc)
+                .pTile
+                .map_or(std::ptr::null_mut(), NonNull::as_ptr)
+                .add((*p_sc).cTileColumn))
+            .cBitsHP,
         );
     }
 
     if (*p_sc).m_bResetRGITotals != 0 {
-        let i_scale: Int = 2;
-        let mut i_weight: Int = i_scale * 16;
+        let i_scale: i32 = 2;
+        let mut i_weight: i32 = i_scale * 16;
         (*p_context).m_aScanHoriz[0].uTotal = MAXTOTAL;
         (*p_context).m_aScanVert[0].uTotal = MAXTOTAL;
         let mut k = 1;
         while k < 16 {
-            (*p_context).m_aScanHoriz[k as usize].uTotal = i_weight as U32;
-            (*p_context).m_aScanVert[k as usize].uTotal = i_weight as U32;
+            (*p_context).m_aScanHoriz[k as usize].uTotal = i_weight as u32;
+            (*p_context).m_aScanVert[k as usize].uTotal = i_weight as u32;
             i_weight -= i_scale;
             k += 1;
         }
@@ -1467,7 +1580,7 @@ pub unsafe fn encode_macroblock_highpass(
     }
 
     if (*p_sc).m_bResetContext != 0 {
-        adapt_highpass_enc(p_context);
+        adapt_highpass_enc(&mut *p_context);
     }
 
     ICERR_OK

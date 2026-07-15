@@ -1,30 +1,31 @@
 // Auto-generated scaffold for a faithful JXRLib translation restart.
 // Keep one Rust item per original C item; replace stubs bottom-up.
 
-use crate::ULong;
+pub const NANOSECONDS_PER_SECOND: u64 = 1_000_000_000;
 
-pub type PERFTIMERTIME = ULong;
-pub const NANOSECONDS_PER_SECOND: PERFTIMERTIME = 1_000_000_000;
+use std::time::{Duration, Instant};
 
-pub const CS_UNINIT: libc::c_int = 0;
-pub const CS_RUNNING: libc::c_int = 1;
-pub const CS_STOPPED: libc::c_int = 2;
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PerfTimerClockState {
+    #[default]
+    Uninit,
+    Running,
+    Stopped,
+}
 
 /// Original struct: `PERFTIMERRESULTS` at `original/jxrlib/image/sys/perfTimer.h:73`.
-#[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
-pub struct PERFTIMERRESULTS {
-    pub iElapsedTime: PERFTIMERTIME,
-    pub iTicksPerSecond: PERFTIMERTIME,
-    pub iZeroTimeIntervals: PERFTIMERTIME,
+pub struct PerfTimerResults {
+    pub elapsed_time: u64,
+    pub ticks_per_second: u64,
+    pub zero_time_intervals: u64,
 }
 
 /// Original struct: `PERFTIMERSTATE` at `original/jxrlib/image/sys/perfTimer.h:94`.
-#[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
-pub struct PERFTIMERSTATE {
-    pub eState: libc::c_int,
-    pub iElapsedTime: PERFTIMERTIME,
-    pub iPrevStartTime: PERFTIMERTIME,
-    pub iZeroTimeIntervals: PERFTIMERTIME,
+pub struct PerfTimerState {
+    pub state: PerfTimerClockState,
+    pub elapsed_time: Duration,
+    pub previous_start_time: Option<Instant>,
+    pub zero_time_intervals: u64,
 }

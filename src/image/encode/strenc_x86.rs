@@ -2,23 +2,36 @@
 // Keep one Rust item per original C item; replace stubs bottom-up.
 
 use crate::image::sys::strcodec::CWMImageStrCodec;
-use crate::{Int, I32};
 
 /// Original function: `quantizeMacroblock` at `original/jxrlib/image/encode/strenc_x86.c:307`.
-pub unsafe fn quantize_macroblock_x86(pSC: *mut CWMImageStrCodec) -> Int {
-    let pTile = (*pSC).pTile.add((*pSC).cTileColumn);
+pub unsafe fn quantize_macroblock_x86(pSC: &mut CWMImageStrCodec) -> i32 {
+    let pSC = pSC as *mut CWMImageStrCodec;
+    let Some(p_tile_base) = (*pSC).pTile else {
+        return 0 as i32;
+    };
+    let pTile = p_tile_base.as_ptr().add((*pSC).cTileColumn);
     let pMBInfo = std::ptr::addr_of_mut!((*pSC).MBInfo);
 
     let mut iChannel = 0;
     while iChannel < 3 {
-        let pQPDC = (*pTile).pQuantizerDC[iChannel];
-        let pQPLP = (*pTile).pQuantizerLP[iChannel].add((*pMBInfo).iQIndexLP as usize);
-        let pQPHP = (*pTile).pQuantizerHP[iChannel].add((*pMBInfo).iQIndexHP as usize);
+        let Some(p_qpdc) = (*pTile).pQuantizerDC[iChannel] else {
+            return 0 as i32;
+        };
+        let Some(p_qplp_base) = (*pTile).pQuantizerLP[iChannel] else {
+            return 0 as i32;
+        };
+        let Some(p_qphp_base) = (*pTile).pQuantizerHP[iChannel] else {
+            return 0 as i32;
+        };
+        let pQPDC = p_qpdc.as_ptr();
+        let pQPLP = p_qplp_base.as_ptr().add((*pMBInfo).iQIndexLP as usize);
+        let pQPHP = p_qphp_base.as_ptr().add((*pMBInfo).iQIndexHP as usize);
 
         let mut j = 0;
         while j < 16 {
-            let pData =
-                (*pSC).pPlane[iChannel].add(crate::image::sys::strcodec::blk_offset[j] as usize);
+            let pData = (*pSC).pPlane[iChannel]
+                .map_or(std::ptr::null_mut(), std::ptr::NonNull::as_ptr)
+                .add(crate::image::sys::strcodec::blk_offset[j] as usize);
 
             if j == 0 {
                 *pData.add(0) = if (*pQPDC).iMan == 0 {
@@ -80,7 +93,7 @@ pub unsafe fn quantize_macroblock_x86(pSC: *mut CWMImageStrCodec) -> Int {
     let mut iChannel = 0;
     while iChannel < 3 {
         let pDC = (*pSC).MBInfo.iBlockDC[iChannel].as_mut_ptr();
-        let pData = (*pSC).pPlane[iChannel];
+        let pData = (*pSC).pPlane[iChannel].map_or(std::ptr::null_mut(), std::ptr::NonNull::as_ptr);
 
         let mut i = 0;
         while i < 16 {
@@ -91,7 +104,7 @@ pub unsafe fn quantize_macroblock_x86(pSC: *mut CWMImageStrCodec) -> Int {
         iChannel += 1;
     }
 
-    0 as I32
+    0 as i32
 }
 
 /// Original function: `StrEncOpt` at `original/jxrlib/image/encode/strenc_x86.c:376`.

@@ -1,6 +1,8 @@
 // Auto-generated scaffold for a faithful JXRLib translation restart.
 // Keep one Rust item per original C item; replace stubs bottom-up.
 
+use std::ptr::NonNull;
+
 use crate::image::decode::decode::{free_coding_context_dec, CWMDecoderParameters};
 use crate::image::decode::segdec::{
     decode_macroblock_dc, decode_macroblock_highpass, decode_macroblock_lowpass,
@@ -23,42 +25,41 @@ use crate::image::sys::strcodec::{
     MAX_CHANNELS, PACKETLENGTH,
 };
 use crate::image::sys::windowsmediaphoto::{
-    tagCWMIStrCodecParam, tagCWMImageInfo, tagCWMTranscodingParam, WMPStream, MAX_TILES, OL_NONE,
-    OL_TWO, ORIENTATION, O_FLIPH, O_FLIPV, O_FLIPVH, O_NONE, O_RCW, O_RCW_FLIPH, O_RCW_FLIPV,
-    O_RCW_FLIPVH, SB_ALL, SB_DC_ONLY, SB_MAX, SB_NO_FLEXBITS, SB_NO_HIGHPASS, SPATIAL,
+    tagCWMIStrCodecParam, tagCWMImageInfo, tagCWMTranscodingParam, AlphaMode, BitstreamFormat,
+    Orientation, Overlap, Subband, WMPStream, MAX_TILES,
 };
-use crate::jxrgluelib::jxrglue::{YUV_420, YUV_422, YUV_444, Y_ONLY};
-use crate::{Bool, Int, PixelI, FALSE, ICERR_ERROR, ICERR_OK, TRUE, U32, U8};
+use crate::jxrgluelib::jxrglue::ColorFormat;
+use crate::{FALSE, ICERR_ERROR, ICERR_OK, TRUE};
 
 use crate::image::encode::strenc::write_packet_header;
 
-const B_FLIP_V: [Bool; 8] = [FALSE, TRUE, FALSE, TRUE, TRUE, TRUE, FALSE, FALSE];
-const B_FLIP_H: [Bool; 8] = [FALSE, FALSE, TRUE, TRUE, FALSE, TRUE, FALSE, TRUE];
+const B_FLIP_V: [i32; 8] = [FALSE, TRUE, FALSE, TRUE, TRUE, TRUE, FALSE, FALSE];
+const B_FLIP_H: [i32; 8] = [FALSE, FALSE, TRUE, TRUE, FALSE, TRUE, FALSE, TRUE];
 
 /// Original struct: `CTileQPInfo` at `original/jxrlib/image/decode/JXRTranscode.c:63`.
 #[derive(Debug, Clone, Default)]
 pub struct CTileQPInfo {
-    pub dcMode: U8,
-    pub dcIndex: [U8; MAX_CHANNELS],
-    pub bUseDC: Bool,
-    pub lpNum: U8,
-    pub bUseDCAlpha: Bool,
-    pub lpNumAlpha: U8,
-    pub lpMode: [U8; 16],
-    pub lpIndex: [[U8; MAX_CHANNELS]; 16],
-    pub bUseLP: Bool,
-    pub hpNum: U8,
-    pub bUseLPAlpha: Bool,
-    pub hpNumAlpha: U8,
-    pub hpMode: [U8; 16],
-    pub hpIndex: [[U8; MAX_CHANNELS]; 16],
+    pub dcMode: u8,
+    pub dcIndex: [u8; MAX_CHANNELS],
+    pub bUseDC: i32,
+    pub lpNum: u8,
+    pub bUseDCAlpha: i32,
+    pub lpNumAlpha: u8,
+    pub lpMode: [u8; 16],
+    pub lpIndex: [[u8; MAX_CHANNELS]; 16],
+    pub bUseLP: i32,
+    pub hpNum: u8,
+    pub bUseLPAlpha: i32,
+    pub hpNumAlpha: u8,
+    pub hpMode: [u8; 16],
+    pub hpIndex: [[u8; MAX_CHANNELS]; 16],
 }
 
 /// Original function: `transcodeQuantizer` at `original/jxrlib/image/decode/JXRTranscode.c:83`.
 pub unsafe fn transcode_quantizer(
     p_io: *mut tagBitIOInfo,
-    c_index: *mut U8,
-    mut c_ch_mode: U8,
+    c_index: *mut u8,
+    mut c_ch_mode: u8,
     c_channel: usize,
 ) {
     if c_ch_mode > 2 {
@@ -66,19 +67,19 @@ pub unsafe fn transcode_quantizer(
     }
 
     if c_channel > 1 {
-        put_bit16(p_io, c_ch_mode as U32, 2);
+        put_bit16(p_io, c_ch_mode as u32, 2);
     } else {
         c_ch_mode = 0;
     }
 
-    put_bit16(p_io, *c_index.add(0) as U32, 8);
+    put_bit16(p_io, *c_index.add(0) as u32, 8);
 
     if c_ch_mode == 1 {
-        put_bit16(p_io, *c_index.add(1) as U32, 8);
+        put_bit16(p_io, *c_index.add(1) as u32, 8);
     } else if c_ch_mode > 0 {
         let mut i = 1;
         while i < c_channel {
-            put_bit16(p_io, *c_index.add(i) as U32, 8);
+            put_bit16(p_io, *c_index.add(i) as u32, 8);
             i += 1;
         }
     }
@@ -87,11 +88,11 @@ pub unsafe fn transcode_quantizer(
 /// Original function: `transcodeQuantizers` at `original/jxrlib/image/decode/JXRTranscode.c:105`.
 pub unsafe fn transcode_quantizers(
     p_io: *mut tagBitIOInfo,
-    c_index: *mut [U8; MAX_CHANNELS],
-    c_ch_mode: *mut U8,
-    c_num: U32,
+    c_index: *mut [u8; MAX_CHANNELS],
+    c_ch_mode: *mut u8,
+    c_num: u32,
     c_channel: usize,
-    b_copy: Bool,
+    b_copy: i32,
 ) {
     put_bit16(p_io, if b_copy == TRUE { 1 } else { 0 }, 1);
     if b_copy == FALSE {
@@ -114,10 +115,10 @@ pub unsafe fn transcode_quantizers(
 /// Original function: `transcodeQuantizersAlpha` at `original/jxrlib/image/decode/JXRTranscode.c:118`.
 pub unsafe fn transcode_quantizers_alpha(
     p_io: *mut tagBitIOInfo,
-    c_index: *mut [U8; MAX_CHANNELS],
-    c_num: U32,
+    c_index: *mut [u8; MAX_CHANNELS],
+    c_num: u32,
     i_channel: usize,
-    b_copy: Bool,
+    b_copy: i32,
 ) {
     put_bit16(p_io, if b_copy == TRUE { 1 } else { 0 }, 1);
     if b_copy == FALSE {
@@ -126,7 +127,7 @@ pub unsafe fn transcode_quantizers_alpha(
         put_bit16(p_io, c_num - 1, 4);
 
         while i < c_num {
-            put_bit16(p_io, (*c_index.add(i as usize))[i_channel] as U32, 8);
+            put_bit16(p_io, (*c_index.add(i as usize))[i_channel] as u32, 8);
             i += 1;
         }
     }
@@ -135,13 +136,22 @@ pub unsafe fn transcode_quantizers_alpha(
 /// Original function: `transcodeTileHeader` at `original/jxrlib/image/decode/JXRTranscode.c:131`.
 pub unsafe fn transcode_tile_header(p_sc: *mut CWMImageStrCodec, p_tile_qp_info: *mut CTileQPInfo) {
     if (*p_sc).m_bCtxLeft != 0 && (*p_sc).m_bCtxTop != 0 && (*p_sc).m_bSecondary == FALSE {
-        let p_context = (*p_sc).m_pCodingContext.add((*p_sc).cTileColumn);
-        let mut p_tile = (*p_sc).pTile.add((*p_sc).cTileColumn);
+        let Some(coding_context_base) = (*p_sc).m_pCodingContext.map(NonNull::as_ptr) else {
+            return;
+        };
+        let p_context = coding_context_base.add((*p_sc).cTileColumn);
+        let mut p_tile = (*p_sc)
+            .pTile
+            .map_or(std::ptr::null_mut(), NonNull::as_ptr)
+            .add((*p_sc).cTileColumn);
         let p_id = (((*p_sc).cTileRow * ((*p_sc).WMISCP.cNumOfSliceMinus1V as usize + 1)
             + (*p_sc).cTileColumn)
-            & 0x1f) as U8;
+            & 0x1f) as u8;
         let p_sc_alpha = if (*p_sc).m_param.bAlphaChannel != 0 {
-            (*p_sc).m_pNextSC
+            (*p_sc)
+                .m_pNextSC
+                .map(NonNull::as_ptr)
+                .unwrap_or(std::ptr::null_mut())
         } else {
             std::ptr::null_mut()
         };
@@ -149,15 +159,17 @@ pub unsafe fn transcode_tile_header(p_sc: *mut CWMImageStrCodec, p_tile_qp_info:
 
         write_packet_header(
             (*p_context).m_pIODC,
-            if (*p_sc).WMISCP.bfBitstreamFormat == SPATIAL {
+            if (*p_sc).WMISCP.bfBitstreamFormat == BitstreamFormat::Spatial {
                 0
             } else {
                 1
             },
             p_id,
         );
-        if (*p_sc).m_param.bTrimFlexbitsFlag != 0 && (*p_sc).WMISCP.bfBitstreamFormat == SPATIAL {
-            put_bit16((*p_context).m_pIODC, (*p_context).m_iTrimFlexBits as U32, 4);
+        if (*p_sc).m_param.bTrimFlexbitsFlag != 0
+            && (*p_sc).WMISCP.bfBitstreamFormat == BitstreamFormat::Spatial
+        {
+            put_bit16((*p_context).m_pIODC, (*p_context).m_iTrimFlexBits as u32, 4);
         }
 
         if ((*p_sc).m_param.uQPMode & 1) != 0 {
@@ -171,19 +183,19 @@ pub unsafe fn transcode_tile_header(p_sc: *mut CWMImageStrCodec, p_tile_qp_info:
         if !p_sc_alpha.is_null() && ((*p_sc_alpha).m_param.uQPMode & 1) != 0 {
             put_bit16(
                 (*p_context).m_pIODC,
-                (*p_tile_qp_info).dcIndex[i_alpha_pos] as U32,
+                (*p_tile_qp_info).dcIndex[i_alpha_pos] as u32,
                 8,
             );
         }
 
-        if (*p_sc).WMISCP.bfBitstreamFormat == SPATIAL {
-            if (*p_sc).WMISCP.sbSubband != SB_DC_ONLY {
+        if (*p_sc).WMISCP.bfBitstreamFormat == BitstreamFormat::Spatial {
+            if (*p_sc).WMISCP.sbSubband != Subband::DcOnly {
                 if ((*p_sc).m_param.uQPMode & 2) != 0 {
                     transcode_quantizers(
                         (*p_context).m_pIODC,
                         (*p_tile_qp_info).lpIndex.as_mut_ptr(),
                         (*p_tile_qp_info).lpMode.as_mut_ptr(),
-                        (*p_tile_qp_info).lpNum as U32,
+                        (*p_tile_qp_info).lpNum as u32,
                         (*p_sc).WMISCP.cChannel,
                         (*p_tile_qp_info).bUseDC,
                     );
@@ -192,18 +204,18 @@ pub unsafe fn transcode_tile_header(p_sc: *mut CWMImageStrCodec, p_tile_qp_info:
                     transcode_quantizers_alpha(
                         (*p_context).m_pIODC,
                         (*p_tile_qp_info).lpIndex.as_mut_ptr(),
-                        (*p_tile_qp_info).lpNumAlpha as U32,
+                        (*p_tile_qp_info).lpNumAlpha as u32,
                         i_alpha_pos,
                         (*p_tile_qp_info).bUseDCAlpha,
                     );
                 }
-                if (*p_sc).WMISCP.sbSubband != SB_NO_HIGHPASS {
+                if (*p_sc).WMISCP.sbSubband != Subband::NoHighpass {
                     if ((*p_sc).m_param.uQPMode & 4) != 0 {
                         transcode_quantizers(
                             (*p_context).m_pIODC,
                             (*p_tile_qp_info).hpIndex.as_mut_ptr(),
                             (*p_tile_qp_info).hpMode.as_mut_ptr(),
-                            (*p_tile_qp_info).hpNum as U32,
+                            (*p_tile_qp_info).hpNum as u32,
                             (*p_sc).WMISCP.cChannel,
                             (*p_tile_qp_info).bUseLP,
                         );
@@ -212,21 +224,21 @@ pub unsafe fn transcode_tile_header(p_sc: *mut CWMImageStrCodec, p_tile_qp_info:
                         transcode_quantizers_alpha(
                             (*p_context).m_pIODC,
                             (*p_tile_qp_info).hpIndex.as_mut_ptr(),
-                            (*p_tile_qp_info).hpNumAlpha as U32,
+                            (*p_tile_qp_info).hpNumAlpha as u32,
                             i_alpha_pos,
                             (*p_tile_qp_info).bUseLPAlpha,
                         );
                     }
                 }
             }
-        } else if (*p_sc).WMISCP.sbSubband != SB_DC_ONLY {
+        } else if (*p_sc).WMISCP.sbSubband != Subband::DcOnly {
             write_packet_header((*p_context).m_pIOLP, 2, p_id);
             if ((*p_sc).m_param.uQPMode & 2) != 0 {
                 transcode_quantizers(
                     (*p_context).m_pIOLP,
                     (*p_tile_qp_info).lpIndex.as_mut_ptr(),
                     (*p_tile_qp_info).lpMode.as_mut_ptr(),
-                    (*p_tile_qp_info).lpNum as U32,
+                    (*p_tile_qp_info).lpNum as u32,
                     (*p_sc).WMISCP.cChannel,
                     (*p_tile_qp_info).bUseDC,
                 );
@@ -235,20 +247,20 @@ pub unsafe fn transcode_tile_header(p_sc: *mut CWMImageStrCodec, p_tile_qp_info:
                 transcode_quantizers_alpha(
                     (*p_context).m_pIOLP,
                     (*p_tile_qp_info).lpIndex.as_mut_ptr(),
-                    (*p_tile_qp_info).lpNumAlpha as U32,
+                    (*p_tile_qp_info).lpNumAlpha as u32,
                     i_alpha_pos,
                     (*p_tile_qp_info).bUseDCAlpha,
                 );
             }
 
-            if (*p_sc).WMISCP.sbSubband != SB_NO_HIGHPASS {
+            if (*p_sc).WMISCP.sbSubband != Subband::NoHighpass {
                 write_packet_header((*p_context).m_pIOAC, 3, p_id);
                 if ((*p_sc).m_param.uQPMode & 4) != 0 {
                     transcode_quantizers(
                         (*p_context).m_pIOAC,
                         (*p_tile_qp_info).hpIndex.as_mut_ptr(),
                         (*p_tile_qp_info).hpMode.as_mut_ptr(),
-                        (*p_tile_qp_info).hpNum as U32,
+                        (*p_tile_qp_info).hpNum as u32,
                         (*p_sc).WMISCP.cChannel,
                         (*p_tile_qp_info).bUseLP,
                     );
@@ -257,16 +269,16 @@ pub unsafe fn transcode_tile_header(p_sc: *mut CWMImageStrCodec, p_tile_qp_info:
                     transcode_quantizers_alpha(
                         (*p_context).m_pIOAC,
                         (*p_tile_qp_info).hpIndex.as_mut_ptr(),
-                        (*p_tile_qp_info).hpNumAlpha as U32,
+                        (*p_tile_qp_info).hpNumAlpha as u32,
                         i_alpha_pos,
                         (*p_tile_qp_info).bUseLPAlpha,
                     );
                 }
 
-                if (*p_sc).WMISCP.sbSubband != SB_NO_FLEXBITS {
+                if (*p_sc).WMISCP.sbSubband != Subband::NoFlexbits {
                     write_packet_header((*p_context).m_pIOFL, 4, p_id);
                     if (*p_sc).m_param.bTrimFlexbitsFlag != 0 {
-                        put_bit16((*p_context).m_pIOFL, (*p_context).m_iTrimFlexBits as U32, 4);
+                        put_bit16((*p_context).m_pIOFL, (*p_context).m_iTrimFlexBits as u32, 4);
                     }
                 }
             }
@@ -274,43 +286,44 @@ pub unsafe fn transcode_tile_header(p_sc: *mut CWMImageStrCodec, p_tile_qp_info:
         (*p_tile).cBitsLP = if (*p_tile_qp_info).bUseDC != 0 {
             0
         } else {
-            dquant_bits((*p_tile_qp_info).lpNum) as U8
+            dquant_bits((*p_tile_qp_info).lpNum) as u8
         };
         (*p_tile).cBitsHP = if (*p_tile_qp_info).bUseLP != 0 {
             0
         } else {
-            dquant_bits((*p_tile_qp_info).hpNum) as U8
+            dquant_bits((*p_tile_qp_info).hpNum) as u8
         };
         if !p_sc_alpha.is_null() {
-            p_tile = (*p_sc_alpha).pTile.add((*p_sc).cTileColumn);
+            p_tile = (*p_sc_alpha)
+                .pTile
+                .map_or(std::ptr::null_mut(), NonNull::as_ptr)
+                .add((*p_sc).cTileColumn);
             (*p_tile).cBitsLP = if (*p_tile_qp_info).bUseDCAlpha != 0 {
                 0
             } else {
-                dquant_bits((*p_tile_qp_info).lpNumAlpha) as U8
+                dquant_bits((*p_tile_qp_info).lpNumAlpha) as u8
             };
             (*p_tile).cBitsHP = if (*p_tile_qp_info).bUseLPAlpha != 0 {
                 0
             } else {
-                dquant_bits((*p_tile_qp_info).hpNumAlpha) as U8
+                dquant_bits((*p_tile_qp_info).hpNumAlpha) as u8
             };
         }
     }
 }
 
 /// Original function: `transformDCBlock` at `original/jxrlib/image/decode/JXRTranscode.c:196`.
-pub unsafe fn transform_dc_block(
-    p_org: *mut PixelI,
-    p_dst: *mut PixelI,
-    o_orientation: ORIENTATION,
-) {
+pub fn transform_dc_block(p_org: &mut [i32], p_dst: &mut [i32], o_orientation: Orientation) {
+    debug_assert!(p_org.len() >= 16);
+    debug_assert!(p_dst.len() >= 16);
     let o = o_orientation as usize;
     let mut i;
 
     if B_FLIP_V[o] != FALSE {
         i = 0;
         while i < 16 {
-            *p_org.add(i + 1) = -*p_org.add(i + 1);
-            *p_org.add(i + 3) = -*p_org.add(i + 3);
+            p_org[i + 1] = -p_org[i + 1];
+            p_org[i + 3] = -p_org[i + 3];
             i += 4;
         }
     }
@@ -318,109 +331,103 @@ pub unsafe fn transform_dc_block(
     if B_FLIP_H[o] != FALSE {
         i = 0;
         while i < 4 {
-            *p_org.add(i + 4) = -*p_org.add(i + 4);
-            *p_org.add(i + 12) = -*p_org.add(i + 12);
+            p_org[i + 4] = -p_org[i + 4];
+            p_org[i + 12] = -p_org[i + 12];
             i += 1;
         }
     }
 
-    if o_orientation < O_RCW {
-        std::ptr::copy_nonoverlapping(p_org, p_dst, 16);
+    if o_orientation < Orientation::RotateCw {
+        p_dst[..16].copy_from_slice(&p_org[..16]);
     } else {
         i = 0;
         while i < 16 {
-            *p_dst.add(i) = *p_org.add((i >> 2) + ((i & 3) << 2));
+            p_dst[i] = p_org[(i >> 2) + ((i & 3) << 2)];
             i += 1;
         }
     }
 }
 
 /// Original function: `transformDCBlock422` at `original/jxrlib/image/decode/JXRTranscode.c:215`.
-pub unsafe fn transform_dc_block422(
-    p_org: *mut PixelI,
-    p_dst: *mut PixelI,
-    o_orientation: ORIENTATION,
-) {
-    debug_assert!(o_orientation < O_RCW);
+pub fn transform_dc_block422(p_org: &mut [i32], p_dst: &mut [i32], o_orientation: Orientation) {
+    debug_assert!(o_orientation < Orientation::RotateCw);
+    debug_assert!(p_org.len() >= 8);
+    debug_assert!(p_dst.len() >= 8);
     let o = o_orientation as usize;
 
     if B_FLIP_V[o] != FALSE {
-        *p_org.add(1) = -*p_org.add(1);
-        *p_org.add(3) = -*p_org.add(3);
-        *p_org.add(4) = -*p_org.add(4);
-        *p_org.add(5) = -*p_org.add(5);
-        *p_org.add(7) = -*p_org.add(7);
+        p_org[1] = -p_org[1];
+        p_org[3] = -p_org[3];
+        p_org[4] = -p_org[4];
+        p_org[5] = -p_org[5];
+        p_org[7] = -p_org[7];
     }
 
     if B_FLIP_H[o] != FALSE {
-        *p_org.add(2) = -*p_org.add(2);
-        *p_org.add(3) = -*p_org.add(3);
-        *p_org.add(6) = -*p_org.add(6);
-        *p_org.add(7) = -*p_org.add(7);
+        p_org[2] = -p_org[2];
+        p_org[3] = -p_org[3];
+        p_org[6] = -p_org[6];
+        p_org[7] = -p_org[7];
     }
 
     if B_FLIP_V[o] != FALSE {
-        *p_dst.add(0) = *p_org.add(0);
-        *p_dst.add(1) = *p_org.add(5);
-        *p_dst.add(2) = *p_org.add(6);
-        *p_dst.add(3) = *p_org.add(7);
-        *p_dst.add(4) = *p_org.add(4);
-        *p_dst.add(5) = *p_org.add(1);
-        *p_dst.add(6) = *p_org.add(2);
-        *p_dst.add(7) = *p_org.add(3);
+        p_dst[0] = p_org[0];
+        p_dst[1] = p_org[5];
+        p_dst[2] = p_org[6];
+        p_dst[3] = p_org[7];
+        p_dst[4] = p_org[4];
+        p_dst[5] = p_org[1];
+        p_dst[6] = p_org[2];
+        p_dst[7] = p_org[3];
     } else {
-        std::ptr::copy_nonoverlapping(p_org, p_dst, 8);
+        p_dst[..8].copy_from_slice(&p_org[..8]);
     }
 }
 
 /// Original function: `transformDCBlock420` at `original/jxrlib/image/decode/JXRTranscode.c:231`.
-pub unsafe fn transform_dc_block420(
-    p_org: *mut PixelI,
-    p_dst: *mut PixelI,
-    o_orientation: ORIENTATION,
-) {
+pub fn transform_dc_block420(p_org: &mut [i32], p_dst: &mut [i32], o_orientation: Orientation) {
+    debug_assert!(p_org.len() >= 4);
+    debug_assert!(p_dst.len() >= 4);
     let o = o_orientation as usize;
 
     if B_FLIP_V[o] != FALSE {
-        *p_org.add(1) = -*p_org.add(1);
-        *p_org.add(3) = -*p_org.add(3);
+        p_org[1] = -p_org[1];
+        p_org[3] = -p_org[3];
     }
 
     if B_FLIP_H[o] != FALSE {
-        *p_org.add(2) = -*p_org.add(2);
-        *p_org.add(3) = -*p_org.add(3);
+        p_org[2] = -p_org[2];
+        p_org[3] = -p_org[3];
     }
 
-    *p_dst.add(0) = *p_org.add(0);
-    *p_dst.add(3) = *p_org.add(3);
-    if o_orientation < O_RCW {
-        *p_dst.add(1) = *p_org.add(1);
-        *p_dst.add(2) = *p_org.add(2);
+    p_dst[0] = p_org[0];
+    p_dst[3] = p_org[3];
+    if o_orientation < Orientation::RotateCw {
+        p_dst[1] = p_org[1];
+        p_dst[2] = p_org[2];
     } else {
-        *p_dst.add(1) = *p_org.add(2);
-        *p_dst.add(2) = *p_org.add(1);
+        p_dst[1] = p_org[2];
+        p_dst[2] = p_org[1];
     }
 }
 
 /// Original function: `transformACBlocks` at `original/jxrlib/image/decode/JXRTranscode.c:246`.
-pub unsafe fn transform_ac_blocks(
-    p_org: *mut PixelI,
-    p_dst: *mut PixelI,
-    o_orientation: ORIENTATION,
-) {
-    let p_t = dct_index[0].as_ptr();
+pub fn transform_ac_blocks(p_org: &mut [i32], p_dst: &mut [i32], o_orientation: Orientation) {
+    debug_assert!(p_org.len() >= 256);
+    debug_assert!(p_dst.len() >= 256);
+    let p_t = &dct_index[0];
     let o = o_orientation as usize;
     let mut j = 0;
-    let mut p_o = p_org;
 
     while j < 16 {
+        let p_o = &mut p_org[j * 16..][..16];
         if B_FLIP_V[o] != FALSE {
             let mut i = 0;
             while i < 16 {
-                let i1 = *p_t.add(i + 1) as usize;
-                let i3 = *p_t.add(i + 3) as usize;
-                *p_o.add(i1) = -*p_o.add(i1);
-                *p_o.add(i3) = -*p_o.add(i3);
+                let i1 = p_t[i + 1] as usize;
+                let i3 = p_t[i + 3] as usize;
+                p_o[i1] = -p_o[i1];
+                p_o[i3] = -p_o[i3];
                 i += 4;
             }
         }
@@ -428,16 +435,15 @@ pub unsafe fn transform_ac_blocks(
         if B_FLIP_H[o] != FALSE {
             let mut i = 0;
             while i < 4 {
-                let i4 = *p_t.add(i + 4) as usize;
-                let i12 = *p_t.add(i + 12) as usize;
-                *p_o.add(i4) = -*p_o.add(i4);
-                *p_o.add(i12) = -*p_o.add(i12);
+                let i4 = p_t[i + 4] as usize;
+                let i12 = p_t[i + 12] as usize;
+                p_o[i4] = -p_o[i4];
+                p_o[i12] = -p_o[i12];
                 i += 1;
             }
         }
 
         j += 1;
-        p_o = p_o.add(16);
     }
 
     j = 0;
@@ -447,19 +453,16 @@ pub unsafe fn transform_ac_blocks(
             let ii = if B_FLIP_V[o] != FALSE { 3 - i } else { i };
             let jj = if B_FLIP_H[o] != FALSE { 3 - j } else { j };
 
-            if o_orientation < O_RCW {
-                std::ptr::copy_nonoverlapping(
-                    p_org.add((j * 4 + i) * 16),
-                    p_dst.add((jj * 4 + ii) * 16),
-                    16,
-                );
+            if o_orientation < Orientation::RotateCw {
+                let src = &p_org[(j * 4 + i) * 16..][..16];
+                let dst = &mut p_dst[(jj * 4 + ii) * 16..][..16];
+                dst.copy_from_slice(src);
             } else {
-                p_o = p_org.add((j * 4 + i) * 16);
-                let p_d = p_dst.add((ii * 4 + jj) * 16);
+                let p_o = &p_org[(j * 4 + i) * 16..][..16];
+                let p_d = &mut p_dst[(ii * 4 + jj) * 16..][..16];
                 let mut k = 1;
                 while k < 16 {
-                    *p_d.add(*p_t.add(k) as usize) =
-                        *p_o.add(*p_t.add((k >> 2) + ((k & 3) << 2)) as usize);
+                    p_d[p_t[k] as usize] = p_o[p_t[(k >> 2) + ((k & 3) << 2)] as usize];
                     k += 1;
                 }
             }
@@ -470,25 +473,23 @@ pub unsafe fn transform_ac_blocks(
 }
 
 /// Original function: `transformACBlocks422` at `original/jxrlib/image/decode/JXRTranscode.c:278`.
-pub unsafe fn transform_ac_blocks422(
-    p_org: *mut PixelI,
-    p_dst: *mut PixelI,
-    o_orientation: ORIENTATION,
-) {
-    debug_assert!(o_orientation < O_RCW);
-    let p_t = dct_index[0].as_ptr();
+pub fn transform_ac_blocks422(p_org: &mut [i32], p_dst: &mut [i32], o_orientation: Orientation) {
+    debug_assert!(o_orientation < Orientation::RotateCw);
+    debug_assert!(p_org.len() >= 128);
+    debug_assert!(p_dst.len() >= 128);
+    let p_t = &dct_index[0];
     let o = o_orientation as usize;
     let mut j = 0;
-    let mut p_o = p_org;
 
     while j < 8 {
+        let p_o = &mut p_org[j * 16..][..16];
         if B_FLIP_V[o] != FALSE {
             let mut i = 0;
             while i < 16 {
-                let i1 = *p_t.add(i + 1) as usize;
-                let i3 = *p_t.add(i + 3) as usize;
-                *p_o.add(i1) = -*p_o.add(i1);
-                *p_o.add(i3) = -*p_o.add(i3);
+                let i1 = p_t[i + 1] as usize;
+                let i3 = p_t[i + 3] as usize;
+                p_o[i1] = -p_o[i1];
+                p_o[i3] = -p_o[i3];
                 i += 4;
             }
         }
@@ -496,16 +497,15 @@ pub unsafe fn transform_ac_blocks422(
         if B_FLIP_H[o] != FALSE {
             let mut i = 0;
             while i < 4 {
-                let i4 = *p_t.add(i + 4) as usize;
-                let i12 = *p_t.add(i + 12) as usize;
-                *p_o.add(i4) = -*p_o.add(i4);
-                *p_o.add(i12) = -*p_o.add(i12);
+                let i4 = p_t[i + 4] as usize;
+                let i12 = p_t[i + 12] as usize;
+                p_o[i4] = -p_o[i4];
+                p_o[i12] = -p_o[i12];
                 i += 1;
             }
         }
 
         j += 1;
-        p_o = p_o.add(16);
     }
 
     j = 0;
@@ -515,11 +515,9 @@ pub unsafe fn transform_ac_blocks422(
             let ii = if B_FLIP_V[o] != FALSE { 3 - i } else { i };
             let jj = if B_FLIP_H[o] != FALSE { 1 - j } else { j };
 
-            std::ptr::copy_nonoverlapping(
-                p_org.add((j * 4 + i) * 16),
-                p_dst.add((jj * 4 + ii) * 16),
-                16,
-            );
+            let src = &p_org[(j * 4 + i) * 16..][..16];
+            let dst = &mut p_dst[(jj * 4 + ii) * 16..][..16];
+            dst.copy_from_slice(src);
             i += 1;
         }
         j += 1;
@@ -527,24 +525,22 @@ pub unsafe fn transform_ac_blocks422(
 }
 
 /// Original function: `transformACBlocks420` at `original/jxrlib/image/decode/JXRTranscode.c:305`.
-pub unsafe fn transform_ac_blocks420(
-    p_org: *mut PixelI,
-    p_dst: *mut PixelI,
-    o_orientation: ORIENTATION,
-) {
-    let p_t = dct_index[0].as_ptr();
+pub fn transform_ac_blocks420(p_org: &mut [i32], p_dst: &mut [i32], o_orientation: Orientation) {
+    debug_assert!(p_org.len() >= 64);
+    debug_assert!(p_dst.len() >= 64);
+    let p_t = &dct_index[0];
     let o = o_orientation as usize;
     let mut j = 0;
-    let mut p_o = p_org;
 
     while j < 4 {
+        let p_o = &mut p_org[j * 16..][..16];
         if B_FLIP_V[o] != FALSE {
             let mut i = 0;
             while i < 16 {
-                let i1 = *p_t.add(i + 1) as usize;
-                let i3 = *p_t.add(i + 3) as usize;
-                *p_o.add(i1) = -*p_o.add(i1);
-                *p_o.add(i3) = -*p_o.add(i3);
+                let i1 = p_t[i + 1] as usize;
+                let i3 = p_t[i + 3] as usize;
+                p_o[i1] = -p_o[i1];
+                p_o[i3] = -p_o[i3];
                 i += 4;
             }
         }
@@ -552,16 +548,15 @@ pub unsafe fn transform_ac_blocks420(
         if B_FLIP_H[o] != FALSE {
             let mut i = 0;
             while i < 4 {
-                let i4 = *p_t.add(i + 4) as usize;
-                let i12 = *p_t.add(i + 12) as usize;
-                *p_o.add(i4) = -*p_o.add(i4);
-                *p_o.add(i12) = -*p_o.add(i12);
+                let i4 = p_t[i + 4] as usize;
+                let i12 = p_t[i + 12] as usize;
+                p_o[i4] = -p_o[i4];
+                p_o[i12] = -p_o[i12];
                 i += 1;
             }
         }
 
         j += 1;
-        p_o = p_o.add(16);
     }
 
     j = 0;
@@ -571,19 +566,16 @@ pub unsafe fn transform_ac_blocks420(
             let ii = if B_FLIP_V[o] != FALSE { 1 - i } else { i };
             let jj = if B_FLIP_H[o] != FALSE { 1 - j } else { j };
 
-            if o_orientation < O_RCW {
-                std::ptr::copy_nonoverlapping(
-                    p_org.add((j * 2 + i) * 16),
-                    p_dst.add((jj * 2 + ii) * 16),
-                    16,
-                );
+            if o_orientation < Orientation::RotateCw {
+                let src = &p_org[(j * 2 + i) * 16..][..16];
+                let dst = &mut p_dst[(jj * 2 + ii) * 16..][..16];
+                dst.copy_from_slice(src);
             } else {
-                p_o = p_org.add((j * 2 + i) * 16);
-                let p_d = p_dst.add((ii * 2 + jj) * 16);
+                let p_o = &p_org[(j * 2 + i) * 16..][..16];
+                let p_d = &mut p_dst[(ii * 2 + jj) * 16..][..16];
                 let mut k = 1;
                 while k < 16 {
-                    *p_d.add(*p_t.add(k) as usize) =
-                        *p_o.add(*p_t.add((k >> 2) + ((k & 3) << 2)) as usize);
+                    p_d[p_t[k] as usize] = p_o[p_t[(k >> 2) + ((k & 3) << 2)] as usize];
                     k += 1;
                 }
             }
@@ -599,15 +591,9 @@ pub unsafe fn get_roi(
     p_core: *mut CWMImageStrCodecParameters,
     p_scp: *mut tagCWMIStrCodecParam,
     p_param: *mut tagCWMTranscodingParam,
-) -> Int {
+) -> i32 {
     let o_o = (*p_param).oOrientation;
-    let mut i: usize;
-    let mut j: usize;
-    let i_tile = libc::malloc(MAX_TILES as usize * std::mem::size_of::<usize>()).cast::<usize>();
-
-    if i_tile.is_null() {
-        return ICERR_ERROR;
-    }
+    let mut i_tile = [0usize; MAX_TILES as usize];
 
     if (*p_param).cLeftX + (*p_param).cWidth > (*p_ii).cWidth
         || (*p_param).cTopY + (*p_param).cHeight > (*p_ii).cHeight
@@ -619,8 +605,12 @@ pub unsafe fn get_roi(
     let mut c_height = (*p_param).cHeight;
     let mut i_left = (*p_param).cLeftX + (*p_core).cExtraPixelsLeft;
     let mut i_top = (*p_param).cTopY + (*p_core).cExtraPixelsTop;
-    if (*p_scp).olOverlap != OL_NONE && (*p_param).bIgnoreOverlap == FALSE {
-        let c_blurred = if (*p_scp).olOverlap == OL_TWO { 10 } else { 2 };
+    if (*p_scp).olOverlap != Overlap::None && (*p_param).bIgnoreOverlap == FALSE {
+        let c_blurred = if (*p_scp).olOverlap == Overlap::Two {
+            10
+        } else {
+            2
+        };
 
         if i_left > c_blurred {
             i_left -= c_blurred;
@@ -672,142 +662,155 @@ pub unsafe fn get_roi(
     (*p_param).cWidth = c_width;
     (*p_param).cHeight = c_height;
 
-    if o_o == O_FLIPH || o_o == O_FLIPVH || o_o == O_RCW_FLIPV || o_o == O_RCW_FLIPVH {
-        i = (*p_core).cExtraPixelsLeft;
+    if o_o == Orientation::FlipH
+        || o_o == Orientation::FlipVH
+        || o_o == Orientation::RotateCwFlipV
+        || o_o == Orientation::RotateCwFlipVH
+    {
+        let i = (*p_core).cExtraPixelsLeft;
         (*p_core).cExtraPixelsLeft = (*p_core).cExtraPixelsRight;
         (*p_core).cExtraPixelsRight = i;
     }
-    if o_o == O_FLIPV || o_o == O_FLIPVH || o_o == O_RCW || o_o == O_RCW_FLIPV {
-        i = (*p_core).cExtraPixelsTop;
+    if o_o == Orientation::FlipV
+        || o_o == Orientation::FlipVH
+        || o_o == Orientation::RotateCw
+        || o_o == Orientation::RotateCwFlipV
+    {
+        let i = (*p_core).cExtraPixelsTop;
         (*p_core).cExtraPixelsTop = (*p_core).cExtraPixelsBottom;
         (*p_core).cExtraPixelsBottom = i;
     }
-    if o_o >= O_RCW {
-        i = (*p_core).cExtraPixelsLeft;
+    if o_o >= Orientation::RotateCw {
+        let i = (*p_core).cExtraPixelsLeft;
         (*p_core).cExtraPixelsLeft = (*p_core).cExtraPixelsTop;
         (*p_core).cExtraPixelsTop = i;
-        i = (*p_core).cExtraPixelsRight;
+        let i = (*p_core).cExtraPixelsRight;
         (*p_core).cExtraPixelsRight = (*p_core).cExtraPixelsBottom;
         (*p_core).cExtraPixelsBottom = i;
     }
 
-    i = 0;
-    j = 0;
-    *i_tile.add(0) = 0;
-    while i <= (*p_scp).cNumOfSliceMinus1V as usize {
-        if (*p_scp).uiTileX[i] as usize >= mb_left && ((*p_scp).uiTileX[i] as usize) < mb_right {
-            if j >= MAX_TILES as usize {
-                j = MAX_TILES as usize - 1;
+    {
+        let scp = &mut *p_scp;
+        let tile_x_count = scp.cNumOfSliceMinus1V as usize + 1;
+        let mut selected_len = 0usize;
+        i_tile[0] = 0;
+        for &tile_x in scp.uiTileX[..tile_x_count].iter() {
+            let tile_x = tile_x as usize;
+            if (mb_left..mb_right).contains(&tile_x) {
+                i_tile[selected_len] = tile_x - mb_left;
+                selected_len += 1;
             }
-            *i_tile.add(j) = (*p_scp).uiTileX[i] as usize - mb_left;
-            j += 1;
         }
-        i += 1;
-    }
-    if *i_tile.add(0) == 0 {
-        (*p_scp).cNumOfSliceMinus1V = if j == 0 { 0 } else { (j - 1) as U32 };
-        i = 0;
-        while i < j {
-            (*p_scp).uiTileX[i] = *i_tile.add(i) as U32;
-            i += 1;
-        }
-    } else {
-        (*p_scp).uiTileX[0] = 0;
-        (*p_scp).cNumOfSliceMinus1V = j as U32;
-        i = 1;
-        while i <= j {
-            (*p_scp).uiTileX[i] = *i_tile.add(i - 1) as U32;
-            i += 1;
+        if i_tile[0] == 0 {
+            scp.cNumOfSliceMinus1V = selected_len.saturating_sub(1) as u32;
+            for (dst, &src) in scp.uiTileX.iter_mut().zip(i_tile[..selected_len].iter()) {
+                *dst = src as u32;
+            }
+        } else {
+            scp.uiTileX[0] = 0;
+            scp.cNumOfSliceMinus1V = selected_len as u32;
+            for (dst, &src) in scp.uiTileX[1..=selected_len]
+                .iter_mut()
+                .zip(i_tile[..selected_len].iter())
+            {
+                *dst = src as u32;
+            }
         }
     }
-    if o_o == O_FLIPH || o_o == O_FLIPVH || o_o == O_RCW_FLIPV || o_o == O_RCW_FLIPVH {
-        i = 0;
-        while i <= (*p_scp).cNumOfSliceMinus1V as usize {
-            *i_tile.add(i) = mb_right - mb_left - (*p_scp).uiTileX[i] as usize;
-            i += 1;
+    if o_o == Orientation::FlipH
+        || o_o == Orientation::FlipVH
+        || o_o == Orientation::RotateCwFlipV
+        || o_o == Orientation::RotateCwFlipVH
+    {
+        let scp = &mut *p_scp;
+        let tile_x_count = scp.cNumOfSliceMinus1V as usize + 1;
+        for (scratch, &tile_x) in i_tile.iter_mut().zip(scp.uiTileX[..tile_x_count].iter()) {
+            *scratch = mb_right - mb_left - tile_x as usize;
         }
-        (*p_scp).uiTileX[0] = 0;
-        i = 1;
-        while i <= (*p_scp).cNumOfSliceMinus1V as usize {
-            (*p_scp).uiTileX[i] = *i_tile.add((*p_scp).cNumOfSliceMinus1V as usize - i + 1) as U32;
-            i += 1;
+        scp.uiTileX[0] = 0;
+        for (dst, &src) in scp.uiTileX[1..tile_x_count]
+            .iter_mut()
+            .zip(i_tile[1..tile_x_count].iter().rev())
+        {
+            *dst = src as u32;
         }
     }
 
-    i = 0;
-    j = 0;
-    *i_tile.add(0) = 0;
-    while i <= (*p_scp).cNumOfSliceMinus1H as usize {
-        if (*p_scp).uiTileY[i] as usize >= mb_top && ((*p_scp).uiTileY[i] as usize) < mb_bottom {
-            if j >= MAX_TILES as usize {
-                j = MAX_TILES as usize - 1;
+    {
+        let scp = &mut *p_scp;
+        let tile_y_count = scp.cNumOfSliceMinus1H as usize + 1;
+        let mut selected_len = 0usize;
+        i_tile[0] = 0;
+        for &tile_y in scp.uiTileY[..tile_y_count].iter() {
+            let tile_y = tile_y as usize;
+            if (mb_top..mb_bottom).contains(&tile_y) {
+                i_tile[selected_len] = tile_y - mb_top;
+                selected_len += 1;
             }
-            *i_tile.add(j) = (*p_scp).uiTileY[i] as usize - mb_top;
-            j += 1;
         }
-        i += 1;
-    }
-    if *i_tile.add(0) == 0 {
-        (*p_scp).cNumOfSliceMinus1H = if j == 0 { 0 } else { (j - 1) as U32 };
-        i = 0;
-        while i < j {
-            (*p_scp).uiTileY[i] = *i_tile.add(i) as U32;
-            i += 1;
-        }
-    } else {
-        (*p_scp).uiTileY[0] = 0;
-        (*p_scp).cNumOfSliceMinus1H = j as U32;
-        i = 1;
-        while i <= j {
-            (*p_scp).uiTileY[i] = *i_tile.add(i - 1) as U32;
-            i += 1;
+        if i_tile[0] == 0 {
+            scp.cNumOfSliceMinus1H = selected_len.saturating_sub(1) as u32;
+            for (dst, &src) in scp.uiTileY.iter_mut().zip(i_tile[..selected_len].iter()) {
+                *dst = src as u32;
+            }
+        } else {
+            scp.uiTileY[0] = 0;
+            scp.cNumOfSliceMinus1H = selected_len as u32;
+            for (dst, &src) in scp.uiTileY[1..=selected_len]
+                .iter_mut()
+                .zip(i_tile[..selected_len].iter())
+            {
+                *dst = src as u32;
+            }
         }
     }
-    if o_o == O_FLIPV || o_o == O_FLIPVH || o_o == O_RCW || o_o == O_RCW_FLIPV {
-        i = 0;
-        while i <= (*p_scp).cNumOfSliceMinus1H as usize {
-            *i_tile.add(i) = mb_bottom - mb_top - (*p_scp).uiTileY[i] as usize;
-            i += 1;
+    if o_o == Orientation::FlipV
+        || o_o == Orientation::FlipVH
+        || o_o == Orientation::RotateCw
+        || o_o == Orientation::RotateCwFlipV
+    {
+        let scp = &mut *p_scp;
+        let tile_y_count = scp.cNumOfSliceMinus1H as usize + 1;
+        for (scratch, &tile_y) in i_tile.iter_mut().zip(scp.uiTileY[..tile_y_count].iter()) {
+            *scratch = mb_bottom - mb_top - tile_y as usize;
         }
-        (*p_scp).uiTileY[0] = 0;
-        i = 1;
-        while i <= (*p_scp).cNumOfSliceMinus1H as usize {
-            (*p_scp).uiTileY[i] = *i_tile.add((*p_scp).cNumOfSliceMinus1H as usize - i + 1) as U32;
-            i += 1;
+        scp.uiTileY[0] = 0;
+        for (dst, &src) in scp.uiTileY[1..tile_y_count]
+            .iter_mut()
+            .zip(i_tile[1..tile_y_count].iter().rev())
+        {
+            *dst = src as u32;
         }
     }
-    if o_o >= O_RCW {
-        i = 0;
-        while i <= (*p_scp).cNumOfSliceMinus1V as usize {
-            *i_tile.add(i) = (*p_scp).uiTileX[i] as usize;
-            i += 1;
+    if o_o >= Orientation::RotateCw {
+        let scp = &mut *p_scp;
+        let tile_x_count = scp.cNumOfSliceMinus1V as usize + 1;
+        let tile_y_count = scp.cNumOfSliceMinus1H as usize + 1;
+        for (scratch, &tile_x) in i_tile.iter_mut().zip(scp.uiTileX[..tile_x_count].iter()) {
+            *scratch = tile_x as usize;
         }
-        i = 0;
-        while i <= (*p_scp).cNumOfSliceMinus1H as usize {
-            (*p_scp).uiTileX[i] = (*p_scp).uiTileY[i];
-            i += 1;
+        for (dst, &src) in scp
+            .uiTileX
+            .iter_mut()
+            .zip(scp.uiTileY[..tile_y_count].iter())
+        {
+            *dst = src;
         }
-        i = 0;
-        while i <= (*p_scp).cNumOfSliceMinus1V as usize {
-            (*p_scp).uiTileY[i] = *i_tile.add(i) as U32;
-            i += 1;
+        for (dst, &src) in scp.uiTileY.iter_mut().zip(i_tile[..tile_x_count].iter()) {
+            *dst = src as u32;
         }
-        i = (*p_scp).cNumOfSliceMinus1H as usize;
-        (*p_scp).cNumOfSliceMinus1H = (*p_scp).cNumOfSliceMinus1V;
-        (*p_scp).cNumOfSliceMinus1V = i as U32;
+        std::mem::swap(&mut scp.cNumOfSliceMinus1H, &mut scp.cNumOfSliceMinus1V);
     }
-
-    libc::free(i_tile.cast::<libc::c_void>());
 
     ICERR_OK
 }
 
 /// Original function: `isTileBoundary` at `original/jxrlib/image/decode/JXRTranscode.c:445`.
-pub unsafe fn is_tile_boundary(p_tile_pos: *mut U32, c_tiles: U32, c_mbs: U32, i_pos: U32) -> Bool {
+pub unsafe fn is_tile_boundary(tile_pos: &[u32], c_tiles: u32, c_mbs: u32, i_pos: u32) -> i32 {
     let mut i = 0;
 
     while i < c_tiles {
-        if i_pos == *p_tile_pos.add(i as usize) * 16 {
+        if i_pos == tile_pos[i as usize] * 16 {
             break;
         }
         i += 1;
@@ -824,44 +827,44 @@ pub unsafe fn is_tile_boundary(p_tile_pos: *mut U32, c_tiles: U32, c_mbs: U32, i
 pub unsafe fn is_tile_extraction(
     p_sc: *mut CWMImageStrCodec,
     p_param: *mut tagCWMTranscodingParam,
-) -> Bool {
-    if (*p_param).bIgnoreOverlap == FALSE && (*p_sc).WMISCP.olOverlap == OL_NONE {
+) -> i32 {
+    if (*p_param).bIgnoreOverlap == FALSE && (*p_sc).WMISCP.olOverlap == Overlap::None {
         (*p_param).bIgnoreOverlap = TRUE;
     }
 
     if (*p_param).bIgnoreOverlap == TRUE
-        && (*p_param).oOrientation == O_NONE
+        && (*p_param).oOrientation == Orientation::None
         && (*p_param).bfBitstreamFormat == (*p_sc).WMISCP.bfBitstreamFormat
     {
-        if (*p_param).bfBitstreamFormat == SPATIAL
+        if (*p_param).bfBitstreamFormat == BitstreamFormat::Spatial
             && (*p_param).sbSubband != (*p_sc).WMISCP.sbSubband
         {
             return FALSE;
         }
 
         if is_tile_boundary(
-            (*p_sc).WMISCP.uiTileX.as_mut_ptr(),
+            &(*p_sc).WMISCP.uiTileX,
             (*p_sc).WMISCP.cNumOfSliceMinus1V + 1,
-            (*p_sc).cmbWidth as U32,
-            ((*p_param).cLeftX + (*p_sc).m_param.cExtraPixelsLeft) as U32,
+            (*p_sc).cmbWidth as u32,
+            ((*p_param).cLeftX + (*p_sc).m_param.cExtraPixelsLeft) as u32,
         ) != FALSE
             && is_tile_boundary(
-                (*p_sc).WMISCP.uiTileY.as_mut_ptr(),
+                &(*p_sc).WMISCP.uiTileY,
                 (*p_sc).WMISCP.cNumOfSliceMinus1H + 1,
-                (*p_sc).cmbHeight as U32,
-                ((*p_param).cTopY + (*p_sc).m_param.cExtraPixelsTop) as U32,
+                (*p_sc).cmbHeight as u32,
+                ((*p_param).cTopY + (*p_sc).m_param.cExtraPixelsTop) as u32,
             ) != FALSE
             && is_tile_boundary(
-                (*p_sc).WMISCP.uiTileX.as_mut_ptr(),
+                &(*p_sc).WMISCP.uiTileX,
                 (*p_sc).WMISCP.cNumOfSliceMinus1V + 1,
-                (*p_sc).cmbWidth as U32,
-                ((*p_param).cLeftX + (*p_param).cWidth + (*p_sc).m_param.cExtraPixelsLeft) as U32,
+                (*p_sc).cmbWidth as u32,
+                ((*p_param).cLeftX + (*p_param).cWidth + (*p_sc).m_param.cExtraPixelsLeft) as u32,
             ) != FALSE
             && is_tile_boundary(
-                (*p_sc).WMISCP.uiTileY.as_mut_ptr(),
+                &(*p_sc).WMISCP.uiTileY,
                 (*p_sc).WMISCP.cNumOfSliceMinus1H + 1,
-                (*p_sc).cmbHeight as U32,
-                ((*p_param).cTopY + (*p_param).cHeight + (*p_sc).m_param.cExtraPixelsTop) as U32,
+                (*p_sc).cmbHeight as u32,
+                ((*p_param).cTopY + (*p_param).cHeight + (*p_sc).m_param.cExtraPixelsTop) as u32,
             ) != FALSE
         {
             return TRUE;
@@ -878,16 +881,18 @@ pub unsafe fn wm_photo_transcode(
     p_stream_in: *mut WMPStream,
     p_stream_out: *mut WMPStream,
     p_param: *mut tagCWMTranscodingParam,
-) -> Int {
-    let mut mb_buf_alpha = [0 as PixelI; 256];
-    let mut p_frame_buf: *mut PixelI = std::ptr::null_mut();
-    let mut p_frame_buf_alpha: *mut PixelI = std::ptr::null_mut();
-    let mut p_mb_info: *mut tagCWMIMBInfo = std::ptr::null_mut();
-    let mut p_mb_info_alpha: *mut tagCWMIMBInfo = std::ptr::null_mut();
+) -> i32 {
+    let mut mb_buf_alpha = [0 as i32; 256];
+    let mut mb_buf = Vec::<i32>::new();
+    let mut frame_buf = Vec::<i32>::new();
+    let mut frame_buf_alpha = Vec::<i32>::new();
+    let mut mb_info = Vec::<tagCWMIMBInfo>::new();
+    let mut mb_info_alpha = Vec::<tagCWMIMBInfo>::new();
+    let mut tile_qp_info = Vec::<CTileQPInfo>::new();
+    let mut enc_index_table = Vec::<usize>::new();
     let mut a_decoder_param = CWMDecoderParameters::default();
-    let mut p_io_header_dec: *mut U8 = std::ptr::null_mut();
-    let mut p_io_header_enc: *mut U8 = std::ptr::null_mut();
-    let mut p_tile_qp_info: *mut CTileQPInfo = std::ptr::null_mut();
+    let mut io_header_dec = Vec::<usize>::new();
+    let mut io_header_enc = Vec::<usize>::new();
     let mut i_alpha_pos = 0usize;
 
     if p_stream_in.is_null() || p_stream_out.is_null() || p_param.is_null() {
@@ -895,13 +900,12 @@ pub unsafe fn wm_photo_transcode(
     }
 
     let mut o_o = (*p_param).oOrientation;
-    let p_sc_dec =
-        libc::calloc(1, std::mem::size_of::<CWMImageStrCodec>()).cast::<CWMImageStrCodec>();
-    if p_sc_dec.is_null() {
-        return ICERR_ERROR;
-    }
+    let mut p_sc_dec_storage = Box::<CWMImageStrCodec>::default();
+    let mut p_sc_dec_next_storage: Option<Box<CWMImageStrCodec>> = None;
+    let p_sc_dec = NonNull::from(p_sc_dec_storage.as_mut()).as_ptr();
+    let mut p_sc_dec_next = std::ptr::null_mut();
 
-    (*p_sc_dec).WMISCP.pWStream = p_stream_in;
+    (*p_sc_dec).WMISCP.pWStream = NonNull::new(p_stream_in);
     if read_wmi_header(
         std::ptr::addr_of_mut!((*p_sc_dec).WMII),
         std::ptr::addr_of_mut!((*p_sc_dec).WMISCP),
@@ -911,9 +915,9 @@ pub unsafe fn wm_photo_transcode(
         return ICERR_ERROR;
     }
 
-    if (*p_sc_dec).WMISCP.cfColorFormat == YUV_422 && o_o >= O_RCW {
-        (*p_param).oOrientation = O_NONE;
-        o_o = O_NONE;
+    if (*p_sc_dec).WMISCP.cfColorFormat == ColorFormat::Yuv422 && o_o >= Orientation::RotateCw {
+        (*p_param).oOrientation = Orientation::None;
+        o_o = Orientation::None;
     }
 
     (*p_sc_dec).cmbWidth = ((*p_sc_dec).WMII.cWidth
@@ -927,16 +931,16 @@ pub unsafe fn wm_photo_transcode(
         + 15)
         / 16;
     (*p_sc_dec).m_param.cNumChannels = (*p_sc_dec).WMISCP.cChannel;
-    (*p_sc_dec).m_Dparam = std::ptr::addr_of_mut!(a_decoder_param);
-    (*(*p_sc_dec).m_Dparam).bSkipFlexbits =
-        ((*p_sc_dec).WMISCP.sbSubband == SB_NO_FLEXBITS) as Bool;
+    (*p_sc_dec).m_Dparam = Some(NonNull::from(&mut a_decoder_param));
+    (*(*p_sc_dec).m_Dparam.unwrap().as_ptr()).bSkipFlexbits =
+        ((*p_sc_dec).WMISCP.sbSubband == Subband::NoFlexbits) as i32;
     (*p_sc_dec).m_param.bTranscode = TRUE;
 
     (*p_param).bIgnoreOverlap = is_tile_extraction(p_sc_dec, p_param);
 
-    let c_unit = if (*p_sc_dec).m_param.cfColorFormat == YUV_420 {
+    let c_unit = if (*p_sc_dec).m_param.cfColorFormat == ColorFormat::Yuv420 {
         384
-    } else if (*p_sc_dec).m_param.cfColorFormat == YUV_422 {
+    } else if (*p_sc_dec).m_param.cfColorFormat == ColorFormat::Yuv422 {
         512
     } else {
         256 * (*p_sc_dec).m_param.cNumChannels
@@ -944,70 +948,126 @@ pub unsafe fn wm_photo_transcode(
     if c_unit > 256 * MAX_CHANNELS {
         return ICERR_ERROR;
     }
-    let p_mb_buf = libc::malloc(c_unit * std::mem::size_of::<PixelI>()).cast::<PixelI>();
-    if p_mb_buf.is_null() {
+    if mb_buf.try_reserve_exact(c_unit).is_err() {
         return ICERR_ERROR;
     }
-    (*p_sc_dec).p1MBbuffer[0] = p_mb_buf;
-    (*p_sc_dec).p1MBbuffer[1] = (*p_sc_dec).p1MBbuffer[0].add(256);
+    mb_buf.resize(c_unit, 0);
+    let p_mb_buf = mb_buf.as_mut_ptr();
+    (*p_sc_dec).p1MBbuffer[0] = NonNull::new(p_mb_buf);
+    (*p_sc_dec).p1MBbuffer[1] =
+        (*p_sc_dec).p1MBbuffer[0].and_then(|p| NonNull::new(p.as_ptr().add(256)));
     let mut i = 2usize;
     while i < (*p_sc_dec).m_param.cNumChannels {
-        (*p_sc_dec).p1MBbuffer[i] =
-            (*p_sc_dec).p1MBbuffer[i - 1].add(if (*p_sc_dec).m_param.cfColorFormat == YUV_420 {
-                64
-            } else if (*p_sc_dec).m_param.cfColorFormat == YUV_422 {
-                128
-            } else {
-                256
-            });
+        (*p_sc_dec).p1MBbuffer[i] = (*p_sc_dec).p1MBbuffer[i - 1].and_then(|p| {
+            NonNull::new(p.as_ptr().add(
+                if (*p_sc_dec).m_param.cfColorFormat == ColorFormat::Yuv420 {
+                    64
+                } else if (*p_sc_dec).m_param.cfColorFormat == ColorFormat::Yuv422 {
+                    128
+                } else {
+                    256
+                },
+            ))
+        });
         i += 1;
     }
 
     if (*p_sc_dec).m_param.bAlphaChannel != 0 {
-        let mut sb: tagSimpleBitIO = std::mem::zeroed();
+        let mut sb = tagSimpleBitIO {
+            pWS: None,
+            cbRead: 0,
+            bAccumulator: 0,
+            cBitLeft: 0,
+        };
         i_alpha_pos = (*p_sc_dec).m_param.cNumChannels;
-        (*p_sc_dec).m_pNextSC =
-            libc::malloc(std::mem::size_of::<CWMImageStrCodec>()).cast::<CWMImageStrCodec>();
-        if (*p_sc_dec).m_pNextSC.is_null() {
+        p_sc_dec_next_storage = Some(Box::<CWMImageStrCodec>::default());
+        let Some(next_sc) = p_sc_dec_next_storage.as_mut() else {
             return ICERR_ERROR;
-        }
-        *(*p_sc_dec).m_pNextSC = (*p_sc_dec).clone();
-        (*(*p_sc_dec).m_pNextSC).p1MBbuffer[0] = mb_buf_alpha.as_mut_ptr();
-        (*(*p_sc_dec).m_pNextSC).WMISCP.cfColorFormat = Y_ONLY;
-        (*(*p_sc_dec).m_pNextSC).WMII.cfColorFormat = Y_ONLY;
-        (*(*p_sc_dec).m_pNextSC).m_param.cfColorFormat = Y_ONLY;
-        (*(*p_sc_dec).m_pNextSC).WMISCP.cChannel = 1;
-        (*(*p_sc_dec).m_pNextSC).m_param.cNumChannels = 1;
-        (*(*p_sc_dec).m_pNextSC).m_bSecondary = TRUE;
-        (*(*p_sc_dec).m_pNextSC).m_pNextSC = p_sc_dec;
+        };
+        let next_sc_ptr = NonNull::from(next_sc.as_mut());
+        (*p_sc_dec).m_pNextSC = Some(next_sc_ptr);
+        p_sc_dec_next = next_sc_ptr.as_ptr();
+        *p_sc_dec_next = (*p_sc_dec).clone();
+        (*p_sc_dec_next).pNextSCMemory = None;
+        (*p_sc_dec_next).m_pCodingContext = None;
+        (*p_sc_dec_next).pCodingContextMemory = None;
+        (*p_sc_dec_next).cNumCodingContext = 0;
+        (*p_sc_dec_next).m_ppBitIO = None;
+        (*p_sc_dec_next).m_ppBitIOMemory = None;
+        (*p_sc_dec_next).cBitIOMemory = 0;
+        (*p_sc_dec_next).pIndexTable = None;
+        (*p_sc_dec_next).pIndexTableMemory = None;
+        (*p_sc_dec_next).cIndexTableMemory = 0;
+        (*p_sc_dec_next).pTile = None;
+        (*p_sc_dec_next).pTileMemory = None;
+        (*p_sc_dec_next).cTileMemory = 0;
+        (*p_sc_dec_next).cResMemory = 0;
+        (*p_sc_dec_next).PredInfo = [None; MAX_CHANNELS];
+        (*p_sc_dec_next).PredInfoPrevRow = [None; MAX_CHANNELS];
+        (*p_sc_dec_next).pPredInfoMemory = None;
+        (*p_sc_dec_next).cPredInfoMemory = 0;
+        (*p_sc_dec_next).ppWStream = None;
+        (*p_sc_dec_next).ppWStreamMemory = None;
+        (*p_sc_dec_next).cWStreamMemory = 0;
+        (*p_sc_dec_next).cTempFileMemory = 0;
+        (*p_sc_dec_next).pResU = None;
+        (*p_sc_dec_next).pResV = None;
+        (*p_sc_dec_next).pResUMemory = None;
+        (*p_sc_dec_next).pResVMemory = None;
+        (*p_sc_dec_next).ppTempFileNameMemory = None;
+        (*p_sc_dec_next).pPostProcInfo = [[None; 2]; MAX_CHANNELS];
+        (*p_sc_dec_next).pPostProcInfoMemory = Default::default();
+        (*p_sc_dec_next).p1MBbuffer[0] = NonNull::new(mb_buf_alpha.as_mut_ptr());
+        (*p_sc_dec_next).WMISCP.cfColorFormat = ColorFormat::YOnly;
+        (*p_sc_dec_next).WMII.cfColorFormat = ColorFormat::YOnly;
+        (*p_sc_dec_next).m_param.cfColorFormat = ColorFormat::YOnly;
+        (*p_sc_dec_next).WMISCP.cChannel = 1;
+        (*p_sc_dec_next).m_param.cNumChannels = 1;
+        (*p_sc_dec_next).m_bUVResolutionChange = FALSE;
+        (*p_sc_dec_next).m_bSecondary = TRUE;
+        (*p_sc_dec_next).m_pNextSC = NonNull::new(p_sc_dec);
 
-        if attach_sb(std::ptr::addr_of_mut!(sb), (*p_sc_dec).WMISCP.pWStream) != ICERR_OK {
+        let Some(p_wstream) = (*p_sc_dec).WMISCP.pWStream.map(NonNull::as_ptr) else {
+            return ICERR_ERROR;
+        };
+        if attach_sb(&mut sb, &mut *p_wstream) != ICERR_OK {
             return ICERR_ERROR;
         }
         read_image_plane_header(
-            std::ptr::addr_of_mut!((*(*p_sc_dec).m_pNextSC).WMII),
-            std::ptr::addr_of_mut!((*(*p_sc_dec).m_pNextSC).WMISCP),
-            std::ptr::addr_of_mut!((*(*p_sc_dec).m_pNextSC).m_param),
-            std::ptr::addr_of_mut!(sb),
+            std::ptr::addr_of_mut!((*p_sc_dec_next).WMII),
+            std::ptr::addr_of_mut!((*p_sc_dec_next).WMISCP),
+            std::ptr::addr_of_mut!((*p_sc_dec_next).m_param),
+            &mut sb,
         );
-        detach_sb(std::ptr::addr_of_mut!(sb));
+        detach_sb(&mut sb);
 
-        if str_dec_init((*p_sc_dec).m_pNextSC) != ICERR_OK {
+        if str_dec_init(p_sc_dec_next) != ICERR_OK {
             return ICERR_ERROR;
         }
     } else {
-        (*p_param).uAlphaMode = 0;
+        (*p_param).uAlphaMode = AlphaMode::None as u8;
     }
+
+    let Some(alpha_mode) = AlphaMode::from_u8((*p_param).uAlphaMode) else {
+        return ICERR_ERROR;
+    };
+    let has_alpha_mode = alpha_mode != AlphaMode::None;
 
     let io_header_size =
         (PACKETLENGTH * 4 - 1) + PACKETLENGTH * 4 + std::mem::size_of::<tagBitIOInfo>();
-    p_io_header_dec = libc::calloc(1, io_header_size).cast::<U8>();
-    if p_io_header_dec.is_null() {
+    let io_header_words = io_header_size.div_ceil(std::mem::size_of::<usize>());
+    if io_header_dec.try_reserve_exact(io_header_words).is_err() {
         return ICERR_ERROR;
     }
-    (*p_sc_dec).pIOHeader = (((p_io_header_dec as usize + PACKETLENGTH * 4 - 1)
+    io_header_dec.resize(io_header_words, 0);
+    let p_io_header_dec = io_header_dec.as_mut_ptr().cast::<u8>();
+    let p_io_header_dec = (((p_io_header_dec as usize + PACKETLENGTH * 4 - 1)
         & !(PACKETLENGTH * 4 - 1))
         + PACKETLENGTH * 2) as *mut tagBitIOInfo;
+    let Some(p_io_header_dec) = NonNull::new(p_io_header_dec) else {
+        return ICERR_ERROR;
+    };
+    (*p_sc_dec).pIOHeader = Some(p_io_header_dec);
 
     if str_io_dec_init(p_sc_dec) != ICERR_OK {
         return ICERR_ERROR;
@@ -1015,46 +1075,50 @@ pub unsafe fn wm_photo_transcode(
     if str_dec_init(p_sc_dec) != ICERR_OK {
         return ICERR_ERROR;
     }
-    if (*p_sc_dec).m_param.bAlphaChannel != 0 && str_dec_init((*p_sc_dec).m_pNextSC) != ICERR_OK {
+    if (*p_sc_dec).m_param.bAlphaChannel != 0 && str_dec_init(p_sc_dec_next) != ICERR_OK {
         return ICERR_ERROR;
     }
 
-    let p_sc_enc =
-        libc::calloc(1, std::mem::size_of::<CWMImageStrCodec>()).cast::<CWMImageStrCodec>();
-    if p_sc_enc.is_null() {
-        return ICERR_ERROR;
-    }
+    let mut p_sc_enc_storage = Box::<CWMImageStrCodec>::default();
+    let mut p_sc_enc_next_storage: Option<Box<CWMImageStrCodec>> = None;
+    let p_sc_enc = NonNull::from(p_sc_enc_storage.as_mut()).as_ptr();
+    let mut p_sc_enc_next = std::ptr::null_mut();
 
     (*p_sc_enc).WMII = (*p_sc_dec).WMII;
     (*p_sc_enc).WMISCP = (*p_sc_dec).WMISCP;
     (*p_sc_enc).m_param = (*p_sc_dec).m_param.clone();
-    (*p_sc_enc).WMISCP.pWStream = p_stream_out;
+    (*p_sc_enc).WMISCP.pWStream = NonNull::new(p_stream_out);
     (*p_sc_enc).WMISCP.bfBitstreamFormat = (*p_param).bfBitstreamFormat;
     (*p_sc_enc).m_param.cfColorFormat = (*p_sc_enc).WMISCP.cfColorFormat;
-    (*p_sc_enc).m_param.cNumChannels = if (*p_sc_enc).WMISCP.cfColorFormat == Y_ONLY {
+    (*p_sc_enc).m_param.cNumChannels = if (*p_sc_enc).WMISCP.cfColorFormat == ColorFormat::YOnly {
         1
-    } else if (*p_sc_enc).WMISCP.cfColorFormat == YUV_444 {
+    } else if (*p_sc_enc).WMISCP.cfColorFormat == ColorFormat::Yuv444 {
         3
     } else {
         (*p_sc_enc).WMISCP.cChannel
     };
-    (*p_sc_enc).m_param.bAlphaChannel = ((*p_param).uAlphaMode > 0) as Bool;
+    (*p_sc_enc).m_param.bAlphaChannel = has_alpha_mode as i32;
     (*p_sc_enc).m_param.bTranscode = TRUE;
-    if (*p_param).sbSubband >= SB_MAX {
-        (*p_param).sbSubband = SB_ALL;
+    if (*p_param).sbSubband >= Subband::Max {
+        (*p_param).sbSubband = Subband::All;
     }
     if (*p_param).sbSubband > (*p_sc_enc).WMISCP.sbSubband {
         (*p_sc_enc).WMISCP.sbSubband = (*p_param).sbSubband;
     }
     (*p_sc_enc).m_bSecondary = FALSE;
 
-    p_io_header_enc = libc::calloc(1, io_header_size).cast::<U8>();
-    if p_io_header_enc.is_null() {
+    if io_header_enc.try_reserve_exact(io_header_words).is_err() {
         return ICERR_ERROR;
     }
-    (*p_sc_enc).pIOHeader = (((p_io_header_enc as usize + PACKETLENGTH * 4 - 1)
+    io_header_enc.resize(io_header_words, 0);
+    let p_io_header_enc = io_header_enc.as_mut_ptr().cast::<u8>();
+    let p_io_header_enc = (((p_io_header_enc as usize + PACKETLENGTH * 4 - 1)
         & !(PACKETLENGTH * 4 - 1))
         + PACKETLENGTH * 2) as *mut tagBitIOInfo;
+    let Some(p_io_header_enc) = NonNull::new(p_io_header_enc) else {
+        return ICERR_ERROR;
+    };
+    (*p_sc_enc).pIOHeader = Some(p_io_header_enc);
 
     i = 0;
     while i < (*p_sc_enc).m_param.cNumChannels {
@@ -1065,13 +1129,15 @@ pub unsafe fn wm_photo_transcode(
     let total_dec_index =
         (*p_sc_dec).cNumBitIO * ((*p_sc_dec).WMISCP.cNumOfSliceMinus1H as usize + 1);
     i = 1;
+    let dec_index_table = (*p_sc_dec).pIndexTable.map(NonNull::as_ptr);
     while i < total_dec_index {
-        if *(*p_sc_dec).pIndexTable.add(i) == 0 && i + 1 != total_dec_index {
-            *(*p_sc_dec).pIndexTable.add(i) = *(*p_sc_dec).pIndexTable.add(i + 1);
+        let Some(dec_index_table) = dec_index_table else {
+            return ICERR_ERROR;
+        };
+        if *dec_index_table.add(i) == 0 && i + 1 != total_dec_index {
+            *dec_index_table.add(i) = *dec_index_table.add(i + 1);
         }
-        if *(*p_sc_dec).pIndexTable.add(i) != 0
-            && *(*p_sc_dec).pIndexTable.add(i) < *(*p_sc_dec).pIndexTable.add(i - 1)
-        {
+        if *dec_index_table.add(i) != 0 && *dec_index_table.add(i) < *dec_index_table.add(i - 1) {
             (*p_param).bIgnoreOverlap = FALSE;
         }
         i += 1;
@@ -1109,169 +1175,278 @@ pub unsafe fn wm_photo_transcode(
     let mb_height = mb_bottom - mb_top;
     (*p_sc_enc).cmbWidth = mb_width;
     (*p_sc_enc).cmbHeight = mb_height;
-    if o_o >= O_RCW {
+    if o_o >= Orientation::RotateCw {
         std::mem::swap(&mut (*p_sc_enc).WMII.cWidth, &mut (*p_sc_enc).WMII.cHeight);
         std::mem::swap(&mut (*p_sc_enc).cmbWidth, &mut (*p_sc_enc).cmbHeight);
     }
 
-    if o_o != O_NONE {
+    if o_o != Orientation::None {
         let frame_count = (*p_sc_enc).cmbWidth * (*p_sc_enc).cmbHeight;
-        p_frame_buf =
-            libc::malloc(frame_count * c_unit * std::mem::size_of::<PixelI>()).cast::<PixelI>();
-        if p_frame_buf.is_null()
-            || frame_count * c_unit * std::mem::size_of::<PixelI>() < frame_count * c_unit
-        {
+        let Some(frame_sample_count) = frame_count.checked_mul(c_unit) else {
+            return ICERR_ERROR;
+        };
+        let Some(frame_byte_count) = frame_sample_count.checked_mul(std::mem::size_of::<i32>())
+        else {
+            return ICERR_ERROR;
+        };
+        if frame_byte_count < frame_sample_count {
             return ICERR_ERROR;
         }
-        p_mb_info = libc::malloc(frame_count * std::mem::size_of::<tagCWMIMBInfo>())
-            .cast::<tagCWMIMBInfo>();
-        if p_mb_info.is_null() || frame_count * std::mem::size_of::<tagCWMIMBInfo>() < frame_count {
+        if frame_buf.try_reserve_exact(frame_sample_count).is_err() {
             return ICERR_ERROR;
         }
-        if (*p_param).uAlphaMode > 0 {
-            p_frame_buf_alpha =
-                libc::malloc(frame_count * 256 * std::mem::size_of::<PixelI>()).cast::<PixelI>();
-            if p_frame_buf_alpha.is_null()
-                || frame_count * 256 * std::mem::size_of::<PixelI>() < frame_count * 256
+        frame_buf.resize(frame_sample_count, 0);
+
+        let Some(mb_info_byte_count) =
+            frame_count.checked_mul(std::mem::size_of::<tagCWMIMBInfo>())
+        else {
+            return ICERR_ERROR;
+        };
+        if mb_info_byte_count < frame_count {
+            return ICERR_ERROR;
+        }
+        if mb_info.try_reserve_exact(frame_count).is_err() {
+            return ICERR_ERROR;
+        }
+        mb_info.resize_with(frame_count, tagCWMIMBInfo::default);
+
+        if has_alpha_mode {
+            let Some(alpha_sample_count) = frame_count.checked_mul(256) else {
+                return ICERR_ERROR;
+            };
+            let Some(alpha_byte_count) = alpha_sample_count.checked_mul(std::mem::size_of::<i32>())
+            else {
+                return ICERR_ERROR;
+            };
+            if alpha_byte_count < alpha_sample_count {
+                return ICERR_ERROR;
+            }
+            if frame_buf_alpha
+                .try_reserve_exact(alpha_sample_count)
+                .is_err()
             {
                 return ICERR_ERROR;
             }
-            p_mb_info_alpha = libc::malloc(frame_count * std::mem::size_of::<tagCWMIMBInfo>())
-                .cast::<tagCWMIMBInfo>();
-            if p_mb_info_alpha.is_null()
-                || frame_count * std::mem::size_of::<tagCWMIMBInfo>() < frame_count
-            {
+            frame_buf_alpha.resize(alpha_sample_count, 0);
+
+            if mb_info_alpha.try_reserve_exact(frame_count).is_err() {
                 return ICERR_ERROR;
             }
+            mb_info_alpha.resize_with(frame_count, tagCWMIMBInfo::default);
         }
     }
 
-    if o_o < O_RCW && (*p_sc_enc).WMII.oOrientation < O_RCW {
+    if o_o < Orientation::RotateCw && (*p_sc_enc).WMII.oOrientation < Orientation::RotateCw {
         (*p_sc_enc).WMII.oOrientation ^= o_o;
-    } else if o_o >= O_RCW && (*p_sc_enc).WMII.oOrientation >= O_RCW {
+    } else if o_o >= Orientation::RotateCw && (*p_sc_enc).WMII.oOrientation >= Orientation::RotateCw
+    {
         (*p_sc_enc).WMII.oOrientation ^= o_o;
         (*p_sc_enc).WMII.oOrientation =
-            ((*p_sc_enc).WMII.oOrientation & 1) * 2 + ((*p_sc_enc).WMII.oOrientation >> 1);
-    } else if o_o >= O_RCW && (*p_sc_enc).WMII.oOrientation < O_RCW {
+            match ((*p_sc_enc).WMII.oOrientation & 1) * 2 + ((*p_sc_enc).WMII.oOrientation >> 1) {
+                0 => Orientation::None,
+                1 => Orientation::FlipV,
+                2 => Orientation::FlipH,
+                3 => Orientation::FlipVH,
+                4 => Orientation::RotateCw,
+                5 => Orientation::RotateCwFlipV,
+                6 => Orientation::RotateCwFlipH,
+                7 => Orientation::RotateCwFlipVH,
+                _ => Orientation::Max,
+            };
+    } else if o_o >= Orientation::RotateCw && (*p_sc_enc).WMII.oOrientation < Orientation::RotateCw
+    {
         (*p_sc_enc).WMII.oOrientation =
             o_o ^ (((*p_sc_enc).WMII.oOrientation & 1) * 2 + ((*p_sc_enc).WMII.oOrientation >> 1));
     } else {
-        (*p_sc_enc).WMII.oOrientation ^= (o_o & 1) * 2 + (o_o >> 1);
+        (*p_sc_enc).WMII.oOrientation ^= match (o_o & 1) * 2 + (o_o >> 1) {
+            0 => Orientation::None,
+            1 => Orientation::FlipV,
+            2 => Orientation::FlipH,
+            3 => Orientation::FlipVH,
+            4 => Orientation::RotateCw,
+            5 => Orientation::RotateCwFlipV,
+            6 => Orientation::RotateCwFlipH,
+            7 => Orientation::RotateCwFlipVH,
+            _ => Orientation::Max,
+        };
     }
 
     if (*p_param).bIgnoreOverlap == TRUE {
-        attach_is_write((*p_sc_enc).pIOHeader, (*p_sc_enc).WMISCP.pWStream);
+        let Some(p_wstream) = (*p_sc_enc).WMISCP.pWStream.map(NonNull::as_ptr) else {
+            return ICERR_ERROR;
+        };
+        let Some(p_io_header) = (*p_sc_enc).pIOHeader.map(NonNull::as_ptr) else {
+            return ICERR_ERROR;
+        };
+        attach_is_write(p_io_header, p_wstream);
         (*p_sc_enc).pTile = (*p_sc_dec).pTile;
+        (*p_sc_enc).pTileMemory = None;
+        (*p_sc_enc).cTileMemory = 0;
         if (*p_sc_enc)
             .WMISCP
             .cNumOfSliceMinus1H
             .wrapping_add((*p_sc_enc).WMISCP.cNumOfSliceMinus1V)
             == 0
-            && (*p_sc_enc).WMISCP.bfBitstreamFormat == SPATIAL
+            && (*p_sc_enc).WMISCP.bfBitstreamFormat == BitstreamFormat::Spatial
         {
             (*p_sc_enc).m_param.bIndexTable = FALSE;
         }
         write_wmi_header(p_sc_enc);
     } else {
-        let tile_qp_count = if o_o == O_NONE {
+        let tile_qp_count = if o_o == Orientation::None {
             1
         } else {
             ((*p_sc_enc).WMISCP.cNumOfSliceMinus1H as usize + 1)
                 * ((*p_sc_enc).WMISCP.cNumOfSliceMinus1V as usize + 1)
         };
-        p_tile_qp_info =
-            libc::calloc(tile_qp_count, std::mem::size_of::<CTileQPInfo>()).cast::<CTileQPInfo>();
-        if p_tile_qp_info.is_null()
-            || tile_qp_count * std::mem::size_of::<CTileQPInfo>() < tile_qp_count
-        {
+        let Some(tile_qp_byte_count) =
+            tile_qp_count.checked_mul(std::mem::size_of::<CTileQPInfo>())
+        else {
+            return ICERR_ERROR;
+        };
+        if tile_qp_byte_count < tile_qp_count {
             return ICERR_ERROR;
         }
+        if tile_qp_info.try_reserve_exact(tile_qp_count).is_err() {
+            return ICERR_ERROR;
+        }
+        tile_qp_info.resize_with(tile_qp_count, CTileQPInfo::default);
         if str_enc_init(p_sc_enc) != ICERR_OK {
             return ICERR_ERROR;
         }
     }
 
-    if (*p_param).uAlphaMode > 0 {
-        (*p_sc_enc).m_pNextSC =
-            libc::malloc(std::mem::size_of::<CWMImageStrCodec>()).cast::<CWMImageStrCodec>();
-        if (*p_sc_enc).m_pNextSC.is_null() {
+    if has_alpha_mode {
+        p_sc_enc_next_storage = Some(Box::<CWMImageStrCodec>::default());
+        let Some(next_sc) = p_sc_enc_next_storage.as_mut() else {
             return ICERR_ERROR;
-        }
-        *(*p_sc_enc).m_pNextSC = (*p_sc_enc).clone();
-        (*(*p_sc_enc).m_pNextSC).pPlane[0] = (*(*p_sc_dec).m_pNextSC).p1MBbuffer[0];
-        (*(*p_sc_enc).m_pNextSC).WMISCP.cfColorFormat = Y_ONLY;
-        (*(*p_sc_enc).m_pNextSC).WMII.cfColorFormat = Y_ONLY;
-        (*(*p_sc_enc).m_pNextSC).m_param.cfColorFormat = Y_ONLY;
-        (*(*p_sc_enc).m_pNextSC).WMISCP.cChannel = 1;
-        (*(*p_sc_enc).m_pNextSC).m_param.cNumChannels = 1;
-        (*(*p_sc_enc).m_pNextSC).m_bSecondary = TRUE;
-        (*(*p_sc_enc).m_pNextSC).m_pNextSC = p_sc_enc;
-        (*(*p_sc_enc).m_pNextSC).m_param = (*(*p_sc_dec).m_pNextSC).m_param.clone();
+        };
+        let next_sc_ptr = NonNull::from(next_sc.as_mut());
+        (*p_sc_enc).m_pNextSC = Some(next_sc_ptr);
+        p_sc_enc_next = next_sc_ptr.as_ptr();
+        *p_sc_enc_next = (*p_sc_enc).clone();
+        (*p_sc_enc_next).pNextSCMemory = None;
+        (*p_sc_enc_next).m_pCodingContext = None;
+        (*p_sc_enc_next).pCodingContextMemory = None;
+        (*p_sc_enc_next).cNumCodingContext = 0;
+        (*p_sc_enc_next).m_ppBitIO = None;
+        (*p_sc_enc_next).m_ppBitIOMemory = None;
+        (*p_sc_enc_next).cBitIOMemory = 0;
+        (*p_sc_enc_next).pIndexTable = None;
+        (*p_sc_enc_next).pIndexTableMemory = None;
+        (*p_sc_enc_next).cIndexTableMemory = 0;
+        (*p_sc_enc_next).pTile = None;
+        (*p_sc_enc_next).pTileMemory = None;
+        (*p_sc_enc_next).cTileMemory = 0;
+        (*p_sc_enc_next).cResMemory = 0;
+        (*p_sc_enc_next).PredInfo = [None; MAX_CHANNELS];
+        (*p_sc_enc_next).PredInfoPrevRow = [None; MAX_CHANNELS];
+        (*p_sc_enc_next).pPredInfoMemory = None;
+        (*p_sc_enc_next).cPredInfoMemory = 0;
+        (*p_sc_enc_next).ppWStream = None;
+        (*p_sc_enc_next).ppWStreamMemory = None;
+        (*p_sc_enc_next).cWStreamMemory = 0;
+        (*p_sc_enc_next).cTempFileMemory = 0;
+        (*p_sc_enc_next).pResU = None;
+        (*p_sc_enc_next).pResV = None;
+        (*p_sc_enc_next).pResUMemory = None;
+        (*p_sc_enc_next).pResVMemory = None;
+        (*p_sc_enc_next).ppTempFileNameMemory = None;
+        (*p_sc_enc_next).pPostProcInfo = [[None; 2]; MAX_CHANNELS];
+        (*p_sc_enc_next).pPostProcInfoMemory = Default::default();
+        (*p_sc_enc_next).pPlane[0] = (*p_sc_dec_next).p1MBbuffer[0];
+        (*p_sc_enc_next).WMISCP.cfColorFormat = ColorFormat::YOnly;
+        (*p_sc_enc_next).WMII.cfColorFormat = ColorFormat::YOnly;
+        (*p_sc_enc_next).m_param.cfColorFormat = ColorFormat::YOnly;
+        (*p_sc_enc_next).WMISCP.cChannel = 1;
+        (*p_sc_enc_next).m_param.cNumChannels = 1;
+        (*p_sc_enc_next).m_bUVResolutionChange = FALSE;
+        (*p_sc_enc_next).m_bSecondary = TRUE;
+        (*p_sc_enc_next).m_pNextSC = NonNull::new(p_sc_enc);
+        (*p_sc_enc_next).m_param = (*p_sc_dec_next).m_param.clone();
         (*p_sc_enc).m_param.bAlphaChannel = TRUE;
 
         if (*p_param).bIgnoreOverlap == TRUE {
-            (*(*p_sc_enc).m_pNextSC).pTile = (*(*p_sc_dec).m_pNextSC).pTile;
-        } else if str_enc_init((*p_sc_enc).m_pNextSC) != ICERR_OK {
+            (*p_sc_enc_next).pTile = (*p_sc_dec_next).pTile;
+            (*p_sc_enc_next).pTileMemory = None;
+            (*p_sc_enc_next).cTileMemory = 0;
+        } else if str_enc_init(p_sc_enc_next) != ICERR_OK {
             return ICERR_ERROR;
         }
-        write_image_plane_header((*p_sc_enc).m_pNextSC);
+        write_image_plane_header(p_sc_enc_next);
     }
 
     if (*p_param).bIgnoreOverlap == TRUE {
         let sb_enc = (*p_sc_enc).WMISCP.sbSubband;
         let sb_dec = (*p_sc_dec).WMISCP.sbSubband;
-        let cf_enc = if (*p_sc_enc).WMISCP.bfBitstreamFormat == SPATIAL || sb_enc == SB_DC_ONLY {
+        let cf_enc = if (*p_sc_enc).WMISCP.bfBitstreamFormat == BitstreamFormat::Spatial
+            || sb_enc == Subband::DcOnly
+        {
             1
-        } else if sb_enc == SB_NO_HIGHPASS {
+        } else if sb_enc == Subband::NoHighpass {
             2
-        } else if sb_enc == SB_NO_FLEXBITS {
+        } else if sb_enc == Subband::NoFlexbits {
             3
         } else {
             4
         };
-        let cf_dec = if (*p_sc_dec).WMISCP.bfBitstreamFormat == SPATIAL || sb_dec == SB_DC_ONLY {
+        let cf_dec = if (*p_sc_dec).WMISCP.bfBitstreamFormat == BitstreamFormat::Spatial
+            || sb_dec == Subband::DcOnly
+        {
             1
-        } else if sb_dec == SB_NO_HIGHPASS {
+        } else if sb_dec == Subband::NoHighpass {
             2
-        } else if sb_dec == SB_NO_FLEXBITS {
+        } else if sb_dec == Subband::NoFlexbits {
             3
         } else {
             4
         };
-        let index_count = ((*p_sc_enc).WMISCP.cNumOfSliceMinus1H as usize + 1)
-            * ((*p_sc_enc).WMISCP.cNumOfSliceMinus1V as usize + 1)
-            * cf_enc;
-        (*p_sc_enc).pIndexTable =
-            libc::malloc(std::mem::size_of::<usize>() * index_count).cast::<usize>();
-        if (*p_sc_enc).pIndexTable.is_null() || cf_enc > cf_dec {
+        let Some(index_row_count) = ((*p_sc_enc).WMISCP.cNumOfSliceMinus1H as usize + 1)
+            .checked_mul((*p_sc_enc).WMISCP.cNumOfSliceMinus1V as usize + 1)
+        else {
+            return ICERR_ERROR;
+        };
+        let Some(index_count) = index_row_count.checked_mul(cf_enc) else {
+            return ICERR_ERROR;
+        };
+        if enc_index_table.try_reserve_exact(index_count).is_err() {
+            return ICERR_ERROR;
+        }
+        enc_index_table.resize(index_count, 0);
+        (*p_sc_enc).pIndexTable = NonNull::new(enc_index_table.as_mut_ptr());
+        (*p_sc_enc).pIndexTableMemory = None;
+        (*p_sc_enc).cIndexTableMemory = 0;
+        if cf_enc > cf_dec {
             return ICERR_ERROR;
         }
         (*p_sc_enc).cNumBitIO = cf_enc * ((*p_sc_enc).WMISCP.cNumOfSliceMinus1V as usize + 1);
 
         let mut l = 0usize;
-        let mut j = 0usize;
-        while j <= (*p_sc_dec).WMISCP.cNumOfSliceMinus1H as usize {
-            i = 0;
-            while i <= (*p_sc_dec).WMISCP.cNumOfSliceMinus1V as usize {
-                if (*p_sc_dec).WMISCP.uiTileX[i] as usize >= mb_left
-                    && ((*p_sc_dec).WMISCP.uiTileX[i] as usize) < mb_right
-                    && (*p_sc_dec).WMISCP.uiTileY[j] as usize >= mb_top
-                    && ((*p_sc_dec).WMISCP.uiTileY[j] as usize) < mb_bottom
-                {
-                    let mut k = 0usize;
-                    while k < cf_enc {
-                        let src = (j * ((*p_sc_dec).WMISCP.cNumOfSliceMinus1V as usize + 1) + i)
-                            * cf_dec
-                            + k;
-                        *(*p_sc_enc).pIndexTable.add(l) = *(*p_sc_dec).pIndexTable.add(src + 1)
-                            - *(*p_sc_dec).pIndexTable.add(src);
-                        l += 1;
-                        k += 1;
-                    }
-                }
-                i += 1;
+        let Some(dec_index_table) = dec_index_table else {
+            return ICERR_ERROR;
+        };
+        let Some(enc_index_table) = (*p_sc_enc).pIndexTable.map(NonNull::as_ptr) else {
+            return ICERR_ERROR;
+        };
+        let dec_tile_columns = (*p_sc_dec).WMISCP.cNumOfSliceMinus1V as usize + 1;
+        let dec_tile_rows = (*p_sc_dec).WMISCP.cNumOfSliceMinus1H as usize + 1;
+        let dec_tile_x = &(&(*p_sc_dec).WMISCP.uiTileX)[..dec_tile_columns];
+        let dec_tile_y = &(&(*p_sc_dec).WMISCP.uiTileY)[..dec_tile_rows];
+        for (j, &tile_y) in dec_tile_y.iter().enumerate() {
+            if !(mb_top..mb_bottom).contains(&(tile_y as usize)) {
+                continue;
             }
-            j += 1;
+            for (i, &tile_x) in dec_tile_x.iter().enumerate() {
+                if !(mb_left..mb_right).contains(&(tile_x as usize)) {
+                    continue;
+                }
+                for k in 0..cf_enc {
+                    let src = (j * dec_tile_columns + i) * cf_dec + k;
+                    *enc_index_table.add(l) =
+                        *dec_index_table.add(src + 1) - *dec_index_table.add(src);
+                    l += 1;
+                }
+            }
         }
 
         if (*p_sc_enc)
@@ -1279,7 +1454,7 @@ pub unsafe fn wm_photo_transcode(
             .cNumOfSliceMinus1H
             .wrapping_add((*p_sc_enc).WMISCP.cNumOfSliceMinus1V)
             == 0
-            && (*p_sc_enc).WMISCP.bfBitstreamFormat == SPATIAL
+            && (*p_sc_enc).WMISCP.bfBitstreamFormat == BitstreamFormat::Spatial
         {
             (*p_sc_enc).m_param.bIndexTable = FALSE;
             (*p_sc_enc).cNumBitIO = 0;
@@ -1288,41 +1463,43 @@ pub unsafe fn wm_photo_transcode(
             write_index_table(p_sc_enc);
         }
 
-        detach_is_write(p_sc_enc, (*p_sc_enc).pIOHeader);
+        let Some(p_io_header) = (*p_sc_enc).pIOHeader.map(NonNull::as_ptr) else {
+            return ICERR_ERROR;
+        };
+        detach_is_write(p_sc_enc, p_io_header);
 
-        j = 0;
         l = 0;
-        while j <= (*p_sc_dec).WMISCP.cNumOfSliceMinus1H as usize {
-            i = 0;
-            while i <= (*p_sc_dec).WMISCP.cNumOfSliceMinus1V as usize {
-                if (*p_sc_dec).WMISCP.uiTileX[i] as usize >= mb_left
-                    && ((*p_sc_dec).WMISCP.uiTileX[i] as usize) < mb_right
-                    && (*p_sc_dec).WMISCP.uiTileY[j] as usize >= mb_top
-                    && ((*p_sc_dec).WMISCP.uiTileY[j] as usize) < mb_bottom
-                {
-                    let mut k = 0usize;
-                    while k < cf_enc {
-                        let src = (j * ((*p_sc_dec).WMISCP.cNumOfSliceMinus1V as usize + 1) + i)
-                            * cf_dec
-                            + k;
-                        ((*(*p_sc_dec).WMISCP.pWStream).SetPos.unwrap_unchecked())(
-                            (*p_sc_dec).WMISCP.pWStream,
-                            *(*p_sc_dec).pIndexTable.add(src) + (*p_sc_dec).cHeaderSize,
-                        );
-                        copy_to(
-                            (*p_sc_dec).WMISCP.pWStream,
-                            (*p_sc_enc).WMISCP.pWStream,
-                            *(*p_sc_enc).pIndexTable.add(l),
-                        );
-                        l += 1;
-                        k += 1;
-                    }
-                }
-                i += 1;
+        for (j, &tile_y) in dec_tile_y.iter().enumerate() {
+            if !(mb_top..mb_bottom).contains(&(tile_y as usize)) {
+                continue;
             }
-            j += 1;
+            for (i, &tile_x) in dec_tile_x.iter().enumerate() {
+                if !(mb_left..mb_right).contains(&(tile_x as usize)) {
+                    continue;
+                }
+                for k in 0..cf_enc {
+                    let src = (j * dec_tile_columns + i) * cf_dec + k;
+                    let Some(p_dec_wstream) = (*p_sc_dec).WMISCP.pWStream.map(NonNull::as_ptr)
+                    else {
+                        return ICERR_ERROR;
+                    };
+                    let Some(p_enc_wstream) = (*p_sc_enc).WMISCP.pWStream.map(NonNull::as_ptr)
+                    else {
+                        return ICERR_ERROR;
+                    };
+                    let Some(set_pos) = (*p_dec_wstream).SetPos else {
+                        return ICERR_ERROR;
+                    };
+                    set_pos(
+                        &mut *p_dec_wstream,
+                        *dec_index_table.add(src) + (*p_sc_dec).cHeaderSize,
+                    );
+                    copy_to(p_dec_wstream, p_enc_wstream, *enc_index_table.add(l));
+                    l += 1;
+                }
+            }
         }
-        libc::free((*p_sc_enc).pIndexTable.cast::<libc::c_void>());
+        (*p_sc_enc).pIndexTable = None;
     } else {
         write_index_table_null(p_sc_enc);
     }
@@ -1331,13 +1508,16 @@ pub unsafe fn wm_photo_transcode(
     while (*p_sc_dec).cRow < mb_bottom && (*p_param).bIgnoreOverlap == FALSE {
         (*p_sc_dec).cColumn = 0;
         while (*p_sc_dec).cColumn < (*p_sc_dec).cmbWidth {
-            let mut c_row = (*p_sc_dec).cRow as Int;
-            let mut c_column = (*p_sc_dec).cColumn as Int;
+            let mut c_row = (*p_sc_dec).cRow as i32;
+            let mut c_column = (*p_sc_dec).cColumn as i32;
             std::ptr::write_bytes(p_mb_buf, 0, c_unit);
             if (*p_sc_dec).m_param.bAlphaChannel != 0 {
-                std::ptr::write_bytes((*(*p_sc_dec).m_pNextSC).p1MBbuffer[0], 0, 256);
-                (*(*p_sc_dec).m_pNextSC).cRow = (*p_sc_dec).cRow;
-                (*(*p_sc_dec).m_pNextSC).cColumn = (*p_sc_dec).cColumn;
+                let Some(p1_mb_buffer) = (*p_sc_dec_next).p1MBbuffer[0] else {
+                    return ICERR_ERROR;
+                };
+                std::ptr::write_bytes(p1_mb_buffer.as_ptr(), 0, 256);
+                (*p_sc_dec_next).cRow = (*p_sc_dec).cRow;
+                (*p_sc_dec_next).cColumn = (*p_sc_dec).cColumn;
             }
 
             let mut p_sc_work = p_sc_dec;
@@ -1347,16 +1527,23 @@ pub unsafe fn wm_photo_transcode(
                 1
             };
             while pass > 0 {
-                get_tile_pos(p_sc_work, c_column as usize, c_row as usize);
+                get_tile_pos(&mut *p_sc_work, c_column as usize, c_row as usize);
                 if pass == 2 {
-                    (*(*p_sc_work).m_pNextSC).cTileColumn = (*p_sc_work).cTileColumn;
-                    (*(*p_sc_work).m_pNextSC).cTileRow = (*p_sc_work).cTileRow;
+                    if let Some(next) = (*p_sc_work).m_pNextSC {
+                        let p_sc_work_next = next.as_ptr();
+                        (*p_sc_work_next).cTileColumn = (*p_sc_work).cTileColumn;
+                        (*p_sc_work_next).cTileRow = (*p_sc_work).cTileRow;
+                    }
                 }
                 if read_packets(p_sc_work) != ICERR_OK {
                     return ICERR_ERROR;
                 }
+                let Some(coding_context_base) = (*p_sc_work).m_pCodingContext.map(NonNull::as_ptr)
+                else {
+                    return ICERR_ERROR;
+                };
                 let p_context: *mut CCodingContext =
-                    (*p_sc_work).m_pCodingContext.add((*p_sc_work).cTileColumn);
+                    coding_context_base.add((*p_sc_work).cTileColumn);
                 if decode_macroblock_dc(p_sc_work, p_context, c_column, c_row) != ICERR_OK {
                     return ICERR_ERROR;
                 }
@@ -1365,20 +1552,23 @@ pub unsafe fn wm_photo_transcode(
                 {
                     return ICERR_ERROR;
                 }
-                pred_dcac_dec(p_sc_work);
+                pred_dcac_dec(&mut *p_sc_work);
                 if (*p_sc_work).cSB > 2
                     && decode_macroblock_highpass(p_sc_work, p_context, c_column, c_row) != ICERR_OK
                 {
                     return ICERR_ERROR;
                 }
-                pred_ac_dec(p_sc_work);
+                pred_ac_dec(&mut *p_sc_work);
                 update_pred_info(
                     p_sc_work,
                     std::ptr::addr_of_mut!((*p_sc_work).MBInfo),
                     c_column as usize,
                     (*p_sc_work).WMISCP.cfColorFormat,
                 );
-                p_sc_work = (*p_sc_work).m_pNextSC;
+                p_sc_work = (*p_sc_work)
+                    .m_pNextSC
+                    .map(NonNull::as_ptr)
+                    .unwrap_or(std::ptr::null_mut());
                 pass -= 1;
             }
 
@@ -1386,13 +1576,13 @@ pub unsafe fn wm_photo_transcode(
                 && (*p_sc_dec).cColumn >= mb_left
                 && (*p_sc_dec).cColumn < mb_right
             {
-                c_row = ((*p_sc_dec).cRow - mb_top) as Int;
+                c_row = ((*p_sc_dec).cRow - mb_top) as i32;
                 if B_FLIP_V[o_o as usize] != 0 {
-                    c_row = mb_height as Int - c_row - 1;
+                    c_row = mb_height as i32 - c_row - 1;
                 }
-                c_column = ((*p_sc_dec).cColumn - mb_left) as Int;
+                c_column = ((*p_sc_dec).cColumn - mb_left) as i32;
                 if B_FLIP_H[o_o as usize] != 0 {
-                    c_column = mb_width as Int - c_column - 1;
+                    c_column = mb_width as i32 - c_column - 1;
                 }
 
                 (*p_sc_enc).m_bCtxLeft = FALSE;
@@ -1400,10 +1590,10 @@ pub unsafe fn wm_photo_transcode(
                 i = 0;
                 while i <= (*p_sc_enc).WMISCP.cNumOfSliceMinus1H as usize {
                     if (*p_sc_enc).WMISCP.uiTileY[i]
-                        == if o_o < O_RCW {
-                            c_row as U32
+                        == if o_o < Orientation::RotateCw {
+                            c_row as u32
                         } else {
-                            c_column as U32
+                            c_column as u32
                         }
                     {
                         (*p_sc_enc).cTileRow = i;
@@ -1415,10 +1605,10 @@ pub unsafe fn wm_photo_transcode(
                 i = 0;
                 while i <= (*p_sc_enc).WMISCP.cNumOfSliceMinus1V as usize {
                     if (*p_sc_enc).WMISCP.uiTileX[i]
-                        == if o_o < O_RCW {
-                            c_column as U32
+                        == if o_o < Orientation::RotateCw {
+                            c_column as u32
                         } else {
-                            c_row as U32
+                            c_row as u32
                         }
                     {
                         (*p_sc_enc).cTileColumn = i;
@@ -1429,78 +1619,91 @@ pub unsafe fn wm_photo_transcode(
                 }
 
                 if (*p_sc_enc).m_bCtxLeft != 0 && (*p_sc_enc).m_bCtxTop != 0 {
-                    let mut p_tmp = p_tile_qp_info;
-                    let mut p_tile: *mut CWMITile = (*p_sc_dec).pTile.add((*p_sc_dec).cTileColumn);
-                    if o_o != O_NONE {
+                    let mut p_tmp = tile_qp_info.as_mut_ptr();
+                    let mut p_tile: *mut CWMITile = (*p_sc_dec)
+                        .pTile
+                        .map_or(std::ptr::null_mut(), NonNull::as_ptr)
+                        .add((*p_sc_dec).cTileColumn);
+                    if o_o != Orientation::None {
                         p_tmp = p_tmp.add(
                             (*p_sc_enc).cTileRow
                                 * ((*p_sc_enc).WMISCP.cNumOfSliceMinus1V as usize + 1)
                                 + (*p_sc_enc).cTileColumn,
                         );
                     }
+                    let channel_count = (*p_sc_enc).WMISCP.cChannel;
                     (*p_tmp).dcMode = (*p_tile).cChModeDC;
-                    i = 0;
-                    while i < (*p_sc_enc).WMISCP.cChannel {
-                        (*p_tmp).dcIndex[i] = (*(*p_tile).pQuantizerDC[i]).iIndex;
-                        i += 1;
+                    for (dst, &quantizer) in (&mut (*p_tmp).dcIndex)[..channel_count]
+                        .iter_mut()
+                        .zip((&(*p_tile).pQuantizerDC)[..channel_count].iter())
+                    {
+                        if let Some(quantizer) = quantizer {
+                            *dst = (*quantizer.as_ptr()).iIndex;
+                        }
                     }
-                    if (*p_sc_enc).WMISCP.sbSubband != SB_DC_ONLY {
+                    if (*p_sc_enc).WMISCP.sbSubband != Subband::DcOnly {
                         (*p_tmp).bUseDC = (*p_tile).bUseDC;
                         (*p_tmp).lpNum = (*p_tile).cNumQPLP;
                         if (*p_tmp).bUseDC == FALSE {
-                            let mut j = 0usize;
-                            while j < (*p_tmp).lpNum as usize {
+                            for j in 0..(*p_tmp).lpNum as usize {
                                 (*p_tmp).lpMode[j] = (*p_tile).cChModeLP[j];
-                                i = 0;
-                                while i < (*p_sc_enc).WMISCP.cChannel {
-                                    (*p_tmp).lpIndex[j][i] =
-                                        (*(*p_tile).pQuantizerLP[i].add(j)).iIndex;
-                                    i += 1;
+                                for (dst, &quantizer) in (&mut (*p_tmp).lpIndex[j])[..channel_count]
+                                    .iter_mut()
+                                    .zip((&(*p_tile).pQuantizerLP)[..channel_count].iter())
+                                {
+                                    if let Some(quantizer) = quantizer {
+                                        *dst = (*quantizer.as_ptr().add(j)).iIndex;
+                                    }
                                 }
-                                j += 1;
                             }
                         }
-                        if (*p_sc_enc).WMISCP.sbSubband != SB_NO_HIGHPASS {
+                        if (*p_sc_enc).WMISCP.sbSubband != Subband::NoHighpass {
                             (*p_tmp).bUseLP = (*p_tile).bUseLP;
                             (*p_tmp).hpNum = (*p_tile).cNumQPHP;
                             if (*p_tmp).bUseLP == FALSE {
-                                let mut j = 0usize;
-                                while j < (*p_tmp).hpNum as usize {
+                                for j in 0..(*p_tmp).hpNum as usize {
                                     (*p_tmp).hpMode[j] = (*p_tile).cChModeHP[j];
-                                    i = 0;
-                                    while i < (*p_sc_enc).WMISCP.cChannel {
-                                        (*p_tmp).hpIndex[j][i] =
-                                            (*(*p_tile).pQuantizerHP[i].add(j)).iIndex;
-                                        i += 1;
+                                    for (dst, &quantizer) in (&mut (*p_tmp).hpIndex[j])
+                                        [..channel_count]
+                                        .iter_mut()
+                                        .zip((&(*p_tile).pQuantizerHP)[..channel_count].iter())
+                                    {
+                                        if let Some(quantizer) = quantizer {
+                                            *dst = (*quantizer.as_ptr().add(j)).iIndex;
+                                        }
                                     }
-                                    j += 1;
                                 }
                             }
                         }
                     }
-                    if (*p_param).uAlphaMode > 0 {
-                        p_tile = (*(*p_sc_dec).m_pNextSC).pTile.add((*p_sc_dec).cTileColumn);
-                        (*p_tmp).dcIndex[i_alpha_pos] = (*(*p_tile).pQuantizerDC[0]).iIndex;
-                        if (*p_sc_enc).WMISCP.sbSubband != SB_DC_ONLY {
+                    if has_alpha_mode {
+                        p_tile = (*p_sc_dec_next)
+                            .pTile
+                            .map_or(std::ptr::null_mut(), NonNull::as_ptr)
+                            .add((*p_sc_dec).cTileColumn);
+                        if let Some(quantizer) = (*p_tile).pQuantizerDC[0] {
+                            (*p_tmp).dcIndex[i_alpha_pos] = (*quantizer.as_ptr()).iIndex;
+                        }
+                        if (*p_sc_enc).WMISCP.sbSubband != Subband::DcOnly {
                             (*p_tmp).bUseDCAlpha = (*p_tile).bUseDC;
                             (*p_tmp).lpNumAlpha = (*p_tile).cNumQPLP;
                             if (*p_tmp).bUseDCAlpha == FALSE {
-                                let mut j = 0usize;
-                                while j < (*p_tmp).lpNumAlpha as usize {
-                                    (*p_tmp).lpIndex[j][i_alpha_pos] =
-                                        (*(*p_tile).pQuantizerLP[0].add(j)).iIndex;
-                                    j += 1;
+                                for j in 0..(*p_tmp).lpNumAlpha as usize {
+                                    if let Some(quantizer) = (*p_tile).pQuantizerLP[0] {
+                                        (*p_tmp).lpIndex[j][i_alpha_pos] =
+                                            (*quantizer.as_ptr().add(j)).iIndex;
+                                    }
                                 }
                             }
-                            if (*p_sc_enc).WMISCP.sbSubband != SB_NO_HIGHPASS {
+                            if (*p_sc_enc).WMISCP.sbSubband != Subband::NoHighpass {
                                 (*p_tmp).bUseLPAlpha = (*p_tile).bUseLP;
                                 (*p_tmp).hpNumAlpha = (*p_tile).cNumQPHP;
                                 if (*p_tmp).bUseLPAlpha == FALSE {
-                                    let mut j = 0usize;
-                                    while j < (*p_tmp).hpNumAlpha as usize {
-                                        (*p_tmp).hpIndex[j][i_alpha_pos] =
-                                            (*(*p_tile).pQuantizerHP[0].add(j)).iIndex;
-                                        j += 1;
+                                    for j in 0..(*p_tmp).hpNumAlpha as usize {
+                                        if let Some(quantizer) = (*p_tile).pQuantizerHP[0] {
+                                            (*p_tmp).hpIndex[j][i_alpha_pos] =
+                                                (*quantizer.as_ptr().add(j)).iIndex;
+                                        }
                                     }
                                 }
                             }
@@ -1508,43 +1711,43 @@ pub unsafe fn wm_photo_transcode(
                     }
                 }
 
-                if o_o == O_NONE {
+                if o_o == Orientation::None {
                     (*p_sc_enc).cColumn = (*p_sc_dec).cColumn - mb_left + 1;
                     (*p_sc_enc).cRow = (*p_sc_dec).cRow + 1 - mb_top;
                     (*p_sc_enc).MBInfo = (*p_sc_dec).MBInfo.clone();
-                    get_tile_pos(p_sc_enc, c_column as usize, c_row as usize);
+                    get_tile_pos(&mut *p_sc_enc, c_column as usize, c_row as usize);
                     if (*p_sc_enc).m_bCtxLeft != 0 && (*p_sc_enc).m_bCtxTop != 0 {
-                        transcode_tile_header(p_sc_enc, p_tile_qp_info);
+                        transcode_tile_header(p_sc_enc, tile_qp_info.as_mut_ptr());
                     }
-                    if encode_mb(p_sc_enc, c_column, c_row) != ICERR_OK {
+                    if encode_mb(&mut *p_sc_enc, c_column, c_row) != ICERR_OK {
                         return ICERR_ERROR;
                     }
-                    if (*p_param).uAlphaMode > 0 {
-                        (*(*p_sc_enc).m_pNextSC).cColumn = (*p_sc_dec).cColumn - mb_left + 1;
-                        (*(*p_sc_enc).m_pNextSC).cRow = (*p_sc_dec).cRow + 1 - mb_top;
-                        get_tile_pos((*p_sc_enc).m_pNextSC, c_column as usize, c_row as usize);
-                        (*(*p_sc_enc).m_pNextSC).MBInfo = (*(*p_sc_dec).m_pNextSC).MBInfo.clone();
-                        if encode_mb((*p_sc_enc).m_pNextSC, c_column, c_row) != ICERR_OK {
+                    if has_alpha_mode {
+                        (*p_sc_enc_next).cColumn = (*p_sc_dec).cColumn - mb_left + 1;
+                        (*p_sc_enc_next).cRow = (*p_sc_dec).cRow + 1 - mb_top;
+                        get_tile_pos(&mut *p_sc_enc_next, c_column as usize, c_row as usize);
+                        (*p_sc_enc_next).MBInfo = (*p_sc_dec_next).MBInfo.clone();
+                        if encode_mb(&mut *p_sc_enc_next, c_column, c_row) != ICERR_OK {
                             return ICERR_ERROR;
                         }
                     }
                 } else {
-                    let c_off = if o_o < O_RCW {
+                    let c_off = if o_o < Orientation::RotateCw {
                         c_row as usize * mb_width + c_column as usize
                     } else {
                         c_row as usize + mb_height * c_column as usize
                     };
-                    *p_mb_info.add(c_off) = (*p_sc_dec).MBInfo.clone();
+                    mb_info[c_off] = (*p_sc_dec).MBInfo.clone();
                     std::ptr::copy_nonoverlapping(
                         p_mb_buf,
-                        p_frame_buf.add(c_off * c_unit),
+                        frame_buf.as_mut_ptr().add(c_off * c_unit),
                         c_unit,
                     );
-                    if (*p_param).uAlphaMode > 0 {
-                        *p_mb_info_alpha.add(c_off) = (*(*p_sc_dec).m_pNextSC).MBInfo.clone();
+                    if has_alpha_mode {
+                        mb_info_alpha[c_off] = (*p_sc_dec_next).MBInfo.clone();
                         std::ptr::copy_nonoverlapping(
                             mb_buf_alpha.as_ptr(),
-                            p_frame_buf_alpha.add(c_off * 256),
+                            frame_buf_alpha.as_mut_ptr().add(c_off * 256),
                             256,
                         );
                     }
@@ -1552,149 +1755,143 @@ pub unsafe fn wm_photo_transcode(
             }
             (*p_sc_dec).cColumn += 1;
         }
-        advance_one_mb_row(p_sc_dec);
-        if o_o == O_NONE {
-            advance_one_mb_row(p_sc_enc);
+        advance_one_mb_row(&mut *p_sc_dec);
+        if o_o == Orientation::None {
+            advance_one_mb_row(&mut *p_sc_enc);
         }
         (*p_sc_dec).cRow += 1;
     }
 
-    if o_o != O_NONE {
+    if o_o != Orientation::None {
         (*p_sc_enc).cRow = 1;
         while (*p_sc_enc).cRow <= (*p_sc_enc).cmbHeight {
             (*p_sc_enc).cColumn = 1;
             while (*p_sc_enc).cColumn <= (*p_sc_enc).cmbWidth {
                 let c_off = ((*p_sc_enc).cRow - 1) * (*p_sc_enc).cmbWidth + (*p_sc_enc).cColumn - 1;
                 i = 0;
-                while i < if (*p_sc_enc).m_param.cfColorFormat == YUV_420
-                    || (*p_sc_enc).m_param.cfColorFormat == YUV_422
+                while i < if (*p_sc_enc).m_param.cfColorFormat == ColorFormat::Yuv420
+                    || (*p_sc_enc).m_param.cfColorFormat == ColorFormat::Yuv422
                 {
                     1
                 } else {
                     (*p_sc_enc).m_param.cNumChannels
                 } {
                     transform_dc_block(
-                        (*p_mb_info.add(c_off)).iBlockDC[i].as_mut_ptr(),
-                        (*p_sc_enc).MBInfo.iBlockDC[i].as_mut_ptr(),
+                        &mut mb_info[c_off].iBlockDC[i],
+                        &mut (*p_sc_enc).MBInfo.iBlockDC[i],
                         o_o,
                     );
                     transform_ac_blocks(
-                        p_frame_buf.add(c_off * c_unit + i * 256),
-                        p_mb_buf.add(256 * i),
+                        std::slice::from_raw_parts_mut(
+                            frame_buf.as_mut_ptr().add(c_off * c_unit + i * 256),
+                            256,
+                        ),
+                        std::slice::from_raw_parts_mut(p_mb_buf.add(256 * i), 256),
                         o_o,
                     );
                     i += 1;
                 }
-                if (*p_sc_enc).WMISCP.cfColorFormat == YUV_420 {
+                if (*p_sc_enc).WMISCP.cfColorFormat == ColorFormat::Yuv420 {
                     i = 0;
                     while i < 2 {
                         transform_dc_block420(
-                            (*p_mb_info.add(c_off)).iBlockDC[i + 1].as_mut_ptr(),
-                            (*p_sc_enc).MBInfo.iBlockDC[i + 1].as_mut_ptr(),
+                            &mut mb_info[c_off].iBlockDC[i + 1],
+                            &mut (*p_sc_enc).MBInfo.iBlockDC[i + 1],
                             o_o,
                         );
                         transform_ac_blocks420(
-                            p_frame_buf.add(c_off * c_unit + 256 + i * 64),
-                            p_mb_buf.add(256 + i * 64),
+                            std::slice::from_raw_parts_mut(
+                                frame_buf.as_mut_ptr().add(c_off * c_unit + 256 + i * 64),
+                                64,
+                            ),
+                            std::slice::from_raw_parts_mut(p_mb_buf.add(256 + i * 64), 64),
                             o_o,
                         );
                         i += 1;
                     }
-                } else if (*p_sc_enc).WMISCP.cfColorFormat == YUV_422 {
+                } else if (*p_sc_enc).WMISCP.cfColorFormat == ColorFormat::Yuv422 {
                     i = 0;
                     while i < 2 {
                         transform_dc_block422(
-                            (*p_mb_info.add(c_off)).iBlockDC[i + 1].as_mut_ptr(),
-                            (*p_sc_enc).MBInfo.iBlockDC[i + 1].as_mut_ptr(),
+                            &mut mb_info[c_off].iBlockDC[i + 1],
+                            &mut (*p_sc_enc).MBInfo.iBlockDC[i + 1],
                             o_o,
                         );
                         transform_ac_blocks422(
-                            p_frame_buf.add(c_off * c_unit + 256 + i * 128),
-                            p_mb_buf.add(256 + i * 128),
+                            std::slice::from_raw_parts_mut(
+                                frame_buf.as_mut_ptr().add(c_off * c_unit + 256 + i * 128),
+                                128,
+                            ),
+                            std::slice::from_raw_parts_mut(p_mb_buf.add(256 + i * 128), 128),
                             o_o,
                         );
                         i += 1;
                     }
                 }
-                (*p_sc_enc).MBInfo.iQIndexLP = (*p_mb_info.add(c_off)).iQIndexLP;
-                (*p_sc_enc).MBInfo.iQIndexHP = (*p_mb_info.add(c_off)).iQIndexHP;
+                (*p_sc_enc).MBInfo.iQIndexLP = mb_info[c_off].iQIndexLP;
+                (*p_sc_enc).MBInfo.iQIndexHP = mb_info[c_off].iQIndexHP;
 
-                let c_row = (*p_sc_enc).cRow as Int - 1;
-                let c_column = (*p_sc_enc).cColumn as Int - 1;
-                get_tile_pos(p_sc_enc, c_column as usize, c_row as usize);
+                let c_row = (*p_sc_enc).cRow as i32 - 1;
+                let c_column = (*p_sc_enc).cColumn as i32 - 1;
+                get_tile_pos(&mut *p_sc_enc, c_column as usize, c_row as usize);
                 if (*p_sc_enc).m_bCtxLeft != 0 && (*p_sc_enc).m_bCtxTop != 0 {
                     transcode_tile_header(
                         p_sc_enc,
-                        p_tile_qp_info.add(
+                        tile_qp_info.as_mut_ptr().add(
                             (*p_sc_enc).cTileRow
                                 * ((*p_sc_enc).WMISCP.cNumOfSliceMinus1V as usize + 1)
                                 + (*p_sc_enc).cTileColumn,
                         ),
                     );
                 }
-                if encode_mb(p_sc_enc, c_column, c_row) != ICERR_OK {
+                if encode_mb(&mut *p_sc_enc, c_column, c_row) != ICERR_OK {
                     return ICERR_ERROR;
                 }
 
-                if (*p_param).uAlphaMode > 0 {
-                    (*(*p_sc_enc).m_pNextSC).cColumn = (*p_sc_enc).cColumn;
-                    (*(*p_sc_enc).m_pNextSC).cRow = (*p_sc_enc).cRow;
-                    get_tile_pos((*p_sc_enc).m_pNextSC, c_column as usize, c_row as usize);
-                    (*(*p_sc_enc).m_pNextSC).MBInfo = (*(*p_sc_dec).m_pNextSC).MBInfo.clone();
+                if has_alpha_mode {
+                    (*p_sc_enc_next).cColumn = (*p_sc_enc).cColumn;
+                    (*p_sc_enc_next).cRow = (*p_sc_enc).cRow;
+                    get_tile_pos(&mut *p_sc_enc_next, c_column as usize, c_row as usize);
+                    (*p_sc_enc_next).MBInfo = (*p_sc_dec_next).MBInfo.clone();
                     transform_dc_block(
-                        (*p_mb_info_alpha.add(c_off)).iBlockDC[0].as_mut_ptr(),
-                        (*(*p_sc_enc).m_pNextSC).MBInfo.iBlockDC[0].as_mut_ptr(),
+                        &mut mb_info_alpha[c_off].iBlockDC[0],
+                        &mut (*p_sc_enc_next).MBInfo.iBlockDC[0],
                         o_o,
                     );
                     transform_ac_blocks(
-                        p_frame_buf_alpha.add(c_off * 256),
-                        mb_buf_alpha.as_mut_ptr(),
+                        std::slice::from_raw_parts_mut(
+                            frame_buf_alpha.as_mut_ptr().add(c_off * 256),
+                            256,
+                        ),
+                        &mut mb_buf_alpha,
                         o_o,
                     );
-                    (*(*p_sc_enc).m_pNextSC).MBInfo.iQIndexLP =
-                        (*p_mb_info_alpha.add(c_off)).iQIndexLP;
-                    (*(*p_sc_enc).m_pNextSC).MBInfo.iQIndexHP =
-                        (*p_mb_info_alpha.add(c_off)).iQIndexHP;
-                    if encode_mb((*p_sc_enc).m_pNextSC, c_column, c_row) != ICERR_OK {
+                    (*p_sc_enc_next).MBInfo.iQIndexLP = mb_info_alpha[c_off].iQIndexLP;
+                    (*p_sc_enc_next).MBInfo.iQIndexHP = mb_info_alpha[c_off].iQIndexHP;
+                    if encode_mb(&mut *p_sc_enc_next, c_column, c_row) != ICERR_OK {
                         return ICERR_ERROR;
                     }
                 }
                 (*p_sc_enc).cColumn += 1;
             }
-            advance_one_mb_row(p_sc_enc);
+            advance_one_mb_row(&mut *p_sc_enc);
             (*p_sc_enc).cRow += 1;
         }
     }
 
-    libc::free(p_mb_buf.cast::<libc::c_void>());
-    if o_o != O_NONE {
-        libc::free(p_frame_buf.cast::<libc::c_void>());
-        libc::free(p_mb_info.cast::<libc::c_void>());
-        if (*p_param).uAlphaMode > 0 {
-            libc::free(p_frame_buf_alpha.cast::<libc::c_void>());
-            libc::free(p_mb_info_alpha.cast::<libc::c_void>());
-        }
-    }
-
-    free_pred_info(p_sc_dec);
-    free_tile_info(p_sc_dec);
+    free_pred_info(&mut *p_sc_dec);
+    free_tile_info(&mut *p_sc_dec);
     str_io_dec_term(p_sc_dec);
-    free_coding_context_dec(p_sc_dec);
-    if (*p_sc_dec).m_param.bAlphaChannel != 0 {
-        libc::free((*p_sc_dec).m_pNextSC.cast::<libc::c_void>());
-    }
-    libc::free(p_sc_dec.cast::<libc::c_void>());
-    libc::free(p_io_header_dec.cast::<libc::c_void>());
+    free_coding_context_dec(&mut *p_sc_dec);
 
     if (*p_param).bIgnoreOverlap == FALSE {
-        free_pred_info(p_sc_enc);
-        free_tile_info(p_sc_enc);
+        free_pred_info(&mut *p_sc_enc);
+        free_tile_info(&mut *p_sc_enc);
         str_io_enc_term(p_sc_enc);
-        libc::free(p_tile_qp_info.cast::<libc::c_void>());
-        free_coding_context_enc(p_sc_enc);
+        free_coding_context_enc(&mut *p_sc_enc);
     }
-    libc::free(p_sc_enc.cast::<libc::c_void>());
-    libc::free(p_io_header_enc.cast::<libc::c_void>());
+    drop(p_sc_enc_next_storage);
+    drop(p_sc_dec_next_storage);
 
     ICERR_OK
 }

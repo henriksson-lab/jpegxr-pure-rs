@@ -1,53 +1,55 @@
 // Auto-generated scaffold for a faithful JXRLib translation restart.
 // Keep one Rust item per original C item; replace stubs bottom-up.
 
-use crate::{Bool, CccOpaque, CccTodo, Int, I16, U32};
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Band {
+    Header = 0,
+    #[default]
+    Dc = 1,
+    Lp = 2,
+    Ac = 3,
+    Fl = 4,
+}
 
-pub type BAND = libc::c_int;
-pub const BAND_HEADER: BAND = 0;
-pub const BAND_DC: BAND = 1;
-pub const BAND_LP: BAND = 2;
-pub const BAND_AC: BAND = 3;
-pub const BAND_FL: BAND = 4;
-
-pub const CONTEXTX: Int = 8;
-pub const CTDC: Int = 5;
-pub const NUMVLCTABLES: Int = 21;
-pub const CBLK_CHROMAS: [Int; 9] = [0, 4, 8, 16, 16, 16, 16, 0, 0];
-pub const AVG_NDIFF: Int = 3;
-pub const MAXTOTAL: U32 = 32767;
+pub const CONTEXTX: i32 = 8;
+pub const CTDC: i32 = 5;
+pub const NUMVLCTABLES: i32 = 21;
+pub const CBLK_CHROMAS: [i32; 9] = [0, 4, 8, 16, 16, 16, 16, 0, 0];
+pub const AVG_NDIFF: i32 = 3;
+pub const MAXTOTAL: u32 = 32767;
 
 /// Original struct: `CAdaptiveHuffman` at `original/jxrlib/image/sys/common.h:67`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CAdaptiveHuffman {
-    pub m_iNSymbols: Int,
-    pub m_pTable: *const Int,
-    pub m_pDelta: *const Int,
-    pub m_pDelta1: *const Int,
-    pub m_iTableIndex: Int,
-    pub m_hufDecTable: *const I16,
-    pub m_bInitialize: Bool,
-    pub m_iDiscriminant: Int,
-    pub m_iDiscriminant1: Int,
-    pub m_iUpperBound: Int,
-    pub m_iLowerBound: Int,
+    pub m_iNSymbols: i32,
+    pub m_pTable: Option<&'static [i32]>,
+    pub m_pDelta: Option<&'static [i32]>,
+    pub m_pDelta1: Option<&'static [i32]>,
+    pub m_iTableIndex: i32,
+    pub m_hufDecTable: Option<&'static [i16]>,
+    pub m_bInitialize: i32,
+    pub m_iDiscriminant: i32,
+    pub m_iDiscriminant1: i32,
+    pub m_iUpperBound: i32,
+    pub m_iLowerBound: i32,
 }
 
 /// Original struct: `CAdaptiveModel` at `original/jxrlib/image/sys/common.h:86`.
 #[repr(C)]
 #[derive(Debug, Clone, Default)]
 pub struct CAdaptiveModel {
-    pub m_iFlcState: [Int; 2],
-    pub m_iFlcBits: [Int; 2],
-    pub m_band: BAND,
+    pub m_iFlcState: [i32; 2],
+    pub m_iFlcBits: [i32; 2],
+    pub m_band: Band,
 }
 
 /// Original struct: `CCBPModel` at `original/jxrlib/image/sys/common.h:92`.
 #[repr(C)]
 #[derive(Debug, Clone, Default)]
 pub struct CCBPModel {
-    pub m_iCount0: [Int; 2],
-    pub m_iCount1: [Int; 2],
-    pub m_iState: [Int; 2],
+    pub m_iCount0: [i32; 2],
+    pub m_iCount1: [i32; 2],
+    pub m_iState: [i32; 2],
 }

@@ -1467,12 +1467,12 @@ pub unsafe fn stream_copy_ifd(
         break 'cleanup;
     }
 
-    let restore_err = set_pos(ws, offCurPos);
-    if restore_err < 0 {
-        restore_err
-    } else {
-        err
-    }
+    // Faithful to the C `Cleanup:` block: `Call(pWS->SetPos(pWS, offCurPos))` assigns its
+    // result to `err`, so a successful position restore overwrites any earlier failure code
+    // (e.g. a setbfw overflow when ofsdst is out of range, or the invalid-type WMP_errFail).
+    // GetPos succeeded above (otherwise we returned early), so the restore always runs.
+    let _ = err;
+    set_pos(ws, offCurPos)
 }
 
 /// Original function: `GetUShort` at `original/jxrlib/jxrgluelib/JXRMeta.c:590`.
@@ -1980,7 +1980,7 @@ pub unsafe fn write_wmp_de(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::image::sys::strcodec::{close_ws_memory, create_ws_memory, get_pos_ws_memory};
+    use crate::image::sys::strcodec::{create_ws_memory_owned, get_pos_ws_memory};
     use crate::WMP_errBufferOverflow;
 
     #[test]
@@ -2096,15 +2096,11 @@ mod tests {
     #[test]
     fn stream_integer_readers_use_little_endian_offsets() {
         let mut data = [0x99_u8, 0x34, 0x12, 0x78, 0x56, 0x34, 0x12];
-        let mut stream: *mut WMPStream = std::ptr::null_mut();
         let mut word = 0;
         let mut dword = 0;
 
         unsafe {
-            assert_eq!(
-                create_ws_memory(&mut stream, Some(&mut data)),
-                WMP_errSuccess
-            );
+            let mut stream = create_ws_memory_owned(Some(&mut data));
             assert_eq!(
                 get_u_short(&mut *stream, 1, Some(&mut word)),
                 WMP_errSuccess
@@ -2116,9 +2112,6 @@ mod tests {
             );
             assert_eq!(dword, 0x12345678);
             assert_eq!((*stream).state.buf.cbCur, 7);
-
-            assert_eq!(close_ws_memory(&mut stream), WMP_errSuccess);
-            assert!(stream.is_null());
         }
     }
 
@@ -2138,26 +2131,23 @@ mod tests {
     #[test]
     fn read_binary_data_reads_stream_data_and_restores_position() {
         let mut backing = [0_u8, 1, 2, 10, 11, 12, 13, 14, 99];
-        let mut stream: *mut WMPStream = std::ptr::null_mut();
         let mut data = Vec::new();
         let mut pos = 0;
 
         unsafe {
-            assert_eq!(
-                create_ws_memory(&mut stream, Some(&mut backing)),
-                WMP_errSuccess
-            );
+            let mut stream = create_ws_memory_owned(Some(&mut backing));
             assert_eq!(
                 (*stream).SetPos.map(|set_pos| set_pos(&mut *stream, 2)),
                 Some(WMP_errSuccess)
             );
 
-            assert_eq!(read_binary_data(stream, 5, 3, &mut data), WMP_errSuccess);
+            assert_eq!(
+                read_binary_data(&mut *stream, 5, 3, &mut data),
+                WMP_errSuccess
+            );
             assert_eq!(data, [10, 11, 12, 13, 14, 0, 0]);
             assert_eq!(get_pos_ws_memory(&mut *stream, &mut pos), WMP_errSuccess);
             assert_eq!(pos, 2);
-
-            assert_eq!(close_ws_memory(&mut stream), WMP_errSuccess);
         }
     }
 
@@ -2334,7 +2324,6 @@ mod tests {
     #[test]
     fn stream_calc_ifd_size_matches_buffer_result_and_restores_position() {
         let mut data = [0_u8; 96];
-        let mut stream: *mut WMPStream = std::ptr::null_mut();
         let mut buffer_size = 0;
         let mut stream_size = 0;
         let mut pos = 0;
@@ -2362,31 +2351,25 @@ mod tests {
                 buffer_calc_ifd_size(Some(&data), 0, WMP_INTEL_ENDIAN, Some(&mut buffer_size),),
                 WMP_errSuccess
             );
-            assert_eq!(
-                create_ws_memory(&mut stream, Some(&mut data)),
-                WMP_errSuccess
-            );
+            let mut stream = create_ws_memory_owned(Some(&mut data));
             assert_eq!(
                 (*stream).SetPos.map(|set_pos| set_pos(&mut *stream, 9)),
                 Some(WMP_errSuccess)
             );
 
             assert_eq!(
-                stream_calc_ifd_size(stream, 0, Some(&mut stream_size)),
+                stream_calc_ifd_size(&mut *stream, 0, Some(&mut stream_size)),
                 WMP_errSuccess
             );
             assert_eq!(stream_size, buffer_size);
             assert_eq!(get_pos_ws_memory(&mut *stream, &mut pos), WMP_errSuccess);
             assert_eq!(pos, 9);
-
-            assert_eq!(close_ws_memory(&mut stream), WMP_errSuccess);
         }
     }
 
     #[test]
     fn stream_calc_ifd_size_restores_position_and_masks_invalid_type_like_c_cleanup() {
         let mut data = [0_u8; 32];
-        let mut stream: *mut WMPStream = std::ptr::null_mut();
         let mut size = 123;
         let mut pos = 0;
 
@@ -2399,24 +2382,19 @@ mod tests {
             );
             assert_eq!(set_bf_dw(Some(&mut data), 6, 1), WMP_errSuccess);
             assert_eq!(set_bf_dw(Some(&mut data), 10, 0), WMP_errSuccess);
-            assert_eq!(
-                create_ws_memory(&mut stream, Some(&mut data)),
-                WMP_errSuccess
-            );
+            let mut stream = create_ws_memory_owned(Some(&mut data));
             assert_eq!(
                 (*stream).SetPos.map(|set_pos| set_pos(&mut *stream, 5)),
                 Some(WMP_errSuccess)
             );
 
             assert_eq!(
-                stream_calc_ifd_size(stream, 0, Some(&mut size)),
+                stream_calc_ifd_size(&mut *stream, 0, Some(&mut size)),
                 WMP_errSuccess
             );
             assert_eq!(size, 0);
             assert_eq!(get_pos_ws_memory(&mut *stream, &mut pos), WMP_errSuccess);
             assert_eq!(pos, 5);
-
-            assert_eq!(close_ws_memory(&mut stream), WMP_errSuccess);
         }
     }
 
@@ -2490,7 +2468,6 @@ mod tests {
         let mut src = [0_u8; 96];
         let mut expected = [0_u8; 96];
         let mut dst = [0_u8; 96];
-        let mut stream: *mut WMPStream = std::ptr::null_mut();
         let mut expected_ofsdst = 0;
         let mut stream_ofsdst = 0;
         let mut pos = 0;
@@ -2527,16 +2504,13 @@ mod tests {
                 WMP_errSuccess
             );
 
-            assert_eq!(
-                create_ws_memory(&mut stream, Some(&mut src)),
-                WMP_errSuccess
-            );
+            let mut stream = create_ws_memory_owned(Some(&mut src));
             assert_eq!(
                 (*stream).SetPos.map(|set_pos| set_pos(&mut *stream, 9)),
                 Some(WMP_errSuccess)
             );
             assert_eq!(
-                stream_copy_ifd(stream, 0, Some(&mut dst), Some(&mut stream_ofsdst),),
+                stream_copy_ifd(&mut *stream, 0, Some(&mut dst), Some(&mut stream_ofsdst),),
                 WMP_errSuccess
             );
             assert_eq!(stream_ofsdst, expected_ofsdst);
@@ -2546,8 +2520,6 @@ mod tests {
             );
             assert_eq!(get_pos_ws_memory(&mut *stream, &mut pos), WMP_errSuccess);
             assert_eq!(pos, 9);
-
-            assert_eq!(close_ws_memory(&mut stream), WMP_errSuccess);
         }
     }
 
@@ -2555,7 +2527,6 @@ mod tests {
     fn stream_copy_ifd_restores_position_and_masks_invalid_type_like_c_cleanup() {
         let mut src = [0_u8; 32];
         let mut dst = [0_u8; 32];
-        let mut stream: *mut WMPStream = std::ptr::null_mut();
         let mut ofsdst = 123;
         let mut pos = 0;
 
@@ -2569,24 +2540,19 @@ mod tests {
             assert_eq!(set_bf_dw(Some(&mut src), 6, 1), WMP_errSuccess);
             assert_eq!(set_bf_dw(Some(&mut src), 10, 0), WMP_errSuccess);
 
-            assert_eq!(
-                create_ws_memory(&mut stream, Some(&mut src)),
-                WMP_errSuccess
-            );
+            let mut stream = create_ws_memory_owned(Some(&mut src));
             assert_eq!(
                 (*stream).SetPos.map(|set_pos| set_pos(&mut *stream, 5)),
                 Some(WMP_errSuccess)
             );
 
             assert_eq!(
-                stream_copy_ifd(stream, 0, Some(&mut dst), Some(&mut ofsdst),),
+                stream_copy_ifd(&mut *stream, 0, Some(&mut dst), Some(&mut ofsdst),),
                 WMP_errSuccess
             );
             assert_eq!(ofsdst, 123);
             assert_eq!(get_pos_ws_memory(&mut *stream, &mut pos), WMP_errSuccess);
             assert_eq!(pos, 5);
-
-            assert_eq!(close_ws_memory(&mut stream), WMP_errSuccess);
         }
     }
 }

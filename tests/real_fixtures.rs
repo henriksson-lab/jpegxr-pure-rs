@@ -1,14 +1,13 @@
 use jpegxr_translated::common::include::guiddef::is_equal_guid;
-use jpegxr_translated::image::sys::strcodec::{create_ws_file, WsFileMode};
+use jpegxr_translated::image::sys::strcodec::{create_ws_file_owned, WsFileMode};
 use jpegxr_translated::image::sys::windowsmediaphoto::{
-    tagCWMIStrCodecParam, tagCWMTranscodingParam, WMPStream,
+    tagCWMIStrCodecParam, tagCWMTranscodingParam,
 };
 use jpegxr_translated::jxrgluelib::jxrglue::{
     pixel_format_lookup, pk_codec_factory_create_decoder_from_file, tagPKImageDecode,
-    tagPKImageEncode, tagPKPixelInfo, tagPKRect, ColorFormat, GUID_PKPixelFormatDontCare,
-    LOOKUP_FORWARD,
+    tagPKPixelInfo, tagPKRect, ColorFormat, GUID_PKPixelFormatDontCare, LOOKUP_FORWARD,
 };
-use jpegxr_translated::jxrgluelib::jxrglue_jxr::pk_image_encode_create_wmp;
+use jpegxr_translated::jxrgluelib::jxrglue_jxr::pk_image_encode_create_wmp_owned;
 use jpegxr_translated::WMP_errSuccess;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -49,22 +48,13 @@ fn top_level_fixture_paths() -> Vec<PathBuf> {
     paths
 }
 
-unsafe fn open_decoder(path: &Path) -> *mut tagPKImageDecode {
-    let mut decoder: *mut tagPKImageDecode = std::ptr::null_mut();
-
-    assert_eq!(
-        pk_codec_factory_create_decoder_from_file(Some(path), &mut decoder),
-        WMP_errSuccess,
-        "decoder create/init failed for {}",
-        path.display()
-    );
-    assert!(
-        !decoder.is_null(),
-        "decoder pointer is null for {}",
-        path.display()
-    );
-
-    decoder
+unsafe fn open_decoder(path: &Path) -> Box<tagPKImageDecode> {
+    pk_codec_factory_create_decoder_from_file(Some(path)).unwrap_or_else(|err| {
+        panic!(
+            "decoder create/init failed for {} (err {err})",
+            path.display()
+        )
+    })
 }
 
 #[test]
@@ -78,8 +68,9 @@ fn real_jxr_fixtures_open_and_publish_metadata() {
 
             let mut width = 0;
             let mut height = 0;
+            let get_size = decoder.GetSize.unwrap();
             assert_eq!(
-                ((*decoder).GetSize.unwrap())(&mut *decoder, Some(&mut width), Some(&mut height)),
+                get_size(&mut *decoder, Some(&mut width), Some(&mut height)),
                 WMP_errSuccess,
                 "GetSize failed for {}",
                 path.display()
@@ -88,8 +79,9 @@ fn real_jxr_fixtures_open_and_publish_metadata() {
             assert!(height > 0, "zero height for {}", path.display());
 
             let mut pixel_format = GUID_PKPixelFormatDontCare;
+            let get_pixel_format = decoder.GetPixelFormat.unwrap();
             assert_eq!(
-                ((*decoder).GetPixelFormat.unwrap())(&mut *decoder, Some(&mut pixel_format)),
+                get_pixel_format(&mut *decoder, Some(&mut pixel_format)),
                 WMP_errSuccess,
                 "GetPixelFormat failed for {}",
                 path.display()
@@ -100,17 +92,7 @@ fn real_jxr_fixtures_open_and_publish_metadata() {
                 path.display()
             );
 
-            assert_eq!(
-                ((*decoder).Release.unwrap())(&mut decoder),
-                WMP_errSuccess,
-                "Release failed for {}",
-                path.display()
-            );
-            assert!(
-                decoder.is_null(),
-                "decoder was not nulled for {}",
-                path.display()
-            );
+            drop(decoder);
         }
     }
 }
@@ -162,36 +144,29 @@ fn translated_transcode_output_decodes_like_source_with_upstream_jxrlib() {
         let mut decoder = open_decoder(&source);
         let mut width = 0;
         let mut height = 0;
+        let get_size = decoder.GetSize.unwrap();
         assert_eq!(
-            ((*decoder).GetSize.unwrap())(&mut *decoder, Some(&mut width), Some(&mut height)),
+            get_size(&mut *decoder, Some(&mut width), Some(&mut height)),
             WMP_errSuccess,
             "GetSize failed for {}",
             source.display()
         );
 
-        let mut stream: *mut WMPStream = std::ptr::null_mut();
-        assert_eq!(
-            create_ws_file(
-                &mut stream,
-                Some(output.as_path()),
-                Some(WsFileMode::ReadWriteTruncate),
-            ),
-            WMP_errSuccess,
-            "failed to create output stream {}",
-            output.display()
-        );
+        let mut stream = create_ws_file_owned(output.as_path(), WsFileMode::ReadWriteTruncate)
+            .unwrap_or_else(|err| {
+                panic!(
+                    "failed to create output stream {} (err {err})",
+                    output.display()
+                )
+            });
 
-        let mut encoder: *mut tagPKImageEncode = std::ptr::null_mut();
-        assert_eq!(
-            pk_image_encode_create_wmp(&mut encoder),
-            WMP_errSuccess,
-            "failed to create WMP encoder"
-        );
+        let mut encoder = pk_image_encode_create_wmp_owned();
         let params = tagCWMIStrCodecParam::default();
+        let initialize = encoder.Initialize.unwrap();
         assert_eq!(
-            ((*encoder).Initialize.unwrap())(
-                encoder,
-                stream,
+            initialize(
+                &mut *encoder,
+                &mut *stream,
                 Some(&params),
                 std::mem::size_of::<tagCWMIStrCodecParam>(),
             ),
@@ -204,29 +179,21 @@ fn translated_transcode_output_decodes_like_source_with_upstream_jxrlib() {
             cWidth: width as usize,
             cTopY: 0,
             cHeight: height as usize,
-            bfBitstreamFormat: (*decoder).WMP.wmiSCP.bfBitstreamFormat,
-            uAlphaMode: (*decoder).WMP.wmiSCP.uAlphaMode,
-            sbSubband: (*decoder).WMP.wmiSCP.sbSubband,
-            oOrientation: (*decoder).WMP.wmiI.oOrientation,
-            bIgnoreOverlap: (*decoder).WMP.bIgnoreOverlap,
+            bfBitstreamFormat: decoder.WMP.wmiSCP.bfBitstreamFormat,
+            uAlphaMode: decoder.WMP.wmiSCP.uAlphaMode,
+            sbSubband: decoder.WMP.wmiSCP.sbSubband,
+            oOrientation: decoder.WMP.wmiI.oOrientation,
+            bIgnoreOverlap: decoder.WMP.bIgnoreOverlap,
         };
+        let transcode_fn = encoder.Transcode.unwrap();
         assert_eq!(
-            ((*encoder).Transcode.unwrap())(encoder, decoder, &mut transcode),
+            transcode_fn(&mut *encoder, &mut *decoder, &mut transcode),
             WMP_errSuccess,
             "encoder Transcode failed"
         );
-        assert_eq!(
-            ((*encoder).Release.unwrap())(&mut encoder),
-            WMP_errSuccess,
-            "encoder Release failed"
-        );
-        assert!(encoder.is_null(), "encoder was not nulled");
-        assert_eq!(
-            ((*decoder).Release.unwrap())(&mut decoder),
-            WMP_errSuccess,
-            "decoder Release failed"
-        );
-        assert!(decoder.is_null(), "decoder was not nulled");
+        drop(encoder);
+        drop(stream);
+        drop(decoder);
     }
 
     let (source_size, source_bits, source_pixels) = decode_with_upstream(&source);
@@ -262,76 +229,59 @@ fn translated_encode_output_decodes_with_upstream_jxrlib() {
     unsafe {
         let mut decoder = open_decoder(&source);
         let mut pixel_format = GUID_PKPixelFormatDontCare;
+        let get_pixel_format = decoder.GetPixelFormat.unwrap();
         assert_eq!(
-            ((*decoder).GetPixelFormat.unwrap())(&mut *decoder, Some(&mut pixel_format)),
+            get_pixel_format(&mut *decoder, Some(&mut pixel_format)),
             WMP_errSuccess,
             "GetPixelFormat failed for {}",
             source.display()
         );
-        assert_eq!(
-            ((*decoder).Release.unwrap())(&mut decoder),
-            WMP_errSuccess,
-            "decoder Release failed"
-        );
+        drop(decoder);
 
-        let mut stream: *mut WMPStream = std::ptr::null_mut();
-        assert_eq!(
-            create_ws_file(
-                &mut stream,
-                Some(output.as_path()),
-                Some(WsFileMode::ReadWriteTruncate),
-            ),
-            WMP_errSuccess,
-            "failed to create output stream {}",
-            output.display()
-        );
+        let mut stream = create_ws_file_owned(output.as_path(), WsFileMode::ReadWriteTruncate)
+            .unwrap_or_else(|err| {
+                panic!(
+                    "failed to create output stream {} (err {err})",
+                    output.display()
+                )
+            });
 
-        let mut encoder: *mut tagPKImageEncode = std::ptr::null_mut();
-        assert_eq!(
-            pk_image_encode_create_wmp(&mut encoder),
-            WMP_errSuccess,
-            "failed to create WMP encoder"
-        );
+        let mut encoder = pk_image_encode_create_wmp_owned();
         let params = tagCWMIStrCodecParam {
             cfColorFormat: ColorFormat::Yuv444,
             ..tagCWMIStrCodecParam::default()
         };
+        let initialize = encoder.Initialize.unwrap();
         assert_eq!(
-            ((*encoder).Initialize.unwrap())(
-                encoder,
-                stream,
+            initialize(
+                &mut *encoder,
+                &mut *stream,
                 Some(&params),
                 std::mem::size_of::<tagCWMIStrCodecParam>(),
             ),
             WMP_errSuccess,
             "encoder Initialize failed"
         );
+        let set_pixel_format = encoder.SetPixelFormat.unwrap();
         assert_eq!(
-            ((*encoder).SetPixelFormat.unwrap())(encoder, pixel_format),
+            set_pixel_format(&mut *encoder, pixel_format),
             WMP_errSuccess,
             "encoder SetPixelFormat failed"
         );
+        let set_size = encoder.SetSize.unwrap();
         assert_eq!(
-            ((*encoder).SetSize.unwrap())(encoder, width, height),
+            set_size(&mut *encoder, width, height),
             WMP_errSuccess,
             "encoder SetSize failed"
         );
+        let write_pixels = encoder.WritePixels.unwrap();
         assert_eq!(
-            ((*encoder).WritePixels.unwrap())(
-                encoder,
-                height as u32,
-                &encoded_pixels,
-                stride as u32,
-            ),
+            write_pixels(&mut *encoder, height as u32, &encoded_pixels, stride as u32),
             WMP_errSuccess,
             "encoder WritePixels failed"
         );
-        assert_eq!(
-            ((*encoder).Release.unwrap())(&mut encoder),
-            WMP_errSuccess,
-            "encoder Release failed"
-        );
-        assert!(encoder.is_null(), "encoder was not nulled");
+        drop(encoder);
+        drop(stream);
     }
 
     let (output_size, output_bits, output_pixels) = decode_with_upstream(&output);
@@ -350,8 +300,9 @@ fn assert_decode_matches_upstream(path: &Path) {
         let mut decoder = open_decoder(path);
         let mut width = 0;
         let mut height = 0;
+        let get_size = decoder.GetSize.unwrap();
         assert_eq!(
-            ((*decoder).GetSize.unwrap())(&mut *decoder, Some(&mut width), Some(&mut height)),
+            get_size(&mut *decoder, Some(&mut width), Some(&mut height)),
             WMP_errSuccess,
             "GetSize failed for {}",
             path.display()
@@ -359,8 +310,9 @@ fn assert_decode_matches_upstream(path: &Path) {
         assert!(width > 0 && height > 0, "empty fixture {}", path.display());
 
         let mut pixel_format = GUID_PKPixelFormatDontCare;
+        let get_pixel_format = decoder.GetPixelFormat.unwrap();
         assert_eq!(
-            ((*decoder).GetPixelFormat.unwrap())(&mut *decoder, Some(&mut pixel_format)),
+            get_pixel_format(&mut *decoder, Some(&mut pixel_format)),
             WMP_errSuccess,
             "GetPixelFormat failed for {}",
             path.display()
@@ -394,8 +346,9 @@ fn assert_decode_matches_upstream(path: &Path) {
             Width: width,
             Height: height,
         };
+        let copy = decoder.Copy.unwrap();
         assert_eq!(
-            ((*decoder).Copy.unwrap())(&mut *decoder, Some(&rect), &mut pixels, stride as u32,),
+            copy(&mut *decoder, Some(&rect), &mut pixels, stride as u32),
             WMP_errSuccess,
             "Copy failed for {}",
             path.display()
@@ -417,12 +370,7 @@ fn assert_decode_matches_upstream(path: &Path) {
         );
         assert_eq!(pixels, oracle_pixels, "{}", path.display());
 
-        assert_eq!(
-            ((*decoder).Release.unwrap())(&mut decoder),
-            WMP_errSuccess,
-            "Release failed for {}",
-            path.display()
-        );
+        drop(decoder);
     }
 }
 

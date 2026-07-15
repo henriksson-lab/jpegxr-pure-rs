@@ -1676,13 +1676,13 @@ pub unsafe fn attach_is_read(pIO: *mut tagBitIOInfo, pWS: *mut WMPStream) -> i32
     if err != WMP_errSuccess {
         return err;
     }
-    err = read(
+    // Faithful to C `attachISRead`: the return value of `pWS->Read` is deliberately ignored,
+    // so a short read at EOF (files smaller than one 2*PACKETLENGTH packet) still proceeds with
+    // a partially-filled, zero-padded buffer instead of aborting before `iMask` is initialized.
+    let _ = read(
         stream.as_mut(),
         std::slice::from_raw_parts_mut(io.pbStart, PACKETLENGTH * 2),
     );
-    if err != WMP_errSuccess {
-        return err;
-    }
     io.offRef += PACKETLENGTH * 2;
 
     io.uiAccumulator = load4_be(std::slice::from_raw_parts(io.pbStart, 4));
@@ -1711,17 +1711,17 @@ pub unsafe fn read_is(pIO: *mut tagBitIOInfo) -> i32 {
             return WMP_errFileIO;
         };
 
-        let mut err = set_pos(pWS.as_mut(), io.offRef);
+        let err = set_pos(pWS.as_mut(), io.offRef);
         if err != WMP_errSuccess {
             return err;
         }
-        err = read(
+        // Faithful to C `readIS`: the return value of `pWS->Read` is deliberately ignored
+        // (the C keeps a commented-out `//Call(...)`), so a short read at EOF proceeds with
+        // a partially-filled, zero-padded packet buffer instead of aborting the decode.
+        let _ = read(
             pWS.as_mut(),
             std::slice::from_raw_parts_mut(io.pbStart, PACKETLENGTH),
         );
-        if err != WMP_errSuccess {
-            return err;
-        }
         io.offRef += PACKETLENGTH;
 
         let Some(shadow_end) = io.pbStart.addr().checked_add(4) else {
@@ -1957,22 +1957,17 @@ mod tests {
     #[test]
     fn memory_stream_reads_partial_eof_and_tracks_position() {
         let mut backing = [10_u8, 20, 30, 40];
-        let mut stream: *mut WMPStream = std::ptr::null_mut();
         let mut out = [0_u8; 8];
 
         unsafe {
-            assert_eq!(
-                create_ws_memory(&mut stream, Some(&mut backing)),
-                WMP_errSuccess
-            );
-            assert!(!stream.is_null());
-            assert_eq!((*stream).state.buf.cbBuf, backing.len());
-            assert_eq!(eos_ws_memory(&*stream), 0);
+            let mut stream = create_ws_memory_owned(Some(&mut backing));
+            assert_eq!(stream.state.buf.cbBuf, backing.len());
+            assert_eq!(eos_ws_memory(&stream), 0);
 
             assert_eq!(read_ws_memory(&mut *stream, &mut out[..6]), WMP_errSuccess);
             assert_eq!(&out[..4], &backing);
-            assert_eq!((*stream).state.buf.cbCur, backing.len());
-            assert_eq!(eos_ws_memory(&*stream), 1);
+            assert_eq!(stream.state.buf.cbCur, backing.len());
+            assert_eq!(eos_ws_memory(&stream), 1);
 
             let mut pos = 0;
             assert_eq!(get_pos_ws_memory(&mut *stream, &mut pos), WMP_errSuccess);
@@ -1981,47 +1976,34 @@ mod tests {
             assert_eq!(set_pos_ws_memory(&mut *stream, 2), WMP_errSuccess);
             assert_eq!(read_ws_memory(&mut *stream, &mut out[..1]), WMP_errSuccess);
             assert_eq!(out[0], 30);
-
-            assert_eq!(close_ws_memory(&mut stream), WMP_errSuccess);
-            assert!(stream.is_null());
         }
     }
 
     #[test]
     fn memory_stream_writes_and_reports_overflow() {
         let mut backing = [0_u8; 4];
-        let mut stream: *mut WMPStream = std::ptr::null_mut();
         let input = [1_u8, 2, 3, 4, 5];
 
         unsafe {
-            assert_eq!(
-                create_ws_memory(&mut stream, Some(&mut backing)),
-                WMP_errSuccess
-            );
-            assert_eq!(
-                write_ws_memory(&mut *stream, &input[..backing.len()]),
-                WMP_errSuccess
-            );
+            let mut stream = create_ws_memory_owned(Some(&mut backing));
+            assert_eq!(write_ws_memory(&mut *stream, &input[..4]), WMP_errSuccess);
             assert_eq!(backing, [1, 2, 3, 4]);
             assert_eq!(
                 write_ws_memory(&mut *stream, &input[..1]),
                 WMP_errBufferOverflow
             );
-            assert_eq!((*stream).state.buf.cbCur, backing.len());
+            assert_eq!(stream.state.buf.cbCur, 4);
 
             assert_eq!(set_pos_ws_memory(&mut *stream, usize::MAX), WMP_errSuccess);
             assert_eq!(
                 write_ws_memory(&mut *stream, &input[..1]),
                 WMP_errBufferOverflow
             );
-
-            assert_eq!(close_ws_memory(&mut stream), WMP_errSuccess);
         }
     }
 
     #[test]
     fn list_stream_writes_reads_seeks_across_packets_and_closes() {
-        let mut stream: *mut WMPStream = std::ptr::null_mut();
         let mut input = vec![0_u8; PACKETLENGTH + 3];
         let mut output = [0_u8; 5];
         let mut pos = 0;
@@ -2031,34 +2013,27 @@ mod tests {
         }
 
         unsafe {
-            assert_eq!(create_ws_list(&mut stream), WMP_errSuccess);
-            assert!(!stream.is_null());
-            assert!((*stream).EOS.is_none());
-            assert_eq!((*stream).state.buf.cbBuf, PACKETLENGTH);
+            let mut list = create_ws_list_owned().expect("list stream allocation should succeed");
+            let stream = &mut list.stream;
+            assert!(stream.EOS.is_none());
+            assert_eq!(stream.state.buf.cbBuf, PACKETLENGTH);
 
+            let write = stream.Write.unwrap();
+            let read = stream.Read.unwrap();
+            let get_pos = stream.GetPos.unwrap();
+            let set_pos = stream.SetPos.unwrap();
+
+            assert_eq!(write(stream, &input[..PACKETLENGTH]), WMP_errSuccess);
             assert_eq!(
-                ((*stream).Write.unwrap())(&mut *stream, &input[..PACKETLENGTH]),
+                write(stream, &input[PACKETLENGTH..PACKETLENGTH + 3]),
                 WMP_errSuccess
             );
-            assert_eq!(
-                ((*stream).Write.unwrap())(&mut *stream, &input[PACKETLENGTH..PACKETLENGTH + 3]),
-                WMP_errSuccess
-            );
-            assert_eq!((*stream).state.buf.cbBuf, PACKETLENGTH * 2);
-            assert_eq!(
-                ((*stream).GetPos.unwrap())(&mut *stream, &mut pos),
-                WMP_errSuccess
-            );
+            assert_eq!(stream.state.buf.cbBuf, PACKETLENGTH * 2);
+            assert_eq!(get_pos(stream, &mut pos), WMP_errSuccess);
             assert_eq!(pos, PACKETLENGTH + 3);
 
-            assert_eq!(
-                ((*stream).SetPos.unwrap())(&mut *stream, PACKETLENGTH - 2),
-                WMP_errSuccess
-            );
-            assert_eq!(
-                ((*stream).Read.unwrap())(&mut *stream, &mut output),
-                WMP_errSuccess
-            );
+            assert_eq!(set_pos(stream, PACKETLENGTH - 2), WMP_errSuccess);
+            assert_eq!(read(stream, &mut output), WMP_errSuccess);
             assert_eq!(
                 output,
                 [
@@ -2069,21 +2044,14 @@ mod tests {
                     input[PACKETLENGTH + 2],
                 ]
             );
-            assert_eq!(
-                ((*stream).GetPos.unwrap())(&mut *stream, &mut pos),
-                WMP_errSuccess
-            );
+            assert_eq!(get_pos(stream, &mut pos), WMP_errSuccess);
             assert_eq!(pos, PACKETLENGTH + 3);
-
-            assert_eq!(close_ws_list(&mut stream), WMP_errSuccess);
-            assert!(stream.is_null());
         }
     }
 
     #[test]
     fn simple_bit_io_reads_msb_first_and_tracks_bytes_read() {
         let mut backing = [0b1011_0010_u8, 0b0110_0000];
-        let mut stream: *mut WMPStream = std::ptr::null_mut();
         let mut bit_io = tagSimpleBitIO {
             pWS: None,
             cbRead: 99,
@@ -2092,12 +2060,10 @@ mod tests {
         };
 
         unsafe {
-            assert_eq!(
-                create_ws_memory(&mut stream, Some(&mut backing)),
-                WMP_errSuccess
-            );
+            let mut stream = create_ws_memory_owned(Some(&mut backing));
+            let stream_ptr: *mut WMPStream = &mut *stream;
             assert_eq!(attach_sb(&mut bit_io, &mut *stream), WMP_errSuccess);
-            assert_eq!(bit_io.pWS.map(|stream| stream.as_ptr()), Some(stream));
+            assert_eq!(bit_io.pWS.map(|stream| stream.as_ptr()), Some(stream_ptr));
             assert_eq!(bit_io.cbRead, 0);
             assert_eq!(bit_io.bAccumulator, 0);
             assert_eq!(bit_io.cBitLeft, 0);
@@ -2116,7 +2082,6 @@ mod tests {
             assert_eq!(bit_io.cBitLeft, 0);
             assert_eq!(detach_sb(&mut bit_io), WMP_errSuccess);
             assert!(bit_io.pWS.is_none());
-            assert_eq!(close_ws_memory(&mut stream), WMP_errSuccess);
         }
     }
 
@@ -2337,7 +2302,6 @@ mod tests {
     #[test]
     fn attach_is_write_initializes_bit_io_state_from_stream_position() {
         let mut backing = [0_u8; 8];
-        let mut stream: *mut WMPStream = std::ptr::null_mut();
         let mut bit_io = tagBitIOInfo {
             uiShadow: 77,
             uiAccumulator: 0xffff,
@@ -2350,12 +2314,10 @@ mod tests {
         };
 
         unsafe {
-            assert_eq!(
-                create_ws_memory(&mut stream, Some(&mut backing)),
-                WMP_errSuccess
-            );
+            let mut stream = create_ws_memory_owned(Some(&mut backing));
+            let stream_ptr: *mut WMPStream = &mut *stream;
             assert_eq!(set_pos_ws_memory(&mut *stream, 3), WMP_errSuccess);
-            assert_eq!(attach_is_write(&mut bit_io, stream), WMP_errSuccess);
+            assert_eq!(attach_is_write(&mut bit_io, stream_ptr), WMP_errSuccess);
 
             let expected_start = (&mut bit_io as *mut tagBitIOInfo)
                 .cast::<u8>()
@@ -2366,9 +2328,7 @@ mod tests {
             assert_eq!(bit_io.uiAccumulator, 0);
             assert_eq!(bit_io.cBitsUsed, 0);
             assert_eq!(bit_io.iMask, !((PACKETLENGTH * 2) as i32));
-            assert_eq!(bit_io.pWS.map(|stream| stream.as_ptr()), Some(stream));
-
-            assert_eq!(close_ws_memory(&mut stream), WMP_errSuccess);
+            assert_eq!(bit_io.pWS.map(|stream| stream.as_ptr()), Some(stream_ptr));
         }
     }
 
@@ -2376,7 +2336,6 @@ mod tests {
     fn write_is_writes_full_packet_when_packet_bit_changes() {
         let mut packet = vec![0_u8; PACKETLENGTH * 2];
         let mut output = vec![0_u8; PACKETLENGTH];
-        let mut stream: *mut WMPStream = std::ptr::null_mut();
 
         for (idx, byte) in packet.iter_mut().take(PACKETLENGTH).enumerate() {
             *byte = (idx & 0xff) as u8;
@@ -2394,20 +2353,15 @@ mod tests {
         };
 
         unsafe {
-            assert_eq!(
-                create_ws_memory(&mut stream, Some(&mut output)),
-                WMP_errSuccess
-            );
-            bit_io.pWS = NonNull::new(stream);
+            let mut stream = create_ws_memory_owned(Some(&mut output));
+            bit_io.pWS = Some(NonNull::from(&mut *stream));
             assert_eq!(write_is(&mut bit_io), WMP_errSuccess);
             assert_eq!(&output[..], &packet[..PACKETLENGTH]);
             assert_eq!(bit_io.pbStart, packet.as_mut_ptr().add(PACKETLENGTH));
-            assert_eq!((*stream).state.buf.cbCur, PACKETLENGTH);
-            assert_eq!(close_ws_memory(&mut stream), WMP_errSuccess);
+            assert_eq!(stream.state.buf.cbCur, PACKETLENGTH);
         }
 
         let mut no_write_output = [0_u8; 4];
-        let mut no_write_stream: *mut WMPStream = std::ptr::null_mut();
         let mut no_write_io = tagBitIOInfo {
             uiShadow: 0,
             uiAccumulator: 0,
@@ -2420,15 +2374,11 @@ mod tests {
         };
 
         unsafe {
-            assert_eq!(
-                create_ws_memory(&mut no_write_stream, Some(&mut no_write_output)),
-                WMP_errSuccess
-            );
-            no_write_io.pWS = NonNull::new(no_write_stream);
+            let mut no_write_stream = create_ws_memory_owned(Some(&mut no_write_output));
+            no_write_io.pWS = Some(NonNull::from(&mut *no_write_stream));
             assert_eq!(write_is(&mut no_write_io), WMP_errSuccess);
-            assert_eq!((*no_write_stream).state.buf.cbCur, 0);
+            assert_eq!(no_write_stream.state.buf.cbCur, 0);
             assert_eq!(no_write_io.pbStart, packet.as_mut_ptr());
-            assert_eq!(close_ws_memory(&mut no_write_stream), WMP_errSuccess);
         }
     }
 
@@ -2436,7 +2386,6 @@ mod tests {
     fn detach_is_write_flushes_partial_buffer_and_clears_stream() {
         let mut packet = [1_u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
         let mut output = [0_u8; 12];
-        let mut stream: *mut WMPStream = std::ptr::null_mut();
         let mut bit_io = tagBitIOInfo {
             uiShadow: 0,
             uiAccumulator: 0,
@@ -2449,16 +2398,12 @@ mod tests {
         };
 
         unsafe {
-            assert_eq!(
-                create_ws_memory(&mut stream, Some(&mut output)),
-                WMP_errSuccess
-            );
-            bit_io.pWS = NonNull::new(stream);
+            let mut stream = create_ws_memory_owned(Some(&mut output));
+            bit_io.pWS = Some(NonNull::from(&mut *stream));
             assert_eq!(detach_is_write(&mut bit_io), WMP_errSuccess);
             assert_eq!(&output[..11], &packet[..11]);
-            assert_eq!((*stream).state.buf.cbCur, 11);
+            assert_eq!(stream.state.buf.cbCur, 11);
             assert!(bit_io.pWS.is_none());
-            assert_eq!(close_ws_memory(&mut stream), WMP_errSuccess);
         }
     }
 
@@ -2469,7 +2414,6 @@ mod tests {
         let base = backing.as_mut_ptr().cast::<u8>();
         let pio = unsafe { base.add(PACKETLENGTH * 2).cast::<tagBitIOInfo>() };
         let mut input = vec![0_u8; PACKETLENGTH * 3];
-        let mut stream: *mut WMPStream = std::ptr::null_mut();
 
         for (idx, byte) in input.iter_mut().enumerate() {
             *byte = (idx & 0xff) as u8;
@@ -2489,11 +2433,9 @@ mod tests {
                     offRef: 0,
                 },
             );
-            assert_eq!(
-                create_ws_memory(&mut stream, Some(&mut input)),
-                WMP_errSuccess
-            );
-            assert_eq!(attach_is_read(pio, stream), WMP_errSuccess);
+            let mut stream = create_ws_memory_owned(Some(&mut input));
+            let stream_ptr: *mut WMPStream = &mut *stream;
+            assert_eq!(attach_is_read(pio, stream_ptr), WMP_errSuccess);
             assert_eq!((*pio).pbStart, base);
             assert_eq!((*pio).pbCurrent, base);
             assert_eq!((*pio).offRef, PACKETLENGTH * 2);
@@ -2504,7 +2446,7 @@ mod tests {
             assert_eq!((*pio).uiAccumulator, 0x0001_0203);
             assert_eq!((*pio).cBitsUsed, 0);
             assert_eq!((*pio).iMask, (!((PACKETLENGTH * 2) as i32)) & !1);
-            assert_eq!((*pio).pWS.map(|stream| stream.as_ptr()), Some(stream));
+            assert_eq!((*pio).pWS.map(|stream| stream.as_ptr()), Some(stream_ptr));
             assert_eq!(&std::slice::from_raw_parts(base, 8)[..], &input[..8]);
 
             (*pio).pbCurrent = (*pio).pbStart.add(PACKETLENGTH);
@@ -2521,8 +2463,6 @@ mod tests {
                 &std::slice::from_raw_parts(base, 8)[..],
                 &input[PACKETLENGTH * 2..][..8]
             );
-
-            assert_eq!(close_ws_memory(&mut stream), WMP_errSuccess);
         }
     }
 
@@ -2533,7 +2473,6 @@ mod tests {
         let base = backing.as_mut_ptr().cast::<u8>();
         let pio = unsafe { base.add(PACKETLENGTH * 2).cast::<tagBitIOInfo>() };
         let mut input = vec![0_u8; PACKETLENGTH * 2];
-        let mut stream: *mut WMPStream = std::ptr::null_mut();
         let mut pos = usize::MAX;
 
         for (idx, byte) in input.iter_mut().enumerate() {
@@ -2554,19 +2493,15 @@ mod tests {
                     offRef: 0,
                 },
             );
-            assert_eq!(
-                create_ws_memory(&mut stream, Some(&mut input)),
-                WMP_errSuccess
-            );
-            assert_eq!(attach_is_read(pio, stream), WMP_errSuccess);
+            let mut stream = create_ws_memory_owned(Some(&mut input));
+            let stream_ptr: *mut WMPStream = &mut *stream;
+            assert_eq!(attach_is_read(pio, stream_ptr), WMP_errSuccess);
             assert_eq!(detach_is_read(pio), WMP_errSuccess);
             assert!((*pio).pWS.is_none());
             assert_eq!(get_pos_ws_memory(&mut *stream, &mut pos), WMP_errSuccess);
             let cb_remain = ((*pio).pbStart as usize + PACKETLENGTH * 2)
                 .wrapping_sub((*pio).pbCurrent as usize + ((*pio).cBitsUsed / 8) as usize);
             assert_eq!(pos, (*pio).offRef.wrapping_sub(cb_remain));
-
-            assert_eq!(close_ws_memory(&mut stream), WMP_errSuccess);
         }
     }
 
@@ -2608,7 +2543,7 @@ mod tests {
     }
 
     #[test]
-    fn quantizer_allocation_sets_channel_pointers_and_free_releases_base() {
+    fn quantizer_allocation_sets_channel_pointers_and_base() {
         let mut quantizers = [None; MAX_CHANNELS];
         let mut quantizer_owner = None;
         let mut quantizer_memory = 0usize;
@@ -2643,12 +2578,13 @@ mod tests {
             (*q1.as_ptr()).iQP = 42;
             assert_eq!((*q0.as_ptr()).iIndex, 7);
             assert_eq!((*q1.as_ptr()).iQP, 42);
-
-            free_quantizer(&mut quantizers, &mut quantizer_owner, &mut quantizer_memory);
-            assert!(quantizers[0].is_none());
-            assert!(quantizer_owner.is_none());
-            assert_eq!(quantizer_memory, 0);
         }
+
+        // The quantizer base is owned by `quantizer_owner`; the channel pointers in
+        // `quantizers` alias into that boxed slice. Teardown is now Drop-based, so
+        // dropping the owner releases the backing storage that the old
+        // `free_quantizer` call used to free explicitly.
+        drop(quantizer_owner);
     }
 
     #[test]
@@ -2706,21 +2642,13 @@ mod tests {
             std::process::id(),
             1
         ));
-        let mut stream: *mut WMPStream = std::ptr::null_mut();
         let input = [5_u8, 6, 7, 8];
         let mut output = [0_u8; 4];
         let mut pos = 0;
 
         unsafe {
-            assert_eq!(
-                create_ws_file(
-                    &mut stream,
-                    Some(path.as_path()),
-                    Some(WsFileMode::ReadWriteTruncate),
-                ),
-                WMP_errSuccess
-            );
-            assert!(!stream.is_null());
+            let mut stream = create_ws_file_owned(path.as_path(), WsFileMode::ReadWriteTruncate)
+                .expect("file stream creation should succeed");
             assert_eq!(write_ws_file(&mut *stream, &input), WMP_errSuccess);
             assert_eq!(get_pos_ws_file(&mut *stream, &mut pos), WMP_errSuccess);
             assert_eq!(pos, input.len());
@@ -2728,9 +2656,7 @@ mod tests {
             assert_eq!(read_ws_file(&mut *stream, &mut output), WMP_errSuccess);
             assert_eq!(output, input);
             assert_eq!(read_ws_file(&mut *stream, &mut output), WMP_errFileIO);
-            assert_ne!(eos_ws_file(&*stream), 0);
-            assert_eq!(close_ws_file(&mut stream), WMP_errSuccess);
-            assert!(stream.is_null());
+            assert_ne!(eos_ws_file(&stream), 0);
         }
 
         let _ = std::fs::remove_file(path);

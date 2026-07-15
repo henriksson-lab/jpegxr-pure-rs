@@ -120,40 +120,40 @@ pub enum PixelFormatInterpretation {
     Rgbe = 101,
 }
 pub type PKFormatConverterInitializeFn = unsafe fn(
-    *mut tagPKFormatConverter,
+    &mut tagPKFormatConverter,
     *mut tagPKImageDecode,
     *const u8,
     PKPixelFormatGUID,
 ) -> i32;
 pub type PKFormatConverterInitializeConvertFn =
-    unsafe fn(*mut tagPKFormatConverter, PKPixelFormatGUID, *const u8, PKPixelFormatGUID) -> i32;
+    unsafe fn(&mut tagPKFormatConverter, PKPixelFormatGUID, *const u8, PKPixelFormatGUID) -> i32;
 pub type PKFormatConverterGetPixelFormatFn =
-    unsafe fn(*mut tagPKFormatConverter, Option<&mut PKPixelFormatGUID>) -> i32;
+    unsafe fn(&mut tagPKFormatConverter, Option<&mut PKPixelFormatGUID>) -> i32;
 pub type PKFormatConverterGetSizeFn =
-    unsafe fn(*mut tagPKFormatConverter, Option<&mut i32>, Option<&mut i32>) -> i32;
+    unsafe fn(&mut tagPKFormatConverter, Option<&mut i32>, Option<&mut i32>) -> i32;
 pub type PKFormatConverterGetResolutionFn =
-    unsafe fn(*mut tagPKFormatConverter, Option<&mut f32>, Option<&mut f32>) -> i32;
+    unsafe fn(&mut tagPKFormatConverter, Option<&mut f32>, Option<&mut f32>) -> i32;
 pub type PKFormatConverterCopyFn =
-    unsafe fn(*mut tagPKFormatConverter, Option<&tagPKRect>, &mut [u8], u32) -> i32;
+    unsafe fn(&mut tagPKFormatConverter, Option<&tagPKRect>, &mut [u8], u32) -> i32;
 pub type PKPixelConverterFn =
-    unsafe fn(*mut tagPKFormatConverter, *const tagPKRect, *mut u8, u32) -> i32;
+    unsafe fn(&mut tagPKFormatConverter, *const tagPKRect, *mut u8, u32) -> i32;
 pub type PKImageDecodeGetPixelFormatFn =
-    unsafe fn(*mut tagPKImageDecode, Option<&mut PKPixelFormatGUID>) -> i32;
-pub type PKImageDecodeInitializeFn = unsafe fn(*mut tagPKImageDecode, &mut WMPStream) -> i32;
+    unsafe fn(&mut tagPKImageDecode, Option<&mut PKPixelFormatGUID>) -> i32;
+pub type PKImageDecodeInitializeFn = unsafe fn(&mut tagPKImageDecode, &mut WMPStream) -> i32;
 pub type PKImageDecodeGetSizeFn =
-    unsafe fn(*mut tagPKImageDecode, Option<&mut i32>, Option<&mut i32>) -> i32;
+    unsafe fn(&mut tagPKImageDecode, Option<&mut i32>, Option<&mut i32>) -> i32;
 pub type PKImageDecodeGetResolutionFn =
-    unsafe fn(*mut tagPKImageDecode, Option<&mut f32>, Option<&mut f32>) -> i32;
+    unsafe fn(&mut tagPKImageDecode, Option<&mut f32>, Option<&mut f32>) -> i32;
 pub type PKImageDecodeGetColorContextFn =
-    unsafe fn(*mut tagPKImageDecode, Option<&mut [u8]>, Option<&mut u32>) -> i32;
+    unsafe fn(&mut tagPKImageDecode, Option<&mut [u8]>, Option<&mut u32>) -> i32;
 pub type PKImageDecodeGetDescriptiveMetadataFn =
-    unsafe fn(*mut tagPKImageDecode, Option<&mut DESCRIPTIVEMETADATA>) -> i32;
+    unsafe fn(&mut tagPKImageDecode, Option<&mut DESCRIPTIVEMETADATA>) -> i32;
 pub type PKImageDecodeGetRawStreamFn =
-    unsafe fn(*mut tagPKImageDecode) -> Result<NonNull<WMPStream>, i32>;
+    unsafe fn(&mut tagPKImageDecode) -> Result<NonNull<WMPStream>, i32>;
 pub type PKImageDecodeCopyFn =
-    unsafe fn(*mut tagPKImageDecode, Option<&tagPKRect>, &mut [u8], u32) -> i32;
-pub type PKImageDecodeGetFrameCountFn = unsafe fn(*mut tagPKImageDecode, Option<&mut u32>) -> i32;
-pub type PKImageDecodeSelectFrameFn = unsafe fn(*mut tagPKImageDecode, u32) -> i32;
+    unsafe fn(&mut tagPKImageDecode, Option<&tagPKRect>, &mut [u8], u32) -> i32;
+pub type PKImageDecodeGetFrameCountFn = unsafe fn(&mut tagPKImageDecode, Option<&mut u32>) -> i32;
+pub type PKImageDecodeSelectFrameFn = unsafe fn(&mut tagPKImageDecode, u32) -> i32;
 pub type PKImageEncodeInitializeFn =
     unsafe fn(&mut tagPKImageEncode, &mut WMPStream, Option<&tagWmpStrCodecParam>, usize) -> i32;
 pub type PKImageEncodeTerminateFn = unsafe fn(&mut tagPKImageEncode) -> i32;
@@ -1688,11 +1688,11 @@ pub unsafe fn pk_image_encode_write_source(
         return WMP_errAbstractMethod;
     };
 
-    let mut err = get_source_pixel_format(pFC, Some(&mut enPFFrom));
+    let mut err = get_source_pixel_format(converter, Some(&mut enPFFrom));
     if err != WMP_errSuccess {
         return err;
     }
-    err = get_pixel_format(pFC, Some(&mut enPFTo));
+    err = get_pixel_format(converter, Some(&mut enPFTo));
     if err != WMP_errSuccess {
         return err;
     }
@@ -1756,7 +1756,7 @@ pub unsafe fn pk_image_encode_write_source(
     let pb = buffer.as_mut_ptr().cast::<u8>();
     let pixels = std::slice::from_raw_parts_mut(pb, cb_buffer);
 
-    err = copy(pFC, Some(rect), pixels, cbStride);
+    err = copy(converter, Some(rect), pixels, cbStride);
     if err != WMP_errSuccess {
         return err;
     }
@@ -1831,11 +1831,11 @@ pub unsafe fn pk_image_encode_transcode(
         return WMP_errAbstractMethod;
     };
 
-    let mut err = get_source_pixel_format(pFC, Some(&mut enPFFrom));
+    let mut err = get_source_pixel_format(converter, Some(&mut enPFFrom));
     if err != WMP_errSuccess {
         return err;
     }
-    err = get_pixel_format(pFC, Some(&mut enPFTo));
+    err = get_pixel_format(converter, Some(&mut enPFTo));
     if err != WMP_errSuccess {
         return err;
     }
@@ -1923,7 +1923,7 @@ pub unsafe fn pk_image_encode_transcode(
         let pb = buffer.as_mut_ptr().cast::<u8>();
         let pixels = std::slice::from_raw_parts_mut(pb, cb_buffer);
 
-        err = copy(pFC, Some(rect), pixels, cbStride);
+        err = copy(converter, Some(rect), pixels, cbStride);
         if err != WMP_errSuccess {
             return err;
         }
@@ -1964,7 +1964,7 @@ pub unsafe fn pk_image_encode_create_owned() -> Box<tagPKImageEncode> {
 
 /// Original function: `PKImageDecode_Initialize` at `original/jxrlib/jxrgluelib/JXRGlue.c:799`.
 pub unsafe fn pk_image_decode_initialize(
-    pID: *mut tagPKImageDecode,
+    pID: &mut tagPKImageDecode,
     pStream: &mut WMPStream,
 ) -> i32 {
     let decoder = &mut *pID;
@@ -1991,7 +1991,7 @@ pub unsafe fn pk_image_decode_initialize(
 
 /// Original function: `PKImageDecode_GetPixelFormat` at `original/jxrlib/jxrgluelib/JXRGlue.c:819`.
 pub unsafe fn pk_image_decode_get_pixel_format(
-    pID: *mut tagPKImageDecode,
+    pID: &mut tagPKImageDecode,
     pPF: Option<&mut PKPixelFormatGUID>,
 ) -> i32 {
     let Some(pixel_format) = pPF else {
@@ -2004,7 +2004,7 @@ pub unsafe fn pk_image_decode_get_pixel_format(
 
 /// Original function: `PKImageDecode_GetSize` at `original/jxrlib/jxrgluelib/JXRGlue.c:828`.
 pub unsafe fn pk_image_decode_get_size(
-    pID: *mut tagPKImageDecode,
+    pID: &mut tagPKImageDecode,
     piWidth: Option<&mut i32>,
     piHeight: Option<&mut i32>,
 ) -> i32 {
@@ -2023,7 +2023,7 @@ pub unsafe fn pk_image_decode_get_size(
 
 /// Original function: `PKImageDecode_GetResolution` at `original/jxrlib/jxrgluelib/JXRGlue.c:839`.
 pub unsafe fn pk_image_decode_get_resolution(
-    pID: *mut tagPKImageDecode,
+    pID: &mut tagPKImageDecode,
     pfResX: Option<&mut f32>,
     pfResY: Option<&mut f32>,
 ) -> i32 {
@@ -2042,7 +2042,7 @@ pub unsafe fn pk_image_decode_get_resolution(
 
 /// Original function: `PKImageDecode_GetColorContext` at `original/jxrlib/jxrgluelib/JXRGlue.c:850`.
 pub unsafe fn pk_image_decode_get_color_context(
-    _pID: *mut tagPKImageDecode,
+    _pID: &mut tagPKImageDecode,
     _pbColorContext: Option<&mut [u8]>,
     _pcbColorContext: Option<&mut u32>,
 ) -> i32 {
@@ -2051,7 +2051,7 @@ pub unsafe fn pk_image_decode_get_color_context(
 
 /// Original function: `PKImageDecode_GetDescriptiveMetadata` at `original/jxrlib/jxrgluelib/JXRGlue.c:858`.
 pub unsafe fn pk_image_decode_get_descriptive_metadata(
-    _pIE: *mut tagPKImageDecode,
+    _pIE: &mut tagPKImageDecode,
     _pDescMetadata: Option<&mut DESCRIPTIVEMETADATA>,
 ) -> i32 {
     WMP_errNotYetImplemented
@@ -2059,7 +2059,7 @@ pub unsafe fn pk_image_decode_get_descriptive_metadata(
 
 /// Original function: `PKImageDecode_Copy` at `original/jxrlib/jxrgluelib/JXRGlue.c:865`.
 pub unsafe fn pk_image_decode_copy(
-    _pID: *mut tagPKImageDecode,
+    _pID: &mut tagPKImageDecode,
     _pRect: Option<&tagPKRect>,
     _pb: &mut [u8],
     _cbStride: u32,
@@ -2069,7 +2069,7 @@ pub unsafe fn pk_image_decode_copy(
 
 /// Original function: `PKImageDecode_GetFrameCount` at `original/jxrlib/jxrgluelib/JXRGlue.c:878`.
 pub unsafe fn pk_image_decode_get_frame_count(
-    pID: *mut tagPKImageDecode,
+    pID: &mut tagPKImageDecode,
     puCount: Option<&mut u32>,
 ) -> i32 {
     let Some(count) = puCount else {
@@ -2081,7 +2081,7 @@ pub unsafe fn pk_image_decode_get_frame_count(
 }
 
 /// Original function: `PKImageDecode_SelectFrame` at `original/jxrlib/jxrgluelib/JXRGlue.c:887`.
-pub unsafe fn pk_image_decode_select_frame(_pID: *mut tagPKImageDecode, _uFrame: u32) -> i32 {
+pub unsafe fn pk_image_decode_select_frame(_pID: &mut tagPKImageDecode, _uFrame: u32) -> i32 {
     WMP_errSuccess
 }
 
@@ -2108,9 +2108,7 @@ mod tests {
 
     static PFC_COPY_CALLS: AtomicU32 = AtomicU32::new(0);
     static PFC_CONVERT_CALLS: AtomicU32 = AtomicU32::new(0);
-    static DECODE_CLOSE_CALLS: AtomicU32 = AtomicU32::new(0);
-    static ENCODE_CLOSE_CALLS: AtomicU32 = AtomicU32::new(0);
-    use crate::image::sys::strcodec::close_ws_memory;
+    use crate::image::sys::strcodec::create_ws_memory_owned;
     use crate::{
         WMP_errAbstractMethod, WMP_errNotYetImplemented, WMP_errOutOfMemory, WMP_errSuccess,
         WMP_errUnsupportedFormat,
@@ -2176,105 +2174,19 @@ mod tests {
     }
 
     #[test]
-    fn pk_create_factory_create_stream_allocates_zeroed_pkstream() {
-        let mut stream: *mut tagPKStream = std::ptr::null_mut();
-
+    fn pk_codec_factory_create_format_converter_owned_sets_callbacks() {
         unsafe {
-            assert_eq!(pk_create_factory_create_stream(&mut stream), WMP_errSuccess);
-            assert!(!stream.is_null());
-            assert!((*stream).InitializeFromFilename.is_none());
-            assert!((*stream).Release.is_none());
+            let converter = pk_codec_factory_create_format_converter_owned();
+            assert!(converter.Initialize.is_some());
+            assert!(converter.InitializeConvert.is_some());
+            assert!(converter.GetPixelFormat.is_some());
+            assert!(converter.GetSourcePixelFormat.is_some());
+            assert!(converter.GetSize.is_some());
+            assert!(converter.GetResolution.is_some());
+            assert!(converter.Copy.is_some());
+            assert!(converter.Convert.is_some());
 
-            drop(Box::from_raw(stream));
-            stream = std::ptr::null_mut();
-            assert!(stream.is_null());
-        }
-    }
-
-    #[test]
-    fn pk_create_factory_sets_stream_callbacks_and_release_frees_factory() {
-        let mut factory: *mut tagPKFactory = std::ptr::null_mut();
-        let mut backing = [1_u8, 2, 3];
-        let mut stream: *mut WMPStream = std::ptr::null_mut();
-
-        unsafe {
-            assert_eq!(pk_create_factory(&mut factory, 0x1234), WMP_errSuccess);
-            assert!(!factory.is_null());
-            assert!((*factory).CreateStream.is_some());
-            assert!((*factory).CreateStreamFromFilename.is_some());
-            assert!((*factory).CreateStreamFromMemory.is_some());
-            assert!((*factory).Release.is_some());
-
-            assert_eq!(
-                ((*factory).CreateStreamFromMemory.unwrap())(&mut stream, Some(&mut backing)),
-                WMP_errSuccess
-            );
-            assert!(!stream.is_null());
-            assert_eq!((*stream).state.buf.cbBuf, backing.len());
-            assert_eq!(close_ws_memory(&mut stream), WMP_errSuccess);
-            assert!(stream.is_null());
-
-            assert_eq!(((*factory).Release.unwrap())(&mut factory), WMP_errSuccess);
-            assert!(factory.is_null());
-        }
-    }
-
-    #[test]
-    fn pk_codec_factory_create_format_converter_sets_callbacks_and_release_frees_converter() {
-        let mut converter: *mut tagPKFormatConverter = std::ptr::null_mut();
-
-        unsafe {
-            assert_eq!(
-                pk_codec_factory_create_format_converter(&mut converter),
-                WMP_errSuccess
-            );
-            assert!(!converter.is_null());
-            assert!((*converter).Initialize.is_some());
-            assert!((*converter).InitializeConvert.is_some());
-            assert!((*converter).GetPixelFormat.is_some());
-            assert!((*converter).GetSourcePixelFormat.is_some());
-            assert!((*converter).GetSize.is_some());
-            assert!((*converter).GetResolution.is_some());
-            assert!((*converter).Copy.is_some());
-            assert!((*converter).Convert.is_some());
-            assert!((*converter).Release.is_some());
-
-            assert_eq!(
-                ((*converter).Release.unwrap())(&mut converter),
-                WMP_errSuccess
-            );
-            assert!(converter.is_null());
-        }
-    }
-
-    #[test]
-    fn pk_create_codec_factory_sets_codec_callbacks_and_release_frees_factory() {
-        let mut factory: *mut tagPKCodecFactory = std::ptr::null_mut();
-        let mut converter: *mut tagPKFormatConverter = std::ptr::null_mut();
-
-        unsafe {
-            assert_eq!(
-                pk_create_codec_factory(&mut factory, 0x1234),
-                WMP_errSuccess
-            );
-            assert!(!factory.is_null());
-            assert!((*factory).CreateCodec.is_some());
-            assert!((*factory).CreateDecoderFromFile.is_some());
-            assert!((*factory).CreateFormatConverter.is_some());
-            assert!((*factory).Release.is_some());
-
-            assert_eq!(
-                ((*factory).CreateFormatConverter.unwrap())(&mut converter),
-                WMP_errSuccess
-            );
-            assert!(!converter.is_null());
-            assert_eq!(
-                ((*converter).Release.unwrap())(&mut converter),
-                WMP_errSuccess
-            );
-
-            assert_eq!(((*factory).Release.unwrap())(&mut factory), WMP_errSuccess);
-            assert!(factory.is_null());
+            drop(converter);
         }
     }
 
@@ -2324,9 +2236,8 @@ mod tests {
             }),
             GetFrameCount: None,
             SelectFrame: None,
-            Release: None,
             pStream: None,
-            fStreamOwner: false,
+            pStreamMemory: None,
             offStart: 0,
             guidPixFormat: GUID_PKPixelFormatDontCare,
             uWidth: 0,
@@ -2352,7 +2263,6 @@ mod tests {
                 }
                 WMP_errSuccess
             }),
-            Release: None,
             pDecoder: Some(NonNull::from(&mut decoder)),
             enPixelFormat: GUID_PKPixelFormat32bppBGRA,
         };
@@ -2418,147 +2328,110 @@ mod tests {
 
     #[test]
     fn pk_image_encode_create_sets_callbacks_and_base_methods_update_fields() {
-        let mut encoder: *mut tagPKImageEncode = std::ptr::null_mut();
         let mut backing = [0_u8; 8];
-        let mut stream: *mut WMPStream = std::ptr::null_mut();
         let mut pixel = 0_u8;
 
         unsafe {
+            let mut stream = create_ws_memory_owned(Some(&mut backing));
+            let set_pos = stream.SetPos.unwrap();
+            assert_eq!(set_pos(&mut *stream, 5), WMP_errSuccess);
+
+            let mut encoder = pk_image_encode_create_owned();
+            assert!(encoder.Initialize.is_some());
+            assert!(encoder.Terminate.is_some());
+            assert!(encoder.SetPixelFormat.is_some());
+            assert!(encoder.SetSize.is_some());
+            assert!(encoder.SetResolution.is_some());
+            assert!(encoder.SetColorContext.is_some());
+            assert!(encoder.SetDescriptiveMetadata.is_some());
+            assert!(encoder.WritePixels.is_some());
+            assert!(encoder.WriteSource.is_none());
+            assert!(encoder.WritePixelsBandedBegin.is_some());
+            assert!(encoder.WritePixelsBanded.is_some());
+            assert!(encoder.WritePixelsBandedEnd.is_some());
+            assert!(encoder.Transcode.is_none());
+            assert!(encoder.CreateNewFrame.is_some());
+            assert!(!encoder.bWMP);
+
+            let stream_ptr = NonNull::from(&mut *stream);
+            let initialize = encoder.Initialize.unwrap();
             assert_eq!(
-                create_ws_memory(&mut stream, Some(&mut backing)),
+                initialize(&mut *encoder, &mut *stream, None, 0),
                 WMP_errSuccess
             );
-            assert_eq!(((*stream).SetPos.unwrap())(&mut *stream, 5), WMP_errSuccess);
-
-            assert_eq!(pk_image_encode_create(&mut encoder), WMP_errSuccess);
-            assert!(!encoder.is_null());
-            assert!((*encoder).Initialize.is_some());
-            assert!((*encoder).Terminate.is_some());
-            assert!((*encoder).SetPixelFormat.is_some());
-            assert!((*encoder).SetSize.is_some());
-            assert!((*encoder).SetResolution.is_some());
-            assert!((*encoder).SetColorContext.is_some());
-            assert!((*encoder).SetDescriptiveMetadata.is_some());
-            assert!((*encoder).WritePixels.is_some());
-            assert!((*encoder).WriteSource.is_none());
-            assert!((*encoder).WritePixelsBandedBegin.is_some());
-            assert!((*encoder).WritePixelsBanded.is_some());
-            assert!((*encoder).WritePixelsBandedEnd.is_some());
-            assert!((*encoder).Transcode.is_none());
-            assert!((*encoder).CreateNewFrame.is_some());
-            assert!((*encoder).Release.is_some());
-            assert!(!(*encoder).bWMP);
-
-            assert_eq!(
-                ((*encoder).Initialize.unwrap())(encoder, stream, None, 0),
-                WMP_errSuccess
-            );
-            assert_eq!((*encoder).pStream, NonNull::new(stream));
-            assert_eq!((*encoder).offStart, 5);
+            assert_eq!(encoder.pStream, Some(stream_ptr));
+            assert_eq!(encoder.offStart, 5);
             assert!(is_equal_guid(
-                &(*encoder).guidPixFormat,
+                &encoder.guidPixFormat,
                 &GUID_PKPixelFormatDontCare
             ));
-            assert_eq!((*encoder).fResX, 96.0);
-            assert_eq!((*encoder).fResY, 96.0);
-            assert_eq!((*encoder).cFrame, 1);
+            assert_eq!(encoder.fResX, 96.0);
+            assert_eq!(encoder.fResY, 96.0);
+            assert_eq!(encoder.cFrame, 1);
 
+            let set_pixel_format = encoder.SetPixelFormat.unwrap();
             assert_eq!(
-                ((*encoder).SetPixelFormat.unwrap())(encoder, GUID_PKPixelFormat24bppRGB,),
+                set_pixel_format(&mut *encoder, GUID_PKPixelFormat24bppRGB),
                 WMP_errSuccess
             );
             assert!(is_equal_guid(
-                &(*encoder).guidPixFormat,
+                &encoder.guidPixFormat,
                 &GUID_PKPixelFormat24bppRGB
             ));
 
-            assert_eq!(
-                ((*encoder).SetSize.unwrap())(encoder, -1, 240),
-                WMP_errSuccess
-            );
-            assert_eq!((*encoder).uWidth, u32::MAX);
-            assert_eq!((*encoder).uHeight, 240);
+            let set_size = encoder.SetSize.unwrap();
+            assert_eq!(set_size(&mut *encoder, -1, 240), WMP_errSuccess);
+            assert_eq!(encoder.uWidth, u32::MAX);
+            assert_eq!(encoder.uHeight, 240);
 
-            assert_eq!(
-                ((*encoder).SetResolution.unwrap())(encoder, 72.0, 144.0),
-                WMP_errSuccess
-            );
-            assert_eq!((*encoder).fResX, 72.0);
-            assert_eq!((*encoder).fResY, 144.0);
+            let set_resolution = encoder.SetResolution.unwrap();
+            assert_eq!(set_resolution(&mut *encoder, 72.0, 144.0), WMP_errSuccess);
+            assert_eq!(encoder.fResX, 72.0);
+            assert_eq!(encoder.fResY, 144.0);
 
-            assert_eq!(((*encoder).Terminate.unwrap())(encoder), WMP_errSuccess);
+            let terminate = encoder.Terminate.unwrap();
+            assert_eq!(terminate(&mut *encoder), WMP_errSuccess);
+            let set_color_context = encoder.SetColorContext.unwrap();
             assert_eq!(
-                ((*encoder).SetColorContext.unwrap())(encoder, Some(std::slice::from_ref(&pixel))),
+                set_color_context(&mut *encoder, Some(std::slice::from_ref(&pixel))),
                 WMP_errNotYetImplemented
             );
+            let set_descriptive_metadata = encoder.SetDescriptiveMetadata.unwrap();
             assert_eq!(
-                ((*encoder).SetDescriptiveMetadata.unwrap())(encoder, None,),
+                set_descriptive_metadata(&mut *encoder, None),
                 WMP_errNotYetImplemented
             );
+            let write_pixels = encoder.WritePixels.unwrap();
             assert_eq!(
-                ((*encoder).WritePixels.unwrap())(encoder, 1, std::slice::from_ref(&pixel), 1),
+                write_pixels(&mut *encoder, 1, std::slice::from_ref(&pixel), 1),
                 WMP_errAbstractMethod
             );
+            let write_pixels_banded_begin = encoder.WritePixelsBandedBegin.unwrap();
             assert_eq!(
-                ((*encoder).WritePixelsBandedBegin.unwrap())(encoder, stream),
+                write_pixels_banded_begin(&mut *encoder, Some(&mut *stream)),
                 WMP_errAbstractMethod
             );
+            let write_pixels_banded = encoder.WritePixelsBanded.unwrap();
             assert_eq!(
-                ((*encoder).WritePixelsBanded.unwrap())(encoder, 1, &mut pixel, 1, 1),
+                write_pixels_banded(&mut *encoder, 1, &mut pixel, 1, 1),
                 WMP_errAbstractMethod
             );
+            let write_pixels_banded_end = encoder.WritePixelsBandedEnd.unwrap();
             assert_eq!(
-                ((*encoder).WritePixelsBandedEnd.unwrap())(encoder),
+                write_pixels_banded_end(&mut *encoder),
                 WMP_errAbstractMethod
             );
-            assert_eq!(
-                ((*encoder).CreateNewFrame.unwrap())(encoder),
-                WMP_errSuccess
-            );
+            let create_new_frame = encoder.CreateNewFrame.unwrap();
+            assert_eq!(create_new_frame(&mut *encoder), WMP_errSuccess);
 
-            assert_eq!(((*encoder).Release.unwrap())(&mut encoder), WMP_errSuccess);
-            assert!(encoder.is_null());
-        }
-    }
-
-    #[test]
-    fn pk_image_encode_release_closes_stream_before_freeing_encoder() {
-        ENCODE_CLOSE_CALLS.store(0, Ordering::SeqCst);
-
-        let mut encoder: *mut tagPKImageEncode = std::ptr::null_mut();
-        let mut stream = WMPStream {
-            state: crate::image::sys::windowsmediaphoto::WMPStreamState {
-                pv_obj: None,
-                ..Default::default()
-            },
-            fMem: 0,
-            Close: Some(|ppWS| {
-                ENCODE_CLOSE_CALLS.fetch_add(1, Ordering::SeqCst);
-                *ppWS = std::ptr::null_mut();
-                WMP_errSuccess
-            }),
-            EOS: None,
-            Read: None,
-            Write: None,
-            SetPos: None,
-            GetPos: None,
-        };
-
-        unsafe {
-            assert_eq!(pk_image_encode_create(&mut encoder), WMP_errSuccess);
-            (*encoder).pStream = Some(NonNull::from(&mut stream));
-
-            assert_eq!(pk_image_encode_release(&mut encoder), WMP_errSuccess);
-            assert!(encoder.is_null());
-            assert_eq!(ENCODE_CLOSE_CALLS.load(Ordering::SeqCst), 1);
+            drop(encoder);
+            drop(stream);
         }
     }
 
     #[test]
     fn pk_image_decode_create_sets_callbacks_and_accessors_return_base_fields() {
-        let mut decoder: *mut tagPKImageDecode = std::ptr::null_mut();
         let mut backing = [0_u8; 8];
-        let mut stream: *mut WMPStream = std::ptr::null_mut();
         let mut pixel_format = GUID_PKPixelFormatDontCare;
         let mut width = 0;
         let mut height = 0;
@@ -2567,119 +2440,81 @@ mod tests {
         let mut frame_count = 0;
 
         unsafe {
+            let mut stream = create_ws_memory_owned(Some(&mut backing));
+            let set_pos = stream.SetPos.unwrap();
+            assert_eq!(set_pos(&mut *stream, 3), WMP_errSuccess);
+
+            let mut decoder = pk_image_decode_create_owned();
+            assert!(decoder.Initialize.is_some());
+            assert!(decoder.GetPixelFormat.is_some());
+            assert!(decoder.GetSize.is_some());
+            assert!(decoder.GetResolution.is_some());
+            assert!(decoder.GetColorContext.is_some());
+            assert!(decoder.GetDescriptiveMetadata.is_some());
+            assert!(decoder.Copy.is_some());
+            assert!(decoder.GetFrameCount.is_some());
+            assert!(decoder.SelectFrame.is_some());
+            assert!(decoder.GetRawStream.is_none());
+
+            decoder.uWidth = 320;
+            decoder.uHeight = 240;
+            decoder.WMP.wmiDEMisc.uImageOffset = 99;
+
+            let stream_ptr = NonNull::from(&mut *stream);
+            let initialize = decoder.Initialize.unwrap();
+            assert_eq!(initialize(&mut *decoder, &mut *stream), WMP_errSuccess);
+            assert_eq!(decoder.pStream, Some(stream_ptr));
+            assert_eq!(decoder.offStart, 3);
+            assert_eq!(decoder.fResX, 96.0);
+            assert_eq!(decoder.fResY, 96.0);
+            assert_eq!(decoder.cFrame, 1);
+            assert_eq!(decoder.WMP.wmiDEMisc.uImageOffset, 0);
+
+            let get_pixel_format = decoder.GetPixelFormat.unwrap();
             assert_eq!(
-                create_ws_memory(&mut stream, Some(&mut backing)),
-                WMP_errSuccess
-            );
-            assert_eq!(((*stream).SetPos.unwrap())(&mut *stream, 3), WMP_errSuccess);
-
-            assert_eq!(pk_image_decode_create(&mut decoder), WMP_errSuccess);
-            assert!(!decoder.is_null());
-            assert!((*decoder).Initialize.is_some());
-            assert!((*decoder).GetPixelFormat.is_some());
-            assert!((*decoder).GetSize.is_some());
-            assert!((*decoder).GetResolution.is_some());
-            assert!((*decoder).GetColorContext.is_some());
-            assert!((*decoder).GetDescriptiveMetadata.is_some());
-            assert!((*decoder).Copy.is_some());
-            assert!((*decoder).GetFrameCount.is_some());
-            assert!((*decoder).SelectFrame.is_some());
-            assert!((*decoder).Release.is_some());
-            assert!((*decoder).GetRawStream.is_none());
-
-            (*decoder).uWidth = 320;
-            (*decoder).uHeight = 240;
-            (*decoder).WMP.wmiDEMisc.uImageOffset = 99;
-
-            assert_eq!(
-                ((*decoder).Initialize.unwrap())(decoder, stream),
-                WMP_errSuccess
-            );
-            assert_eq!((*decoder).pStream, NonNull::new(stream));
-            assert_eq!((*decoder).offStart, 3);
-            assert_eq!((*decoder).fResX, 96.0);
-            assert_eq!((*decoder).fResY, 96.0);
-            assert_eq!((*decoder).cFrame, 1);
-            assert_eq!((*decoder).WMP.wmiDEMisc.uImageOffset, 0);
-
-            assert_eq!(
-                ((*decoder).GetPixelFormat.unwrap())(decoder, Some(&mut pixel_format)),
+                get_pixel_format(&mut *decoder, Some(&mut pixel_format)),
                 WMP_errSuccess
             );
             assert!(is_equal_guid(&pixel_format, &GUID_PKPixelFormatDontCare));
 
+            let get_size = decoder.GetSize.unwrap();
             assert_eq!(
-                ((*decoder).GetSize.unwrap())(decoder, Some(&mut width), Some(&mut height)),
+                get_size(&mut *decoder, Some(&mut width), Some(&mut height)),
                 WMP_errSuccess
             );
             assert_eq!((width, height), (320, 240));
 
+            let get_resolution = decoder.GetResolution.unwrap();
             assert_eq!(
-                ((*decoder).GetResolution.unwrap())(decoder, Some(&mut res_x), Some(&mut res_y)),
+                get_resolution(&mut *decoder, Some(&mut res_x), Some(&mut res_y)),
                 WMP_errSuccess
             );
             assert_eq!((res_x, res_y), (96.0, 96.0));
 
+            let get_frame_count = decoder.GetFrameCount.unwrap();
             assert_eq!(
-                ((*decoder).GetFrameCount.unwrap())(decoder, Some(&mut frame_count)),
+                get_frame_count(&mut *decoder, Some(&mut frame_count)),
                 WMP_errSuccess
             );
             assert_eq!(frame_count, 1);
 
+            let get_color_context = decoder.GetColorContext.unwrap();
             assert_eq!(
-                ((*decoder).GetColorContext.unwrap())(decoder, None, None,),
+                get_color_context(&mut *decoder, None, None),
                 WMP_errNotYetImplemented
             );
+            let get_descriptive_metadata = decoder.GetDescriptiveMetadata.unwrap();
             assert_eq!(
-                ((*decoder).GetDescriptiveMetadata.unwrap())(decoder, None,),
+                get_descriptive_metadata(&mut *decoder, None),
                 WMP_errNotYetImplemented
             );
-            assert_eq!(
-                ((*decoder).Copy.unwrap())(decoder, None, &mut [], 0,),
-                WMP_errAbstractMethod
-            );
-            assert_eq!(
-                ((*decoder).SelectFrame.unwrap())(decoder, 7),
-                WMP_errSuccess
-            );
+            let copy = decoder.Copy.unwrap();
+            assert_eq!(copy(&mut *decoder, None, &mut [], 0), WMP_errAbstractMethod);
+            let select_frame = decoder.SelectFrame.unwrap();
+            assert_eq!(select_frame(&mut *decoder, 7), WMP_errSuccess);
 
-            assert_eq!(((*decoder).Release.unwrap())(&mut decoder), WMP_errSuccess);
-            assert!(decoder.is_null());
-            assert_eq!(close_ws_memory(&mut stream), WMP_errSuccess);
-        }
-    }
-
-    #[test]
-    fn pk_image_decode_release_closes_owned_stream_before_freeing_decoder() {
-        DECODE_CLOSE_CALLS.store(0, Ordering::SeqCst);
-
-        let mut decoder: *mut tagPKImageDecode = std::ptr::null_mut();
-        let mut stream = WMPStream {
-            state: crate::image::sys::windowsmediaphoto::WMPStreamState {
-                pv_obj: None,
-                ..Default::default()
-            },
-            fMem: 0,
-            Close: Some(|ppWS| {
-                DECODE_CLOSE_CALLS.fetch_add(1, Ordering::SeqCst);
-                *ppWS = std::ptr::null_mut();
-                WMP_errSuccess
-            }),
-            EOS: None,
-            Read: None,
-            Write: None,
-            SetPos: None,
-            GetPos: None,
-        };
-
-        unsafe {
-            assert_eq!(pk_image_decode_create(&mut decoder), WMP_errSuccess);
-            (*decoder).pStream = Some(NonNull::from(&mut stream));
-            (*decoder).fStreamOwner = true;
-
-            assert_eq!(pk_image_decode_release(&mut decoder), WMP_errSuccess);
-            assert!(decoder.is_null());
-            assert_eq!(DECODE_CLOSE_CALLS.load(Ordering::SeqCst), 1);
+            drop(decoder);
+            drop(stream);
         }
     }
 

@@ -513,7 +513,7 @@ pub unsafe fn convert_alpha_float_to_u8(f: f32) -> u8 {
 
 /// Original function: `RGB24_BGR24` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:140`.
 pub unsafe fn rgb24_bgr24(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -532,17 +532,17 @@ pub unsafe fn rgb24_bgr24(
 
 /// Original function: `BGR24_RGB24` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:162`.
 pub unsafe fn bgr24_rgb24(
-    pFC: *mut tagPKFormatConverter,
+    pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
 ) -> i32 {
-    rgb24_bgr24(pFC, pRect, pb, cbStride)
+    rgb24_bgr24(&mut *pFC, pRect, pb, cbStride)
 }
 
 /// Original function: `RGB24_BGR32` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:167`.
 pub unsafe fn rgb24_bgr32(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -566,7 +566,7 @@ pub unsafe fn rgb24_bgr32(
 
 /// Original function: `BGR32_RGB24` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:190`.
 pub unsafe fn bgr32_rgb24(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -590,7 +590,7 @@ pub unsafe fn bgr32_rgb24(
 
 /// Original function: `RGB24_Gray8` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:213`.
 pub unsafe fn rgb24_gray8(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -614,25 +614,25 @@ pub unsafe fn rgb24_gray8(
 
 /// Original function: `BGR24_Gray8` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:236`.
 pub unsafe fn bgr24_gray8(
-    pFC: *mut tagPKFormatConverter,
+    pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
 ) -> i32 {
     let mut err;
 
-    err = bgr24_rgb24(pFC, pRect, pb, cbStride);
+    err = bgr24_rgb24(&mut *pFC, pRect, pb, cbStride);
     if err != WMP_errSuccess {
         return err;
     }
-    err = rgb24_gray8(pFC, pRect, pb, cbStride);
+    err = rgb24_gray8(&mut *pFC, pRect, pb, cbStride);
 
     err
 }
 
 /// Original function: `Gray8_RGB24` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:247`.
 pub unsafe fn gray8_rgb24(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -656,17 +656,17 @@ pub unsafe fn gray8_rgb24(
 
 /// Original function: `Gray8_BGR24` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:270`.
 pub unsafe fn gray8_bgr24(
-    pFC: *mut tagPKFormatConverter,
+    pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
 ) -> i32 {
-    gray8_rgb24(pFC, pRect, pb, cbStride)
+    gray8_rgb24(&mut *pFC, pRect, pb, cbStride)
 }
 
 /// Original function: `RGB48_BGR48` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:276`.
 pub unsafe fn rgb48_bgr48(
-    pFC: *mut tagPKFormatConverter,
+    pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -679,7 +679,7 @@ pub unsafe fn rgb48_bgr48(
     };
     let buffer = std::slice::from_raw_parts_mut(pb.as_ptr(), buffer_len);
 
-    let err = pk_format_converter_copy(pFC, Some(rect), &mut *buffer, cbStride);
+    let err = pk_format_converter_copy(&mut *pFC, Some(rect), &mut *buffer, cbStride);
     if err != WMP_errSuccess {
         return err;
     }
@@ -703,17 +703,17 @@ pub unsafe fn rgb48_bgr48(
 
 /// Original function: `BGR48_RGB48` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:305`.
 pub unsafe fn bgr48_rgb48(
-    pFC: *mut tagPKFormatConverter,
+    pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
 ) -> i32 {
-    rgb48_bgr48(pFC, pRect, pb, cbStride)
+    rgb48_bgr48(&mut *pFC, pRect, pb, cbStride)
 }
 
 /// Original function: `RGB48_Gray16` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:310`.
 pub unsafe fn rgb48_gray16(
-    pFC: *mut tagPKFormatConverter,
+    pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -726,7 +726,7 @@ pub unsafe fn rgb48_gray16(
     };
     let buffer = std::slice::from_raw_parts_mut(pb.as_ptr(), buffer_len);
 
-    let err = pk_format_converter_copy(pFC, Some(rect), &mut *buffer, cbStride);
+    let err = pk_format_converter_copy(&mut *pFC, Some(rect), &mut *buffer, cbStride);
     if err != WMP_errSuccess {
         return err;
     }
@@ -754,7 +754,7 @@ pub unsafe fn rgb48_gray16(
 
 /// Original function: `RGBA128Fixed_RGBA128Float` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:342`.
 pub unsafe fn rgba128_fixed_rgba128_float(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -785,7 +785,7 @@ pub unsafe fn rgba128_fixed_rgba128_float(
 
 /// Original function: `RGBA128Float_RGBA128Fixed` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:365`.
 pub unsafe fn rgba128_float_rgba128_fixed(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -816,7 +816,7 @@ pub unsafe fn rgba128_float_rgba128_fixed(
 
 /// Original function: `RGB96Fixed_RGB96Float` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:389`.
 pub unsafe fn rgb96_fixed_rgb96_float(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -847,7 +847,7 @@ pub unsafe fn rgb96_fixed_rgb96_float(
 
 /// Original function: `RGB128Fixed_RGB96Float` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:412`.
 pub unsafe fn rgb128_fixed_rgb96_float(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -882,7 +882,7 @@ pub unsafe fn rgb128_fixed_rgb96_float(
 
 /// Original function: `RGB96Float_RGB96Fixed` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:440`.
 pub unsafe fn rgb96_float_rgb96_fixed(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -916,7 +916,7 @@ pub unsafe fn rgb96_float_rgb96_fixed(
 
 /// Original function: `RGB96Float_RGB128Fixed` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:463`.
 pub unsafe fn rgb96_float_rgb128_fixed(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -955,7 +955,7 @@ pub unsafe fn rgb96_float_rgb128_fixed(
 
 /// Original function: `RGB96Float_RGB128Float` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:492`.
 pub unsafe fn rgb96_float_rgb128_float(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -991,7 +991,7 @@ pub unsafe fn rgb96_float_rgb128_float(
 
 /// Original function: `RGB128Float_RGB96Float` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:520`.
 pub unsafe fn rgb128_float_rgb96_float(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -1025,7 +1025,7 @@ pub unsafe fn rgb128_float_rgb96_float(
 
 /// Original function: `RGB48Half_RGB64Half` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:546`.
 pub unsafe fn rgb48_half_rgb64_half(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -1061,7 +1061,7 @@ pub unsafe fn rgb48_half_rgb64_half(
 
 /// Original function: `RGB64Half_RGB48Half` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:574`.
 pub unsafe fn rgb64_half_rgb48_half(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -1095,7 +1095,7 @@ pub unsafe fn rgb64_half_rgb48_half(
 
 /// Original function: `BGR24_BGR32` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:600`.
 pub unsafe fn bgr24_bgr32(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -1129,7 +1129,7 @@ pub unsafe fn bgr24_bgr32(
 
 /// Original function: `BGR32_BGR24` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:628`.
 pub unsafe fn bgr32_bgr24(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -1161,7 +1161,7 @@ pub unsafe fn bgr32_bgr24(
 
 /// Original function: `Gray32Fixed_Gray32Float` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:654`.
 pub unsafe fn gray32_fixed_gray32_float(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -1195,7 +1195,7 @@ pub unsafe fn gray32_fixed_gray32_float(
 
 /// Original function: `Gray32Float_Gray32Fixed` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:677`.
 pub unsafe fn gray32_float_gray32_fixed(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -1229,7 +1229,7 @@ pub unsafe fn gray32_float_gray32_fixed(
 
 /// Original function: `Gray16Fixed_Gray32Float` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:701`.
 pub unsafe fn gray16_fixed_gray32_float(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -1255,7 +1255,7 @@ pub unsafe fn gray16_fixed_gray32_float(
 
 /// Original function: `Gray32Float_Gray16Fixed` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:725`.
 pub unsafe fn gray32_float_gray16_fixed(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -1282,7 +1282,7 @@ pub unsafe fn gray32_float_gray16_fixed(
 
 /// Original function: `RGB48Fixed_RGB96Float` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:749`.
 pub unsafe fn rgb48_fixed_rgb96_float(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -1308,7 +1308,7 @@ pub unsafe fn rgb48_fixed_rgb96_float(
 
 /// Original function: `RGB96Float_RGB48Fixed` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:773`.
 pub unsafe fn rgb96_float_rgb48_fixed(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -1335,7 +1335,7 @@ pub unsafe fn rgb96_float_rgb48_fixed(
 
 /// Original function: `RGB64Fixed_RGB96Float` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:797`.
 pub unsafe fn rgb64_fixed_rgb96_float(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -1367,7 +1367,7 @@ pub unsafe fn rgb64_fixed_rgb96_float(
 
 /// Original function: `RGB96Float_RGB64Fixed` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:825`.
 pub unsafe fn rgb96_float_rgb64_fixed(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -1401,7 +1401,7 @@ pub unsafe fn rgb96_float_rgb64_fixed(
 
 /// Original function: `RGBA64Fixed_RGBA128Float` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:854`.
 pub unsafe fn rgba64_fixed_rgba128_float(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -1427,7 +1427,7 @@ pub unsafe fn rgba64_fixed_rgba128_float(
 
 /// Original function: `RGBA128Float_RGBA64Fixed` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:879`.
 pub unsafe fn rgba128_float_rgba64_fixed(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -1454,7 +1454,7 @@ pub unsafe fn rgba128_float_rgba64_fixed(
 
 /// Original function: `RGBE_RGB96Float` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:904`.
 pub unsafe fn rgbe_rgb96_float(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -1475,9 +1475,6 @@ pub unsafe fn rgbe_rgb96_float(
                 row[dst * std::mem::size_of::<f32>()..(dst + 3) * std::mem::size_of::<f32>()]
                     .fill(0);
             } else {
-                let red = row[src];
-                let green = row[src + 1];
-                let blue = row[src + 2];
                 let adjExp: i32 = rawExp as i32 - 128 - 8;
                 let mut fltExp: f32;
 
@@ -1490,9 +1487,16 @@ pub unsafe fn rgbe_rgb96_float(
                     fltExp = 2.0_f32.powi(adjExp);
                 }
 
+                // Source and destination alias the same buffer; the original C reads each
+                // source channel immediately before writing its float, so an in-place write
+                // can clobber a not-yet-read source byte. Read each channel only after the
+                // prior channel's float has been written to reproduce that overwrite order.
                 let dst = dst * std::mem::size_of::<f32>();
+                let red = row[src];
                 row[dst..dst + 4].copy_from_slice(&((red as f32) * fltExp).to_ne_bytes());
+                let green = row[src + 1];
                 row[dst + 4..dst + 8].copy_from_slice(&((green as f32) * fltExp).to_ne_bytes());
+                let blue = row[src + 2];
                 row[dst + 8..dst + 12].copy_from_slice(&((blue as f32) * fltExp).to_ne_bytes());
             }
         }
@@ -1503,7 +1507,7 @@ pub unsafe fn rgbe_rgb96_float(
 
 /// Original function: `RGB96Float_RGBE` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:957`.
 pub unsafe fn rgb96_float_rgbe(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -1556,7 +1560,7 @@ pub unsafe fn rgb96_float_rgbe(
 
 /// Original function: `RGBA64Half_RGBA128Float` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1013`.
 pub unsafe fn rgba64_half_rgba128_float(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -1581,7 +1585,7 @@ pub unsafe fn rgba64_half_rgba128_float(
 
 /// Original function: `RGBA128Float_RGBA64Half` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1036`.
 pub unsafe fn rgba128_float_rgba64_half(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -1606,7 +1610,7 @@ pub unsafe fn rgba128_float_rgba64_half(
 
 /// Original function: `RGB64Half_RGB96Float` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1059`.
 pub unsafe fn rgb64_half_rgb96_float(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -1637,7 +1641,7 @@ pub unsafe fn rgb64_half_rgb96_float(
 
 /// Original function: `RGB96Float_RGB64Half` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1086`.
 pub unsafe fn rgb96_float_rgb64_half(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -1668,7 +1672,7 @@ pub unsafe fn rgb96_float_rgb64_half(
 
 /// Original function: `RGB48Half_RGB96Float` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1114`.
 pub unsafe fn rgb48_half_rgb96_float(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -1693,7 +1697,7 @@ pub unsafe fn rgb48_half_rgb96_float(
 
 /// Original function: `RGB96Float_RGB48Half` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1137`.
 pub unsafe fn rgb96_float_rgb48_half(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -1718,7 +1722,7 @@ pub unsafe fn rgb96_float_rgb48_half(
 
 /// Original function: `Gray16Half_Gray32Float` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1160`.
 pub unsafe fn gray16_half_gray32_float(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -1743,7 +1747,7 @@ pub unsafe fn gray16_half_gray32_float(
 
 /// Original function: `Gray32Float_Gray16Half` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1183`.
 pub unsafe fn gray32_float_gray16_half(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -1768,7 +1772,7 @@ pub unsafe fn gray32_float_gray16_half(
 
 /// Original function: `RGB555_RGB24` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1205`.
 pub unsafe fn rgb555_rgb24(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -1799,7 +1803,7 @@ pub unsafe fn rgb555_rgb24(
 
 /// Original function: `RGB101010_RGB48` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1237`.
 pub unsafe fn rgb101010_rgb48(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -1830,7 +1834,7 @@ pub unsafe fn rgb101010_rgb48(
 
 /// Original function: `RGB24_RGB555` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1269`.
 pub unsafe fn rgb24_rgb555(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -1859,7 +1863,7 @@ pub unsafe fn rgb24_rgb555(
 
 /// Original function: `RGB48_RGB101010` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1302`.
 pub unsafe fn rgb48_rgb101010(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -1890,7 +1894,7 @@ pub unsafe fn rgb48_rgb101010(
 
 /// Original function: `RGB565_RGB24` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1335`.
 pub unsafe fn rgb565_rgb24(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -1921,7 +1925,7 @@ pub unsafe fn rgb565_rgb24(
 
 /// Original function: `RGB24_RGB565` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1368`.
 pub unsafe fn rgb24_rgb565(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -1950,7 +1954,7 @@ pub unsafe fn rgb24_rgb565(
 
 /// Original function: `RGBA32_BGRA32` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1400`.
 pub unsafe fn rgba32_bgra32(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -1971,27 +1975,24 @@ pub unsafe fn rgba32_bgra32(
 
 /// Original function: `BGRA32_RGBA32` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1426`.
 pub unsafe fn bgra32_rgba32(
-    pFC: *mut tagPKFormatConverter,
+    pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
 ) -> i32 {
-    rgba32_bgra32(pFC, pRect, pb, cbStride)
+    rgba32_bgra32(&mut *pFC, pRect, pb, cbStride)
 }
 
 /// Original function: `BlackWhite_Gray8` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1432`.
 pub unsafe fn black_white_gray8(
-    pFC: *mut tagPKFormatConverter,
+    pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
 ) -> i32 {
     let iHeight = (*pRect).Height;
     let iWidth = (*pRect).Width;
-    let Some(pFC) = NonNull::new(pFC) else {
-        return WMP_errInvalidParameter;
-    };
-    let Some(decoder) = pFC.as_ref().pDecoder else {
+    let Some(decoder) = pFC.pDecoder else {
         return WMP_errInvalidParameter;
     };
     let decoder = decoder.as_ref();
@@ -2033,7 +2034,7 @@ pub unsafe fn black_white_gray8(
 
 /// Original function: `Gray16_Gray8` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1472`.
 pub unsafe fn gray16_gray8(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -2055,7 +2056,7 @@ pub unsafe fn gray16_gray8(
 
 /// Original function: `RGB48_RGB24` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1493`.
 pub unsafe fn rgb48_rgb24(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -2084,7 +2085,7 @@ pub unsafe fn rgb48_rgb24(
 
 /// Original function: `RGBA64_RGBA32` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1523`.
 pub unsafe fn rgba64_rgba32(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -2115,7 +2116,7 @@ pub unsafe fn rgba64_rgba32(
 
 /// Original function: `Gray32Float_Gray8` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1555`.
 pub unsafe fn gray32_float_gray8(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -2140,7 +2141,7 @@ pub unsafe fn gray32_float_gray8(
 
 /// Original function: `RGB96Float_RGB24` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1581`.
 pub unsafe fn rgb96_float_rgb24(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -2169,7 +2170,7 @@ pub unsafe fn rgb96_float_rgb24(
 
 /// Original function: `RGB128Float_RGB24` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1611`.
 pub unsafe fn rgb128_float_rgb24(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -2198,7 +2199,7 @@ pub unsafe fn rgb128_float_rgb24(
 
 /// Original function: `RGBA128Float_RGBA32` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1641`.
 pub unsafe fn rgba128_float_rgba32(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -2230,7 +2231,7 @@ pub unsafe fn rgba128_float_rgba32(
 
 /// Original function: `Gray16Fixed_Gray8` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1673`.
 pub unsafe fn gray16_fixed_gray8(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -2255,7 +2256,7 @@ pub unsafe fn gray16_fixed_gray8(
 
 /// Original function: `Gray32Fixed_Gray8` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1698`.
 pub unsafe fn gray32_fixed_gray8(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -2280,7 +2281,7 @@ pub unsafe fn gray32_fixed_gray8(
 
 /// Original function: `RGB48Fixed_RGB24` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1723`.
 pub unsafe fn rgb48_fixed_rgb24(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -2310,7 +2311,7 @@ pub unsafe fn rgb48_fixed_rgb24(
 
 /// Original function: `RGB64Fixed_RGB24` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1749`.
 pub unsafe fn rgb64_fixed_rgb24(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -2340,7 +2341,7 @@ pub unsafe fn rgb64_fixed_rgb24(
 
 /// Original function: `RGB96Fixed_RGB24` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1775`.
 pub unsafe fn rgb96_fixed_rgb24(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -2370,7 +2371,7 @@ pub unsafe fn rgb96_fixed_rgb24(
 
 /// Original function: `RGB128Fixed_RGB24` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1801`.
 pub unsafe fn rgb128_fixed_rgb24(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -2400,7 +2401,7 @@ pub unsafe fn rgb128_fixed_rgb24(
 
 /// Original function: `RGBA64Fixed_RGBA32` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1827`.
 pub unsafe fn rgba64_fixed_rgba32(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -2432,7 +2433,7 @@ pub unsafe fn rgba64_fixed_rgba32(
 
 /// Original function: `RGBA128Fixed_RGBA32` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1854`.
 pub unsafe fn rgba128_fixed_rgba32(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -2465,7 +2466,7 @@ pub unsafe fn rgba128_fixed_rgba32(
 
 /// Original function: `Gray16Half_Gray8` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1881`.
 pub unsafe fn gray16_half_gray8(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -2491,7 +2492,7 @@ pub unsafe fn gray16_half_gray8(
 
 /// Original function: `RGB48Half_RGB24` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1907`.
 pub unsafe fn rgb48_half_rgb24(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -2520,7 +2521,7 @@ pub unsafe fn rgb48_half_rgb24(
 
 /// Original function: `RGB64Half_RGB24` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1936`.
 pub unsafe fn rgb64_half_rgb24(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -2549,7 +2550,7 @@ pub unsafe fn rgb64_half_rgb24(
 
 /// Original function: `RGBA64Half_RGBA32` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1965`.
 pub unsafe fn rgba64_half_rgba32(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -2580,7 +2581,7 @@ pub unsafe fn rgba64_half_rgba32(
 
 /// Original function: `RGB101010_RGB24` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:1996`.
 pub unsafe fn rgb101010_rgb24(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -2610,7 +2611,7 @@ pub unsafe fn rgb101010_rgb24(
 
 /// Original function: `RGBE_RGB24` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:2027`.
 pub unsafe fn rgbe_rgb24(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     pRect: *const tagPKRect,
     pb: *mut u8,
     cbStride: u32,
@@ -2653,46 +2654,44 @@ pub unsafe fn rgbe_rgb24(
 
 /// Original function: `PKFormatConverter_Initialize` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:2190`.
 pub unsafe fn pk_format_converter_initialize(
-    pFC: *mut tagPKFormatConverter,
+    pFC: &mut tagPKFormatConverter,
     pID: *mut tagPKImageDecode,
     pExt: *const u8,
     enPF: PKPixelFormatGUID,
 ) -> i32 {
     let mut enPFFrom = GUID_PKPixelFormatDontCare;
 
-    let (Some(fc), Some(decoder)) = (pFC.as_mut(), pID.as_ref()) else {
+    let Some(decoder) = pID.as_ref() else {
         return WMP_errInvalidParameter;
     };
+    let get_pf = decoder.GetPixelFormat;
 
-    let mut err = match decoder.GetPixelFormat {
-        Some(get_pixel_format) => get_pixel_format(pID, Some(&mut enPFFrom)),
+    let mut err = match get_pf {
+        Some(get_pixel_format) => get_pixel_format(&mut *pID, Some(&mut enPFFrom)),
         None => WMP_errAbstractMethod,
     };
     if err != WMP_errSuccess {
         return err;
     }
-    err = pk_format_converter_initialize_convert(fc, enPFFrom, pExt, enPF);
+    err = pk_format_converter_initialize_convert(&mut *pFC, enPFFrom, pExt, enPF);
     if err != WMP_errSuccess {
         return err;
     }
 
-    fc.pDecoder = Some(NonNull::new_unchecked(pID));
+    pFC.pDecoder = Some(NonNull::new_unchecked(pID));
 
     err
 }
 
 /// Original function: `PKFormatConverter_InitializeConvert` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:2207`.
 pub unsafe fn pk_format_converter_initialize_convert(
-    pFC: *mut tagPKFormatConverter,
+    pFC: &mut tagPKFormatConverter,
     enPFFrom: PKPixelFormatGUID,
     pExt: *const u8,
     mut enPFTo: PKPixelFormatGUID,
 ) -> i32 {
     let err = WMP_errSuccess;
-    let Some(mut pFC) = NonNull::new(pFC) else {
-        return WMP_errInvalidParameter;
-    };
-    let fc = pFC.as_mut();
+    let fc = pFC;
 
     fc.enPixelFormat = enPFTo;
 
@@ -2780,109 +2779,106 @@ pub unsafe fn pk_format_converter_enum_conversions(
 
 /// Original function: `PKFormatConverter_GetPixelFormat` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:2286`.
 pub unsafe fn pk_format_converter_get_pixel_format(
-    pFC: *mut tagPKFormatConverter,
+    pFC: &mut tagPKFormatConverter,
     pPF: Option<&mut PKPixelFormatGUID>,
 ) -> i32 {
-    let (Some(fc), Some(pixel_format)) = (pFC.as_ref(), pPF) else {
+    let Some(pixel_format) = pPF else {
         return WMP_errInvalidParameter;
     };
-    *pixel_format = fc.enPixelFormat;
+    *pixel_format = pFC.enPixelFormat;
 
     WMP_errSuccess
 }
 
 /// Original function: `PKFormatConverter_GetSourcePixelFormat` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:2293`.
 pub unsafe fn pk_format_converter_get_source_pixel_format(
-    pFC: *mut tagPKFormatConverter,
+    pFC: &mut tagPKFormatConverter,
     pPF: Option<&mut PKPixelFormatGUID>,
 ) -> i32 {
-    let (Some(fc), Some(pixel_format)) = (pFC.as_ref(), pPF) else {
+    let Some(pixel_format) = pPF else {
         return WMP_errInvalidParameter;
     };
-    let Some(decoder) = fc.pDecoder else {
+    let Some(decoder) = pFC.pDecoder else {
         return WMP_errInvalidParameter;
     };
     let decoder_ptr = decoder.as_ptr();
-    let decoder = decoder.as_ref();
+    let get_pixel_format_fn = (*decoder_ptr).GetPixelFormat;
 
-    match decoder.GetPixelFormat {
-        Some(get_pixel_format) => get_pixel_format(decoder_ptr, Some(pixel_format)),
+    match get_pixel_format_fn {
+        Some(get_pixel_format) => get_pixel_format(&mut *decoder_ptr, Some(pixel_format)),
         None => WMP_errAbstractMethod,
     }
 }
 
 /// Original function: `PKFormatConverter_GetSize` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:2298`.
 pub unsafe fn pk_format_converter_get_size(
-    pFC: *mut tagPKFormatConverter,
+    pFC: &mut tagPKFormatConverter,
     piWidth: Option<&mut i32>,
     piHeight: Option<&mut i32>,
 ) -> i32 {
-    let (Some(fc), Some(width), Some(height)) = (pFC.as_ref(), piWidth, piHeight) else {
+    let (Some(width), Some(height)) = (piWidth, piHeight) else {
         return WMP_errInvalidParameter;
     };
-    let Some(decoder) = fc.pDecoder else {
+    let Some(decoder) = pFC.pDecoder else {
         return WMP_errInvalidParameter;
     };
     let decoder_ptr = decoder.as_ptr();
-    let decoder = decoder.as_ref();
+    let get_size_fn = (*decoder_ptr).GetSize;
 
-    match decoder.GetSize {
-        Some(get_size) => get_size(decoder_ptr, Some(width), Some(height)),
+    match get_size_fn {
+        Some(get_size) => get_size(&mut *decoder_ptr, Some(width), Some(height)),
         None => WMP_errAbstractMethod,
     }
 }
 
 /// Original function: `PKFormatConverter_GetResolution` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:2303`.
 pub unsafe fn pk_format_converter_get_resolution(
-    pFC: *mut tagPKFormatConverter,
+    pFC: &mut tagPKFormatConverter,
     pfrX: Option<&mut f32>,
     pfrY: Option<&mut f32>,
 ) -> i32 {
-    let (Some(fc), Some(res_x), Some(res_y)) = (pFC.as_ref(), pfrX, pfrY) else {
+    let (Some(res_x), Some(res_y)) = (pfrX, pfrY) else {
         return WMP_errInvalidParameter;
     };
-    let Some(decoder) = fc.pDecoder else {
+    let Some(decoder) = pFC.pDecoder else {
         return WMP_errInvalidParameter;
     };
     let decoder_ptr = decoder.as_ptr();
-    let decoder = decoder.as_ref();
+    let get_resolution_fn = (*decoder_ptr).GetResolution;
 
-    match decoder.GetResolution {
-        Some(get_resolution) => get_resolution(decoder_ptr, Some(res_x), Some(res_y)),
+    match get_resolution_fn {
+        Some(get_resolution) => get_resolution(&mut *decoder_ptr, Some(res_x), Some(res_y)),
         None => WMP_errAbstractMethod,
     }
 }
 
 /// Original function: `PKFormatConverter_Copy` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:2308`.
 pub unsafe fn pk_format_converter_copy(
-    pFC: *mut tagPKFormatConverter,
+    pFC: &mut tagPKFormatConverter,
     pRect: Option<&tagPKRect>,
     pb: &mut [u8],
     cbStride: u32,
 ) -> i32 {
-    let Some(pFC) = NonNull::new(pFC) else {
-        return WMP_errInvalidParameter;
-    };
     let Some(rect) = pRect else {
         return WMP_errInvalidParameter;
     };
 
-    let fc = pFC.as_ref();
-    let Some(decoder) = fc.pDecoder else {
+    let Some(decoder) = pFC.pDecoder else {
         return WMP_errInvalidParameter;
     };
     let decoder_ptr = decoder.as_ptr();
-    let decoder = decoder.as_ref();
+    let copy_fn = (*decoder_ptr).Copy;
+    let convert_fn = pFC.Convert;
 
-    let mut err = match decoder.Copy {
-        Some(copy) => copy(decoder_ptr, Some(rect), pb, cbStride),
+    let mut err = match copy_fn {
+        Some(copy) => copy(&mut *decoder_ptr, Some(rect), pb, cbStride),
         None => WMP_errAbstractMethod,
     };
     if err != WMP_errSuccess {
         return err;
     }
-    err = match fc.Convert {
-        Some(convert) => convert(pFC.as_ptr(), rect, pb.as_mut_ptr(), cbStride),
+    err = match convert_fn {
+        Some(convert) => convert(&mut *pFC, rect, pb.as_mut_ptr(), cbStride),
         None => WMP_errAbstractMethod,
     };
 
@@ -2891,7 +2887,7 @@ pub unsafe fn pk_format_converter_copy(
 
 /// Original function: `PKFormatConverter_Convert` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:2319`.
 pub unsafe fn pk_format_converter_convert(
-    _pFC: *mut tagPKFormatConverter,
+    _pFC: &mut tagPKFormatConverter,
     _pRect: *const tagPKRect,
     _pb: *mut u8,
     _cbStride: u32,
@@ -2967,7 +2963,12 @@ mod tests {
 
         unsafe {
             assert_eq!(
-                rgb24_bgr24(std::ptr::null_mut(), &rect, pixels.as_mut_ptr(), 8),
+                rgb24_bgr24(
+                    &mut tagPKFormatConverter::default(),
+                    &rect,
+                    pixels.as_mut_ptr(),
+                    8
+                ),
                 WMP_errSuccess
             );
             assert_eq!(
@@ -2975,7 +2976,12 @@ mod tests {
                 [3, 2, 1, 6, 5, 4, 99, 99, 30, 20, 10, 60, 50, 40, 88, 88]
             );
             assert_eq!(
-                bgr24_rgb24(std::ptr::null_mut(), &rect, pixels.as_mut_ptr(), 8),
+                bgr24_rgb24(
+                    &mut tagPKFormatConverter::default(),
+                    &rect,
+                    pixels.as_mut_ptr(),
+                    8
+                ),
                 WMP_errSuccess
             );
             assert_eq!(
@@ -2998,13 +3004,23 @@ mod tests {
 
         unsafe {
             assert_eq!(
-                rgb24_bgr32(std::ptr::null_mut(), &rect, expand.as_mut_ptr(), 8),
+                rgb24_bgr32(
+                    &mut tagPKFormatConverter::default(),
+                    &rect,
+                    expand.as_mut_ptr(),
+                    8
+                ),
                 WMP_errSuccess
             );
             assert_eq!(expand, [3, 2, 1, 4, 6, 6, 4, 77]);
 
             assert_eq!(
-                bgr32_rgb24(std::ptr::null_mut(), &rect, contract.as_mut_ptr(), 8),
+                bgr32_rgb24(
+                    &mut tagPKFormatConverter::default(),
+                    &rect,
+                    contract.as_mut_ptr(),
+                    8
+                ),
                 WMP_errSuccess
             );
             assert_eq!(contract, [1, 2, 3, 4, 5, 6, 4, 111]);
@@ -3024,13 +3040,23 @@ mod tests {
 
         unsafe {
             assert_eq!(
-                rgb24_gray8(std::ptr::null_mut(), &rect, rgb.as_mut_ptr(), 8),
+                rgb24_gray8(
+                    &mut tagPKFormatConverter::default(),
+                    &rect,
+                    rgb.as_mut_ptr(),
+                    8
+                ),
                 WMP_errSuccess
             );
             assert_eq!(rgb, [86, 21, 40, 4, 6, 8, 55, 55]);
 
             assert_eq!(
-                bgr24_gray8(std::ptr::null_mut(), &rect, bgr.as_mut_ptr(), 8),
+                bgr24_gray8(
+                    &mut tagPKFormatConverter::default(),
+                    &rect,
+                    bgr.as_mut_ptr(),
+                    8
+                ),
                 WMP_errSuccess
             );
             assert_eq!(bgr, [86, 21, 40, 4, 6, 8, 55, 55]);
@@ -3050,13 +3076,23 @@ mod tests {
 
         unsafe {
             assert_eq!(
-                gray8_rgb24(std::ptr::null_mut(), &rect, rgb.as_mut_ptr(), 9),
+                gray8_rgb24(
+                    &mut tagPKFormatConverter::default(),
+                    &rect,
+                    rgb.as_mut_ptr(),
+                    9
+                ),
                 WMP_errSuccess
             );
             assert_eq!(rgb, [7, 7, 7, 8, 8, 8, 9, 9, 9]);
 
             assert_eq!(
-                gray8_bgr24(std::ptr::null_mut(), &rect, bgr.as_mut_ptr(), 9),
+                gray8_bgr24(
+                    &mut tagPKFormatConverter::default(),
+                    &rect,
+                    bgr.as_mut_ptr(),
+                    9
+                ),
                 WMP_errSuccess
             );
             assert_eq!(bgr, [10, 10, 10, 11, 11, 11, 12, 12, 12]);
@@ -3096,9 +3132,8 @@ mod tests {
             }),
             GetFrameCount: None,
             SelectFrame: None,
-            Release: None,
             pStream: None,
-            fStreamOwner: false,
+            pStreamMemory: None,
             offStart: 0,
             guidPixFormat: GUID_PKPixelFormatDontCare,
             uWidth: 0,
@@ -3118,7 +3153,6 @@ mod tests {
             GetResolution: None,
             Copy: None,
             Convert: Some(|_pFC, _pRect, _pb, _cbStride| WMP_errSuccess),
-            Release: None,
             pDecoder: Some(NonNull::from(&mut decoder)),
             enPixelFormat: GUID_PKPixelFormatDontCare,
         };
@@ -3195,7 +3229,7 @@ mod tests {
         unsafe {
             assert_eq!(
                 rgba128_fixed_rgba128_float(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_one,
                     rgba.as_mut_ptr().cast(),
                     16,
@@ -3207,7 +3241,7 @@ mod tests {
 
             assert_eq!(
                 rgb96_fixed_rgb96_float(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_one,
                     rgb.as_mut_ptr().cast(),
                     12,
@@ -3219,7 +3253,7 @@ mod tests {
 
             assert_eq!(
                 rgb128_fixed_rgb96_float(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_two,
                     rgba_to_rgb.as_mut_ptr().cast(),
                     32,
@@ -3245,7 +3279,7 @@ mod tests {
         unsafe {
             assert_eq!(
                 rgba128_float_rgba128_fixed(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_one,
                     rgba_bits.as_mut_ptr().cast(),
                     16,
@@ -3257,7 +3291,7 @@ mod tests {
 
             assert_eq!(
                 rgb96_float_rgb96_fixed(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_one,
                     rgb_bits.as_mut_ptr().cast(),
                     12,
@@ -3288,7 +3322,7 @@ mod tests {
         unsafe {
             assert_eq!(
                 rgb96_float_rgb128_fixed(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect,
                     fixed_bits.as_mut_ptr().cast(),
                     48,
@@ -3316,7 +3350,7 @@ mod tests {
 
             assert_eq!(
                 rgb96_float_rgb128_float(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect,
                     float.as_mut_ptr().cast(),
                     48,
@@ -3351,7 +3385,7 @@ mod tests {
         unsafe {
             assert_eq!(
                 rgb128_float_rgb96_float(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_float,
                     float.as_mut_ptr().cast(),
                     32,
@@ -3362,7 +3396,7 @@ mod tests {
 
             assert_eq!(
                 rgb48_half_rgb64_half(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_half,
                     half_expand.as_mut_ptr().cast(),
                     24,
@@ -3373,7 +3407,7 @@ mod tests {
 
             assert_eq!(
                 rgb64_half_rgb48_half(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_half,
                     half_contract.as_mut_ptr().cast(),
                     24,
@@ -3403,14 +3437,19 @@ mod tests {
 
         unsafe {
             assert_eq!(
-                bgr24_bgr32(std::ptr::null_mut(), &rect_expand, expand.as_mut_ptr(), 12),
+                bgr24_bgr32(
+                    &mut tagPKFormatConverter::default(),
+                    &rect_expand,
+                    expand.as_mut_ptr(),
+                    12
+                ),
                 WMP_errSuccess
             );
             assert_eq!(expand, [1, 2, 3, 0, 4, 4, 4, 0, 7, 8, 7, 0]);
 
             assert_eq!(
                 bgr32_bgr24(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_contract,
                     contract.as_mut_ptr(),
                     10,
@@ -3437,7 +3476,7 @@ mod tests {
         unsafe {
             assert_eq!(
                 gray32_fixed_gray32_float(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_three,
                     gray32_fixed.as_mut_ptr().cast(),
                     12,
@@ -3449,7 +3488,7 @@ mod tests {
 
             assert_eq!(
                 gray32_float_gray32_fixed(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_three,
                     gray32_float_bits.as_mut_ptr().cast(),
                     12,
@@ -3461,7 +3500,7 @@ mod tests {
 
             assert_eq!(
                 gray16_fixed_gray32_float(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_three,
                     gray16_fixed.as_mut_ptr().cast(),
                     24,
@@ -3473,7 +3512,7 @@ mod tests {
 
             assert_eq!(
                 gray32_float_gray16_fixed(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_three,
                     gray16_float_bits.as_mut_ptr().cast(),
                     12,
@@ -3520,7 +3559,7 @@ mod tests {
         unsafe {
             assert_eq!(
                 rgb48_fixed_rgb96_float(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_rgb,
                     rgb_fixed.as_mut_ptr().cast(),
                     48,
@@ -3532,7 +3571,7 @@ mod tests {
 
             assert_eq!(
                 rgb96_float_rgb48_fixed(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_rgb,
                     rgb_float_bits.as_mut_ptr().cast(),
                     24,
@@ -3544,7 +3583,7 @@ mod tests {
 
             assert_eq!(
                 rgba64_fixed_rgba128_float(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_rgba,
                     rgba_fixed.as_mut_ptr().cast(),
                     32,
@@ -3556,7 +3595,7 @@ mod tests {
 
             assert_eq!(
                 rgba128_float_rgba64_fixed(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_rgba,
                     rgba_float_bits.as_mut_ptr().cast(),
                     16,
@@ -3598,7 +3637,12 @@ mod tests {
 
         unsafe {
             assert_eq!(
-                rgb64_fixed_rgb96_float(std::ptr::null_mut(), &rect, fixed.as_mut_ptr().cast(), 64,),
+                rgb64_fixed_rgb96_float(
+                    &mut tagPKFormatConverter::default(),
+                    &rect,
+                    fixed.as_mut_ptr().cast(),
+                    64,
+                ),
                 WMP_errSuccess
             );
             let float = std::slice::from_raw_parts(fixed.as_ptr().cast::<f32>(), 6);
@@ -3606,7 +3650,7 @@ mod tests {
 
             assert_eq!(
                 rgb96_float_rgb64_fixed(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect,
                     float_bits.as_mut_ptr().cast(),
                     24,
@@ -3637,7 +3681,12 @@ mod tests {
 
         unsafe {
             assert_eq!(
-                rgbe_rgb96_float(std::ptr::null_mut(), &rect, data.as_mut_ptr(), 24),
+                rgbe_rgb96_float(
+                    &mut tagPKFormatConverter::default(),
+                    &rect,
+                    data.as_mut_ptr(),
+                    24
+                ),
                 WMP_errSuccess
             );
             let float = std::slice::from_raw_parts(data.as_ptr().cast::<f32>(), 6);
@@ -3659,7 +3708,12 @@ mod tests {
 
         unsafe {
             assert_eq!(
-                rgb96_float_rgbe(std::ptr::null_mut(), &rect, data.as_mut_ptr().cast(), 48),
+                rgb96_float_rgbe(
+                    &mut tagPKFormatConverter::default(),
+                    &rect,
+                    data.as_mut_ptr().cast(),
+                    48
+                ),
                 WMP_errSuccess
             );
             let bytes = std::slice::from_raw_parts(data.as_ptr().cast::<u8>(), 12);
@@ -3702,7 +3756,7 @@ mod tests {
         unsafe {
             assert_eq!(
                 rgba64_half_rgba128_float(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_one,
                     rgba_half.as_mut_ptr().cast(),
                     32,
@@ -3714,7 +3768,7 @@ mod tests {
 
             assert_eq!(
                 rgba128_float_rgba64_half(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_one,
                     rgba_float_bits.as_mut_ptr().cast(),
                     16,
@@ -3726,7 +3780,7 @@ mod tests {
 
             assert_eq!(
                 rgb48_half_rgb96_float(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_rgb,
                     rgb_half.as_mut_ptr().cast(),
                     48,
@@ -3738,7 +3792,7 @@ mod tests {
 
             assert_eq!(
                 rgb96_float_rgb48_half(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_rgb,
                     rgb_float_bits.as_mut_ptr().cast(),
                     24,
@@ -3769,7 +3823,7 @@ mod tests {
         unsafe {
             assert_eq!(
                 rgb64_half_rgb96_float(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_one,
                     rgb64_half.as_mut_ptr().cast(),
                     32,
@@ -3781,7 +3835,7 @@ mod tests {
 
             assert_eq!(
                 rgb96_float_rgb64_half(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_one,
                     rgb64_float_bits.as_mut_ptr().cast(),
                     12,
@@ -3793,7 +3847,7 @@ mod tests {
 
             assert_eq!(
                 gray16_half_gray32_float(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_one,
                     gray_half.as_mut_ptr().cast(),
                     16,
@@ -3805,7 +3859,7 @@ mod tests {
 
             assert_eq!(
                 gray32_float_gray16_half(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_one,
                     gray_float_bits.as_mut_ptr().cast(),
                     8,
@@ -3832,7 +3886,12 @@ mod tests {
 
         unsafe {
             assert_eq!(
-                rgb555_rgb24(std::ptr::null_mut(), &rect, rgb555.as_mut_ptr().cast(), 6),
+                rgb555_rgb24(
+                    &mut tagPKFormatConverter::default(),
+                    &rect,
+                    rgb555.as_mut_ptr().cast(),
+                    6
+                ),
                 WMP_errSuccess
             );
             assert_eq!(
@@ -3841,7 +3900,12 @@ mod tests {
             );
 
             assert_eq!(
-                rgb565_rgb24(std::ptr::null_mut(), &rect, rgb565.as_mut_ptr().cast(), 6),
+                rgb565_rgb24(
+                    &mut tagPKFormatConverter::default(),
+                    &rect,
+                    rgb565.as_mut_ptr().cast(),
+                    6
+                ),
                 WMP_errSuccess
             );
             assert_eq!(
@@ -3850,7 +3914,12 @@ mod tests {
             );
 
             assert_eq!(
-                rgb24_rgb555(std::ptr::null_mut(), &rect, rgb_to_555.as_mut_ptr(), 6),
+                rgb24_rgb555(
+                    &mut tagPKFormatConverter::default(),
+                    &rect,
+                    rgb_to_555.as_mut_ptr(),
+                    6
+                ),
                 WMP_errSuccess
             );
             assert_eq!(
@@ -3859,7 +3928,12 @@ mod tests {
             );
 
             assert_eq!(
-                rgb24_rgb565(std::ptr::null_mut(), &rect, rgb_to_565.as_mut_ptr(), 6),
+                rgb24_rgb565(
+                    &mut tagPKFormatConverter::default(),
+                    &rect,
+                    rgb_to_565.as_mut_ptr(),
+                    6
+                ),
                 WMP_errSuccess
             );
             assert_eq!(
@@ -3884,7 +3958,7 @@ mod tests {
         unsafe {
             assert_eq!(
                 rgb101010_rgb48(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect,
                     rgb101010.as_mut_ptr().cast(),
                     12,
@@ -3897,7 +3971,12 @@ mod tests {
             );
 
             assert_eq!(
-                rgb48_rgb101010(std::ptr::null_mut(), &rect, rgb48.as_mut_ptr().cast(), 12),
+                rgb48_rgb101010(
+                    &mut tagPKFormatConverter::default(),
+                    &rect,
+                    rgb48.as_mut_ptr().cast(),
+                    12
+                ),
                 WMP_errSuccess
             );
             assert_eq!(
@@ -3920,13 +3999,23 @@ mod tests {
 
         unsafe {
             assert_eq!(
-                rgba32_bgra32(std::ptr::null_mut(), &rect, direct.as_mut_ptr(), 8),
+                rgba32_bgra32(
+                    &mut tagPKFormatConverter::default(),
+                    &rect,
+                    direct.as_mut_ptr(),
+                    8
+                ),
                 WMP_errSuccess
             );
             assert_eq!(direct, [3, 2, 1, 4, 7, 6, 5, 8]);
 
             assert_eq!(
-                bgra32_rgba32(std::ptr::null_mut(), &rect, wrapper.as_mut_ptr(), 8),
+                bgra32_rgba32(
+                    &mut tagPKFormatConverter::default(),
+                    &rect,
+                    wrapper.as_mut_ptr(),
+                    8
+                ),
                 WMP_errSuccess
             );
             assert_eq!(wrapper, [11, 10, 9, 12, 15, 14, 13, 16]);
@@ -3952,9 +4041,8 @@ mod tests {
             Copy: None,
             GetFrameCount: None,
             SelectFrame: None,
-            Release: None,
             pStream: None,
-            fStreamOwner: false,
+            pStreamMemory: None,
             offStart: 0,
             guidPixFormat: GUID_PKPixelFormatDontCare,
             uWidth: 0,
@@ -3980,7 +4068,6 @@ mod tests {
             GetResolution: None,
             Copy: None,
             Convert: None,
-            Release: None,
             pDecoder: Some(NonNull::from(&mut decoder)),
             enPixelFormat: GUID_PKPixelFormatDontCare,
         };
@@ -4041,7 +4128,7 @@ mod tests {
         unsafe {
             assert_eq!(
                 gray16_gray8(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_gray,
                     gray.as_mut_ptr().cast(),
                     8
@@ -4054,7 +4141,12 @@ mod tests {
             );
 
             assert_eq!(
-                rgb48_rgb24(std::ptr::null_mut(), &rect_rgb, rgb.as_mut_ptr().cast(), 16),
+                rgb48_rgb24(
+                    &mut tagPKFormatConverter::default(),
+                    &rect_rgb,
+                    rgb.as_mut_ptr().cast(),
+                    16
+                ),
                 WMP_errSuccess
             );
             assert_eq!(
@@ -4064,7 +4156,7 @@ mod tests {
 
             assert_eq!(
                 rgba64_rgba32(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_rgba,
                     rgba.as_mut_ptr().cast(),
                     8
@@ -4099,7 +4191,7 @@ mod tests {
         unsafe {
             assert_eq!(
                 gray32_float_gray8(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_gray,
                     gray.as_mut_ptr().cast(),
                     16
@@ -4113,7 +4205,7 @@ mod tests {
 
             assert_eq!(
                 rgb96_float_rgb24(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_rgb,
                     rgb96.as_mut_ptr().cast(),
                     32
@@ -4127,7 +4219,7 @@ mod tests {
 
             assert_eq!(
                 rgb128_float_rgb24(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_rgb,
                     rgb128.as_mut_ptr().cast(),
                     32
@@ -4162,7 +4254,7 @@ mod tests {
         unsafe {
             assert_eq!(
                 rgba128_float_rgba32(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_rgba,
                     rgba.as_mut_ptr().cast(),
                     16
@@ -4176,7 +4268,7 @@ mod tests {
 
             assert_eq!(
                 gray16_fixed_gray8(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_gray,
                     gray16.as_mut_ptr().cast(),
                     8
@@ -4190,7 +4282,7 @@ mod tests {
 
             assert_eq!(
                 gray32_fixed_gray8(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_gray,
                     gray32.as_mut_ptr().cast(),
                     16
@@ -4230,7 +4322,12 @@ mod tests {
 
         unsafe {
             assert_eq!(
-                rgb48_fixed_rgb24(std::ptr::null_mut(), &rect, rgb48.as_mut_ptr().cast(), 16),
+                rgb48_fixed_rgb24(
+                    &mut tagPKFormatConverter::default(),
+                    &rect,
+                    rgb48.as_mut_ptr().cast(),
+                    16
+                ),
                 WMP_errSuccess
             );
             assert_eq!(
@@ -4239,7 +4336,12 @@ mod tests {
             );
 
             assert_eq!(
-                rgb64_fixed_rgb24(std::ptr::null_mut(), &rect, rgb64.as_mut_ptr().cast(), 16),
+                rgb64_fixed_rgb24(
+                    &mut tagPKFormatConverter::default(),
+                    &rect,
+                    rgb64.as_mut_ptr().cast(),
+                    16
+                ),
                 WMP_errSuccess
             );
             assert_eq!(
@@ -4248,7 +4350,12 @@ mod tests {
             );
 
             assert_eq!(
-                rgb96_fixed_rgb24(std::ptr::null_mut(), &rect, rgb96.as_mut_ptr().cast(), 32),
+                rgb96_fixed_rgb24(
+                    &mut tagPKFormatConverter::default(),
+                    &rect,
+                    rgb96.as_mut_ptr().cast(),
+                    32
+                ),
                 WMP_errSuccess
             );
             assert_eq!(
@@ -4257,7 +4364,12 @@ mod tests {
             );
 
             assert_eq!(
-                rgb128_fixed_rgb24(std::ptr::null_mut(), &rect, rgb128.as_mut_ptr().cast(), 32),
+                rgb128_fixed_rgb24(
+                    &mut tagPKFormatConverter::default(),
+                    &rect,
+                    rgb128.as_mut_ptr().cast(),
+                    32
+                ),
                 WMP_errSuccess
             );
             assert_eq!(
@@ -4280,7 +4392,12 @@ mod tests {
 
         unsafe {
             assert_eq!(
-                rgba64_fixed_rgba32(std::ptr::null_mut(), &rect, rgba64.as_mut_ptr().cast(), 8),
+                rgba64_fixed_rgba32(
+                    &mut tagPKFormatConverter::default(),
+                    &rect,
+                    rgba64.as_mut_ptr().cast(),
+                    8
+                ),
                 WMP_errSuccess
             );
             assert_eq!(
@@ -4289,7 +4406,12 @@ mod tests {
             );
 
             assert_eq!(
-                rgba128_fixed_rgba32(std::ptr::null_mut(), &rect, rgba128.as_mut_ptr().cast(), 16),
+                rgba128_fixed_rgba32(
+                    &mut tagPKFormatConverter::default(),
+                    &rect,
+                    rgba128.as_mut_ptr().cast(),
+                    16
+                ),
                 WMP_errSuccess
             );
             assert_eq!(
@@ -4329,7 +4451,7 @@ mod tests {
         unsafe {
             assert_eq!(
                 gray16_half_gray8(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_gray,
                     gray.as_mut_ptr().cast(),
                     8
@@ -4343,7 +4465,7 @@ mod tests {
 
             assert_eq!(
                 rgb48_half_rgb24(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_rgb,
                     rgb48.as_mut_ptr().cast(),
                     16
@@ -4357,7 +4479,7 @@ mod tests {
 
             assert_eq!(
                 rgb64_half_rgb24(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_rgb,
                     rgb64.as_mut_ptr().cast(),
                     16
@@ -4371,7 +4493,7 @@ mod tests {
 
             assert_eq!(
                 rgba64_half_rgba32(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_rgba,
                     rgba.as_mut_ptr().cast(),
                     8
@@ -4405,7 +4527,7 @@ mod tests {
         unsafe {
             assert_eq!(
                 rgb101010_rgb24(
-                    std::ptr::null_mut(),
+                    &mut tagPKFormatConverter::default(),
                     &rect_packed,
                     packed.as_mut_ptr().cast(),
                     8
@@ -4418,7 +4540,12 @@ mod tests {
             );
 
             assert_eq!(
-                rgbe_rgb24(std::ptr::null_mut(), &rect_rgbe, rgbe.as_mut_ptr(), 8),
+                rgbe_rgb24(
+                    &mut tagPKFormatConverter::default(),
+                    &rect_rgbe,
+                    rgbe.as_mut_ptr(),
+                    8
+                ),
                 WMP_errSuccess
             );
             assert_eq!(&rgbe[..6], &[0xbc, 0x89, 0x00, 0x00, 0x00, 0x00]);
@@ -4436,7 +4563,6 @@ mod tests {
             GetResolution: None,
             Copy: None,
             Convert: Some(pk_format_converter_convert),
-            Release: None,
             pDecoder: None,
             enPixelFormat: GUID_PKPixelFormatDontCare,
         };
@@ -4491,7 +4617,6 @@ mod tests {
             GetResolution: None,
             Copy: None,
             Convert: Some(pk_format_converter_convert),
-            Release: None,
             pDecoder: None,
             enPixelFormat: GUID_PKPixelFormatDontCare,
         };
@@ -4542,9 +4667,8 @@ mod tests {
             Copy: None,
             GetFrameCount: None,
             SelectFrame: None,
-            Release: None,
             pStream: None,
-            fStreamOwner: false,
+            pStreamMemory: None,
             offStart: 0,
             guidPixFormat: GUID_PKPixelFormatDontCare,
             uWidth: 0,
@@ -4564,7 +4688,6 @@ mod tests {
             GetResolution: None,
             Copy: None,
             Convert: Some(pk_format_converter_convert),
-            Release: None,
             pDecoder: None,
             enPixelFormat: GUID_PKPixelFormatDontCare,
         };

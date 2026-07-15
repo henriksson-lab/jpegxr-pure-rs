@@ -1,8 +1,8 @@
 use jpegxr_translated::common::include::guiddef::is_equal_guid;
 use jpegxr_translated::jxrgluelib::jxrglue::{
-    pixel_format_lookup, pk_codec_factory_create_decoder_from_file, tagPKImageDecode,
-    tagPKPixelInfo, tagPKRect, BitDepth, ColorFormat, GUID_PKPixelFormatDontCare, PixelFormatFlags,
-    PixelFormatInterpretation, LOOKUP_FORWARD,
+    pixel_format_lookup, pk_codec_factory_create_decoder_from_file, tagPKPixelInfo, tagPKRect,
+    BitDepth, ColorFormat, GUID_PKPixelFormatDontCare, PixelFormatFlags, PixelFormatInterpretation,
+    LOOKUP_FORWARD,
 };
 use jpegxr_translated::WMP_errSuccess;
 use std::fs;
@@ -20,22 +20,20 @@ fn collect_jxr_paths(dir: &Path, paths: &mut Vec<PathBuf>) {
 }
 
 unsafe fn decode_one(path: &Path) -> usize {
-    let mut decoder: *mut tagPKImageDecode = std::ptr::null_mut();
-    assert_eq!(
-        pk_codec_factory_create_decoder_from_file(Some(path), &mut decoder),
-        WMP_errSuccess
-    );
-    assert!(!decoder.is_null());
+    let mut decoder =
+        pk_codec_factory_create_decoder_from_file(Some(path)).expect("create decoder from file");
 
     let mut width = 0;
     let mut height = 0;
+    let get_size = decoder.GetSize.unwrap();
     assert_eq!(
-        ((*decoder).GetSize.unwrap())(&mut *decoder, Some(&mut width), Some(&mut height)),
+        get_size(&mut *decoder, Some(&mut width), Some(&mut height)),
         WMP_errSuccess
     );
     let mut pixel_format = GUID_PKPixelFormatDontCare;
+    let get_pixel_format = decoder.GetPixelFormat.unwrap();
     assert_eq!(
-        ((*decoder).GetPixelFormat.unwrap())(&mut *decoder, Some(&mut pixel_format)),
+        get_pixel_format(&mut *decoder, Some(&mut pixel_format)),
         WMP_errSuccess
     );
     assert!(!is_equal_guid(&pixel_format, &GUID_PKPixelFormatDontCare));
@@ -64,11 +62,12 @@ unsafe fn decode_one(path: &Path) -> usize {
         Width: width,
         Height: height,
     };
+    let copy = decoder.Copy.unwrap();
     assert_eq!(
-        ((*decoder).Copy.unwrap())(&mut *decoder, Some(&rect), &mut pixels, stride as u32,),
+        copy(&mut *decoder, Some(&rect), &mut pixels, stride as u32),
         WMP_errSuccess
     );
-    assert_eq!(((*decoder).Release.unwrap())(&mut decoder), WMP_errSuccess);
+    drop(decoder);
     pixels.len()
 }
 

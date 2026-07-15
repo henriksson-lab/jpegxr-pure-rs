@@ -3,7 +3,7 @@
 
 use std::ptr::NonNull;
 
-use crate::image::decode::decode::{free_coding_context_dec, CWMDecoderParameters};
+use crate::image::decode::decode::CWMDecoderParameters;
 use crate::image::decode::segdec::{
     decode_macroblock_dc, decode_macroblock_highpass, decode_macroblock_lowpass,
 };
@@ -12,29 +12,28 @@ use crate::image::decode::strdec::{
     read_image_plane_header, read_packets, read_wmi_header, str_dec_init, str_io_dec_init,
     str_io_dec_term,
 };
-use crate::image::encode::encode::free_coding_context_enc;
 use crate::image::encode::strenc::{
     copy_to, encode_mb, str_enc_init, str_io_enc_term, write_image_plane_header, write_index_table,
     write_index_table_null, write_wmi_header,
 };
-use crate::image::sys::str_pred_quant::{free_pred_info, update_pred_info};
+use crate::image::sys::str_pred_quant::update_pred_info;
 use crate::image::sys::strcodec::{
     advance_one_mb_row, attach_is_write, attach_sb, dct_index, detach_is_write, detach_sb,
-    dquant_bits, free_tile_info, get_tile_pos, put_bit16, tagBitIOInfo, tagCWMIMBInfo,
-    tagSimpleBitIO, CCodingContext, CWMITile, CWMImageStrCodec, CWMImageStrCodecParameters,
-    MAX_CHANNELS, PACKETLENGTH,
+    dquant_bits, get_tile_pos, put_bit16, tagBitIOInfo, tagCWMIMBInfo, tagSimpleBitIO,
+    CCodingContext, CWMITile, CWMImageStrCodec, CWMImageStrCodecParameters, MAX_CHANNELS,
+    PACKETLENGTH,
 };
 use crate::image::sys::windowsmediaphoto::{
     tagCWMIStrCodecParam, tagCWMImageInfo, tagCWMTranscodingParam, AlphaMode, BitstreamFormat,
     Orientation, Overlap, Subband, WMPStream, MAX_TILES,
 };
 use crate::jxrgluelib::jxrglue::ColorFormat;
-use crate::{FALSE, ICERR_ERROR, ICERR_OK, TRUE};
+use crate::{ICERR_ERROR, ICERR_OK};
 
 use crate::image::encode::strenc::write_packet_header;
 
-const B_FLIP_V: [i32; 8] = [FALSE, TRUE, FALSE, TRUE, TRUE, TRUE, FALSE, FALSE];
-const B_FLIP_H: [i32; 8] = [FALSE, FALSE, TRUE, TRUE, FALSE, TRUE, FALSE, TRUE];
+const B_FLIP_V: [i32; 8] = [0, 1, 0, 1, 1, 1, 0, 0];
+const B_FLIP_H: [i32; 8] = [0, 0, 1, 1, 0, 1, 0, 1];
 
 /// Original struct: `CTileQPInfo` at `original/jxrlib/image/decode/JXRTranscode.c:63`.
 #[derive(Debug, Clone, Default)]
@@ -94,8 +93,8 @@ pub unsafe fn transcode_quantizers(
     c_channel: usize,
     b_copy: i32,
 ) {
-    put_bit16(p_io, if b_copy == TRUE { 1 } else { 0 }, 1);
-    if b_copy == FALSE {
+    put_bit16(p_io, if b_copy == 1 { 1 } else { 0 }, 1);
+    if b_copy == 0 {
         let mut i = 0;
 
         put_bit16(p_io, c_num - 1, 4);
@@ -120,8 +119,8 @@ pub unsafe fn transcode_quantizers_alpha(
     i_channel: usize,
     b_copy: i32,
 ) {
-    put_bit16(p_io, if b_copy == TRUE { 1 } else { 0 }, 1);
-    if b_copy == FALSE {
+    put_bit16(p_io, if b_copy == 1 { 1 } else { 0 }, 1);
+    if b_copy == 0 {
         let mut i = 0;
 
         put_bit16(p_io, c_num - 1, 4);
@@ -134,179 +133,181 @@ pub unsafe fn transcode_quantizers_alpha(
 }
 
 /// Original function: `transcodeTileHeader` at `original/jxrlib/image/decode/JXRTranscode.c:131`.
-pub unsafe fn transcode_tile_header(p_sc: *mut CWMImageStrCodec, p_tile_qp_info: *mut CTileQPInfo) {
-    if (*p_sc).m_bCtxLeft != 0 && (*p_sc).m_bCtxTop != 0 && (*p_sc).m_bSecondary == FALSE {
-        let Some(coding_context_base) = (*p_sc).m_pCodingContext.map(NonNull::as_ptr) else {
+pub unsafe fn transcode_tile_header(sc: &mut CWMImageStrCodec, tile_qp_info: &mut CTileQPInfo) {
+    if sc.m_bCtxLeft != 0 && sc.m_bCtxTop != 0 && sc.m_bSecondary == 0 {
+        let Some(contexts) = sc.pCodingContextMemory.as_deref_mut() else {
             return;
         };
-        let p_context = coding_context_base.add((*p_sc).cTileColumn);
-        let mut p_tile = (*p_sc)
-            .pTile
-            .map_or(std::ptr::null_mut(), NonNull::as_ptr)
-            .add((*p_sc).cTileColumn);
-        let p_id = (((*p_sc).cTileRow * ((*p_sc).WMISCP.cNumOfSliceMinus1V as usize + 1)
-            + (*p_sc).cTileColumn)
+        let Some(context) = contexts.get_mut(sc.cTileColumn) else {
+            return;
+        };
+        let Some(tile) = sc
+            .pTileMemory
+            .as_deref_mut()
+            .and_then(|tiles| tiles.get_mut(sc.cTileColumn))
+        else {
+            return;
+        };
+        let p_id = ((sc.cTileRow * (sc.WMISCP.cNumOfSliceMinus1V as usize + 1) + sc.cTileColumn)
             & 0x1f) as u8;
-        let p_sc_alpha = if (*p_sc).m_param.bAlphaChannel != 0 {
-            (*p_sc)
-                .m_pNextSC
+        let sc_alpha = if sc.m_param.bAlphaChannel != 0 {
+            sc.m_pNextSC
                 .map(NonNull::as_ptr)
                 .unwrap_or(std::ptr::null_mut())
         } else {
             std::ptr::null_mut()
         };
-        let i_alpha_pos = (*p_sc).m_param.cNumChannels;
+        let i_alpha_pos = sc.m_param.cNumChannels;
 
         write_packet_header(
-            (*p_context).m_pIODC,
-            if (*p_sc).WMISCP.bfBitstreamFormat == BitstreamFormat::Spatial {
+            context.m_pIODC,
+            if sc.WMISCP.bfBitstreamFormat == BitstreamFormat::Spatial {
                 0
             } else {
                 1
             },
             p_id,
         );
-        if (*p_sc).m_param.bTrimFlexbitsFlag != 0
-            && (*p_sc).WMISCP.bfBitstreamFormat == BitstreamFormat::Spatial
+        if sc.m_param.bTrimFlexbitsFlag != 0
+            && sc.WMISCP.bfBitstreamFormat == BitstreamFormat::Spatial
         {
-            put_bit16((*p_context).m_pIODC, (*p_context).m_iTrimFlexBits as u32, 4);
+            put_bit16(context.m_pIODC, context.m_iTrimFlexBits as u32, 4);
         }
 
-        if ((*p_sc).m_param.uQPMode & 1) != 0 {
+        if (sc.m_param.uQPMode & 1) != 0 {
             transcode_quantizer(
-                (*p_context).m_pIODC,
-                (*p_tile_qp_info).dcIndex.as_mut_ptr(),
-                (*p_tile_qp_info).dcMode,
-                (*p_sc).WMISCP.cChannel,
+                context.m_pIODC,
+                tile_qp_info.dcIndex.as_mut_ptr(),
+                tile_qp_info.dcMode,
+                sc.WMISCP.cChannel,
             );
         }
-        if !p_sc_alpha.is_null() && ((*p_sc_alpha).m_param.uQPMode & 1) != 0 {
-            put_bit16(
-                (*p_context).m_pIODC,
-                (*p_tile_qp_info).dcIndex[i_alpha_pos] as u32,
-                8,
-            );
+        if !sc_alpha.is_null() && ((*sc_alpha).m_param.uQPMode & 1) != 0 {
+            put_bit16(context.m_pIODC, tile_qp_info.dcIndex[i_alpha_pos] as u32, 8);
         }
 
-        if (*p_sc).WMISCP.bfBitstreamFormat == BitstreamFormat::Spatial {
-            if (*p_sc).WMISCP.sbSubband != Subband::DcOnly {
-                if ((*p_sc).m_param.uQPMode & 2) != 0 {
+        if sc.WMISCP.bfBitstreamFormat == BitstreamFormat::Spatial {
+            if sc.WMISCP.sbSubband != Subband::DcOnly {
+                if (sc.m_param.uQPMode & 2) != 0 {
                     transcode_quantizers(
-                        (*p_context).m_pIODC,
-                        (*p_tile_qp_info).lpIndex.as_mut_ptr(),
-                        (*p_tile_qp_info).lpMode.as_mut_ptr(),
-                        (*p_tile_qp_info).lpNum as u32,
-                        (*p_sc).WMISCP.cChannel,
-                        (*p_tile_qp_info).bUseDC,
+                        context.m_pIODC,
+                        tile_qp_info.lpIndex.as_mut_ptr(),
+                        tile_qp_info.lpMode.as_mut_ptr(),
+                        tile_qp_info.lpNum as u32,
+                        sc.WMISCP.cChannel,
+                        tile_qp_info.bUseDC,
                     );
                 }
-                if !p_sc_alpha.is_null() && ((*p_sc_alpha).m_param.uQPMode & 2) != 0 {
+                if !sc_alpha.is_null() && ((*sc_alpha).m_param.uQPMode & 2) != 0 {
                     transcode_quantizers_alpha(
-                        (*p_context).m_pIODC,
-                        (*p_tile_qp_info).lpIndex.as_mut_ptr(),
-                        (*p_tile_qp_info).lpNumAlpha as u32,
+                        context.m_pIODC,
+                        tile_qp_info.lpIndex.as_mut_ptr(),
+                        tile_qp_info.lpNumAlpha as u32,
                         i_alpha_pos,
-                        (*p_tile_qp_info).bUseDCAlpha,
+                        tile_qp_info.bUseDCAlpha,
                     );
                 }
-                if (*p_sc).WMISCP.sbSubband != Subband::NoHighpass {
-                    if ((*p_sc).m_param.uQPMode & 4) != 0 {
+                if sc.WMISCP.sbSubband != Subband::NoHighpass {
+                    if (sc.m_param.uQPMode & 4) != 0 {
                         transcode_quantizers(
-                            (*p_context).m_pIODC,
-                            (*p_tile_qp_info).hpIndex.as_mut_ptr(),
-                            (*p_tile_qp_info).hpMode.as_mut_ptr(),
-                            (*p_tile_qp_info).hpNum as u32,
-                            (*p_sc).WMISCP.cChannel,
-                            (*p_tile_qp_info).bUseLP,
+                            context.m_pIODC,
+                            tile_qp_info.hpIndex.as_mut_ptr(),
+                            tile_qp_info.hpMode.as_mut_ptr(),
+                            tile_qp_info.hpNum as u32,
+                            sc.WMISCP.cChannel,
+                            tile_qp_info.bUseLP,
                         );
                     }
-                    if !p_sc_alpha.is_null() && ((*p_sc_alpha).m_param.uQPMode & 4) != 0 {
+                    if !sc_alpha.is_null() && ((*sc_alpha).m_param.uQPMode & 4) != 0 {
                         transcode_quantizers_alpha(
-                            (*p_context).m_pIODC,
-                            (*p_tile_qp_info).hpIndex.as_mut_ptr(),
-                            (*p_tile_qp_info).hpNumAlpha as u32,
+                            context.m_pIODC,
+                            tile_qp_info.hpIndex.as_mut_ptr(),
+                            tile_qp_info.hpNumAlpha as u32,
                             i_alpha_pos,
-                            (*p_tile_qp_info).bUseLPAlpha,
+                            tile_qp_info.bUseLPAlpha,
                         );
                     }
                 }
             }
-        } else if (*p_sc).WMISCP.sbSubband != Subband::DcOnly {
-            write_packet_header((*p_context).m_pIOLP, 2, p_id);
-            if ((*p_sc).m_param.uQPMode & 2) != 0 {
+        } else if sc.WMISCP.sbSubband != Subband::DcOnly {
+            write_packet_header(context.m_pIOLP, 2, p_id);
+            if (sc.m_param.uQPMode & 2) != 0 {
                 transcode_quantizers(
-                    (*p_context).m_pIOLP,
-                    (*p_tile_qp_info).lpIndex.as_mut_ptr(),
-                    (*p_tile_qp_info).lpMode.as_mut_ptr(),
-                    (*p_tile_qp_info).lpNum as u32,
-                    (*p_sc).WMISCP.cChannel,
-                    (*p_tile_qp_info).bUseDC,
+                    context.m_pIOLP,
+                    tile_qp_info.lpIndex.as_mut_ptr(),
+                    tile_qp_info.lpMode.as_mut_ptr(),
+                    tile_qp_info.lpNum as u32,
+                    sc.WMISCP.cChannel,
+                    tile_qp_info.bUseDC,
                 );
             }
-            if !p_sc_alpha.is_null() && ((*p_sc_alpha).m_param.uQPMode & 2) != 0 {
+            if !sc_alpha.is_null() && ((*sc_alpha).m_param.uQPMode & 2) != 0 {
                 transcode_quantizers_alpha(
-                    (*p_context).m_pIOLP,
-                    (*p_tile_qp_info).lpIndex.as_mut_ptr(),
-                    (*p_tile_qp_info).lpNumAlpha as u32,
+                    context.m_pIOLP,
+                    tile_qp_info.lpIndex.as_mut_ptr(),
+                    tile_qp_info.lpNumAlpha as u32,
                     i_alpha_pos,
-                    (*p_tile_qp_info).bUseDCAlpha,
+                    tile_qp_info.bUseDCAlpha,
                 );
             }
 
-            if (*p_sc).WMISCP.sbSubband != Subband::NoHighpass {
-                write_packet_header((*p_context).m_pIOAC, 3, p_id);
-                if ((*p_sc).m_param.uQPMode & 4) != 0 {
+            if sc.WMISCP.sbSubband != Subband::NoHighpass {
+                write_packet_header(context.m_pIOAC, 3, p_id);
+                if (sc.m_param.uQPMode & 4) != 0 {
                     transcode_quantizers(
-                        (*p_context).m_pIOAC,
-                        (*p_tile_qp_info).hpIndex.as_mut_ptr(),
-                        (*p_tile_qp_info).hpMode.as_mut_ptr(),
-                        (*p_tile_qp_info).hpNum as u32,
-                        (*p_sc).WMISCP.cChannel,
-                        (*p_tile_qp_info).bUseLP,
+                        context.m_pIOAC,
+                        tile_qp_info.hpIndex.as_mut_ptr(),
+                        tile_qp_info.hpMode.as_mut_ptr(),
+                        tile_qp_info.hpNum as u32,
+                        sc.WMISCP.cChannel,
+                        tile_qp_info.bUseLP,
                     );
                 }
-                if !p_sc_alpha.is_null() && ((*p_sc_alpha).m_param.uQPMode & 4) != 0 {
+                if !sc_alpha.is_null() && ((*sc_alpha).m_param.uQPMode & 4) != 0 {
                     transcode_quantizers_alpha(
-                        (*p_context).m_pIOAC,
-                        (*p_tile_qp_info).hpIndex.as_mut_ptr(),
-                        (*p_tile_qp_info).hpNumAlpha as u32,
+                        context.m_pIOAC,
+                        tile_qp_info.hpIndex.as_mut_ptr(),
+                        tile_qp_info.hpNumAlpha as u32,
                         i_alpha_pos,
-                        (*p_tile_qp_info).bUseLPAlpha,
+                        tile_qp_info.bUseLPAlpha,
                     );
                 }
 
-                if (*p_sc).WMISCP.sbSubband != Subband::NoFlexbits {
-                    write_packet_header((*p_context).m_pIOFL, 4, p_id);
-                    if (*p_sc).m_param.bTrimFlexbitsFlag != 0 {
-                        put_bit16((*p_context).m_pIOFL, (*p_context).m_iTrimFlexBits as u32, 4);
+                if sc.WMISCP.sbSubband != Subband::NoFlexbits {
+                    write_packet_header(context.m_pIOFL, 4, p_id);
+                    if sc.m_param.bTrimFlexbitsFlag != 0 {
+                        put_bit16(context.m_pIOFL, context.m_iTrimFlexBits as u32, 4);
                     }
                 }
             }
         }
-        (*p_tile).cBitsLP = if (*p_tile_qp_info).bUseDC != 0 {
+        tile.cBitsLP = if tile_qp_info.bUseDC != 0 {
             0
         } else {
-            dquant_bits((*p_tile_qp_info).lpNum) as u8
+            dquant_bits(tile_qp_info.lpNum) as u8
         };
-        (*p_tile).cBitsHP = if (*p_tile_qp_info).bUseLP != 0 {
+        tile.cBitsHP = if tile_qp_info.bUseLP != 0 {
             0
         } else {
-            dquant_bits((*p_tile_qp_info).hpNum) as u8
+            dquant_bits(tile_qp_info.hpNum) as u8
         };
-        if !p_sc_alpha.is_null() {
-            p_tile = (*p_sc_alpha)
-                .pTile
-                .map_or(std::ptr::null_mut(), NonNull::as_ptr)
-                .add((*p_sc).cTileColumn);
-            (*p_tile).cBitsLP = if (*p_tile_qp_info).bUseDCAlpha != 0 {
-                0
-            } else {
-                dquant_bits((*p_tile_qp_info).lpNumAlpha) as u8
+        if !sc_alpha.is_null() {
+            let Some(alpha_tile) = (*sc_alpha)
+                .pTileMemory
+                .as_deref_mut()
+                .and_then(|tiles| tiles.get_mut(sc.cTileColumn))
+            else {
+                return;
             };
-            (*p_tile).cBitsHP = if (*p_tile_qp_info).bUseLPAlpha != 0 {
+            alpha_tile.cBitsLP = if tile_qp_info.bUseDCAlpha != 0 {
                 0
             } else {
-                dquant_bits((*p_tile_qp_info).hpNumAlpha) as u8
+                dquant_bits(tile_qp_info.lpNumAlpha) as u8
+            };
+            alpha_tile.cBitsHP = if tile_qp_info.bUseLPAlpha != 0 {
+                0
+            } else {
+                dquant_bits(tile_qp_info.hpNumAlpha) as u8
             };
         }
     }
@@ -319,7 +320,7 @@ pub fn transform_dc_block(p_org: &mut [i32], p_dst: &mut [i32], o_orientation: O
     let o = o_orientation as usize;
     let mut i;
 
-    if B_FLIP_V[o] != FALSE {
+    if B_FLIP_V[o] != 0 {
         i = 0;
         while i < 16 {
             p_org[i + 1] = -p_org[i + 1];
@@ -328,7 +329,7 @@ pub fn transform_dc_block(p_org: &mut [i32], p_dst: &mut [i32], o_orientation: O
         }
     }
 
-    if B_FLIP_H[o] != FALSE {
+    if B_FLIP_H[o] != 0 {
         i = 0;
         while i < 4 {
             p_org[i + 4] = -p_org[i + 4];
@@ -355,7 +356,7 @@ pub fn transform_dc_block422(p_org: &mut [i32], p_dst: &mut [i32], o_orientation
     debug_assert!(p_dst.len() >= 8);
     let o = o_orientation as usize;
 
-    if B_FLIP_V[o] != FALSE {
+    if B_FLIP_V[o] != 0 {
         p_org[1] = -p_org[1];
         p_org[3] = -p_org[3];
         p_org[4] = -p_org[4];
@@ -363,14 +364,14 @@ pub fn transform_dc_block422(p_org: &mut [i32], p_dst: &mut [i32], o_orientation
         p_org[7] = -p_org[7];
     }
 
-    if B_FLIP_H[o] != FALSE {
+    if B_FLIP_H[o] != 0 {
         p_org[2] = -p_org[2];
         p_org[3] = -p_org[3];
         p_org[6] = -p_org[6];
         p_org[7] = -p_org[7];
     }
 
-    if B_FLIP_V[o] != FALSE {
+    if B_FLIP_V[o] != 0 {
         p_dst[0] = p_org[0];
         p_dst[1] = p_org[5];
         p_dst[2] = p_org[6];
@@ -390,12 +391,12 @@ pub fn transform_dc_block420(p_org: &mut [i32], p_dst: &mut [i32], o_orientation
     debug_assert!(p_dst.len() >= 4);
     let o = o_orientation as usize;
 
-    if B_FLIP_V[o] != FALSE {
+    if B_FLIP_V[o] != 0 {
         p_org[1] = -p_org[1];
         p_org[3] = -p_org[3];
     }
 
-    if B_FLIP_H[o] != FALSE {
+    if B_FLIP_H[o] != 0 {
         p_org[2] = -p_org[2];
         p_org[3] = -p_org[3];
     }
@@ -421,7 +422,7 @@ pub fn transform_ac_blocks(p_org: &mut [i32], p_dst: &mut [i32], o_orientation: 
 
     while j < 16 {
         let p_o = &mut p_org[j * 16..][..16];
-        if B_FLIP_V[o] != FALSE {
+        if B_FLIP_V[o] != 0 {
             let mut i = 0;
             while i < 16 {
                 let i1 = p_t[i + 1] as usize;
@@ -432,7 +433,7 @@ pub fn transform_ac_blocks(p_org: &mut [i32], p_dst: &mut [i32], o_orientation: 
             }
         }
 
-        if B_FLIP_H[o] != FALSE {
+        if B_FLIP_H[o] != 0 {
             let mut i = 0;
             while i < 4 {
                 let i4 = p_t[i + 4] as usize;
@@ -450,8 +451,8 @@ pub fn transform_ac_blocks(p_org: &mut [i32], p_dst: &mut [i32], o_orientation: 
     while j < 4 {
         let mut i = 0;
         while i < 4 {
-            let ii = if B_FLIP_V[o] != FALSE { 3 - i } else { i };
-            let jj = if B_FLIP_H[o] != FALSE { 3 - j } else { j };
+            let ii = if B_FLIP_V[o] != 0 { 3 - i } else { i };
+            let jj = if B_FLIP_H[o] != 0 { 3 - j } else { j };
 
             if o_orientation < Orientation::RotateCw {
                 let src = &p_org[(j * 4 + i) * 16..][..16];
@@ -483,7 +484,7 @@ pub fn transform_ac_blocks422(p_org: &mut [i32], p_dst: &mut [i32], o_orientatio
 
     while j < 8 {
         let p_o = &mut p_org[j * 16..][..16];
-        if B_FLIP_V[o] != FALSE {
+        if B_FLIP_V[o] != 0 {
             let mut i = 0;
             while i < 16 {
                 let i1 = p_t[i + 1] as usize;
@@ -494,7 +495,7 @@ pub fn transform_ac_blocks422(p_org: &mut [i32], p_dst: &mut [i32], o_orientatio
             }
         }
 
-        if B_FLIP_H[o] != FALSE {
+        if B_FLIP_H[o] != 0 {
             let mut i = 0;
             while i < 4 {
                 let i4 = p_t[i + 4] as usize;
@@ -512,8 +513,8 @@ pub fn transform_ac_blocks422(p_org: &mut [i32], p_dst: &mut [i32], o_orientatio
     while j < 2 {
         let mut i = 0;
         while i < 4 {
-            let ii = if B_FLIP_V[o] != FALSE { 3 - i } else { i };
-            let jj = if B_FLIP_H[o] != FALSE { 1 - j } else { j };
+            let ii = if B_FLIP_V[o] != 0 { 3 - i } else { i };
+            let jj = if B_FLIP_H[o] != 0 { 1 - j } else { j };
 
             let src = &p_org[(j * 4 + i) * 16..][..16];
             let dst = &mut p_dst[(jj * 4 + ii) * 16..][..16];
@@ -534,7 +535,7 @@ pub fn transform_ac_blocks420(p_org: &mut [i32], p_dst: &mut [i32], o_orientatio
 
     while j < 4 {
         let p_o = &mut p_org[j * 16..][..16];
-        if B_FLIP_V[o] != FALSE {
+        if B_FLIP_V[o] != 0 {
             let mut i = 0;
             while i < 16 {
                 let i1 = p_t[i + 1] as usize;
@@ -545,7 +546,7 @@ pub fn transform_ac_blocks420(p_org: &mut [i32], p_dst: &mut [i32], o_orientatio
             }
         }
 
-        if B_FLIP_H[o] != FALSE {
+        if B_FLIP_H[o] != 0 {
             let mut i = 0;
             while i < 4 {
                 let i4 = p_t[i + 4] as usize;
@@ -563,8 +564,8 @@ pub fn transform_ac_blocks420(p_org: &mut [i32], p_dst: &mut [i32], o_orientatio
     while j < 2 {
         let mut i = 0;
         while i < 2 {
-            let ii = if B_FLIP_V[o] != FALSE { 1 - i } else { i };
-            let jj = if B_FLIP_H[o] != FALSE { 1 - j } else { j };
+            let ii = if B_FLIP_V[o] != 0 { 1 - i } else { i };
+            let jj = if B_FLIP_H[o] != 0 { 1 - j } else { j };
 
             if o_orientation < Orientation::RotateCw {
                 let src = &p_org[(j * 2 + i) * 16..][..16];
@@ -605,7 +606,7 @@ pub unsafe fn get_roi(
     let mut c_height = (*p_param).cHeight;
     let mut i_left = (*p_param).cLeftX + (*p_core).cExtraPixelsLeft;
     let mut i_top = (*p_param).cTopY + (*p_core).cExtraPixelsTop;
-    if (*p_scp).olOverlap != Overlap::None && (*p_param).bIgnoreOverlap == FALSE {
+    if (*p_scp).olOverlap != Overlap::None && (*p_param).bIgnoreOverlap == 0 {
         let c_blurred = if (*p_scp).olOverlap == Overlap::Two {
             10
         } else {
@@ -817,9 +818,9 @@ pub unsafe fn is_tile_boundary(tile_pos: &[u32], c_tiles: u32, c_mbs: u32, i_pos
     }
 
     if i < c_tiles || (i_pos + 15) / 16 >= c_mbs {
-        TRUE
+        1
     } else {
-        FALSE
+        0
     }
 }
 
@@ -828,18 +829,18 @@ pub unsafe fn is_tile_extraction(
     p_sc: *mut CWMImageStrCodec,
     p_param: *mut tagCWMTranscodingParam,
 ) -> i32 {
-    if (*p_param).bIgnoreOverlap == FALSE && (*p_sc).WMISCP.olOverlap == Overlap::None {
-        (*p_param).bIgnoreOverlap = TRUE;
+    if (*p_param).bIgnoreOverlap == 0 && (*p_sc).WMISCP.olOverlap == Overlap::None {
+        (*p_param).bIgnoreOverlap = 1;
     }
 
-    if (*p_param).bIgnoreOverlap == TRUE
+    if (*p_param).bIgnoreOverlap == 1
         && (*p_param).oOrientation == Orientation::None
         && (*p_param).bfBitstreamFormat == (*p_sc).WMISCP.bfBitstreamFormat
     {
         if (*p_param).bfBitstreamFormat == BitstreamFormat::Spatial
             && (*p_param).sbSubband != (*p_sc).WMISCP.sbSubband
         {
-            return FALSE;
+            return 0;
         }
 
         if is_tile_boundary(
@@ -847,33 +848,33 @@ pub unsafe fn is_tile_extraction(
             (*p_sc).WMISCP.cNumOfSliceMinus1V + 1,
             (*p_sc).cmbWidth as u32,
             ((*p_param).cLeftX + (*p_sc).m_param.cExtraPixelsLeft) as u32,
-        ) != FALSE
+        ) != 0
             && is_tile_boundary(
                 &(*p_sc).WMISCP.uiTileY,
                 (*p_sc).WMISCP.cNumOfSliceMinus1H + 1,
                 (*p_sc).cmbHeight as u32,
                 ((*p_param).cTopY + (*p_sc).m_param.cExtraPixelsTop) as u32,
-            ) != FALSE
+            ) != 0
             && is_tile_boundary(
                 &(*p_sc).WMISCP.uiTileX,
                 (*p_sc).WMISCP.cNumOfSliceMinus1V + 1,
                 (*p_sc).cmbWidth as u32,
                 ((*p_param).cLeftX + (*p_param).cWidth + (*p_sc).m_param.cExtraPixelsLeft) as u32,
-            ) != FALSE
+            ) != 0
             && is_tile_boundary(
                 &(*p_sc).WMISCP.uiTileY,
                 (*p_sc).WMISCP.cNumOfSliceMinus1H + 1,
                 (*p_sc).cmbHeight as u32,
                 ((*p_param).cTopY + (*p_param).cHeight + (*p_sc).m_param.cExtraPixelsTop) as u32,
-            ) != FALSE
+            ) != 0
         {
-            return TRUE;
+            return 1;
         }
 
-        return FALSE;
+        return 0;
     }
 
-    FALSE
+    0
 }
 
 /// Original function: `WMPhotoTranscode` at `original/jxrlib/image/decode/JXRTranscode.c:474`.
@@ -934,7 +935,7 @@ pub unsafe fn wm_photo_transcode(
     (*p_sc_dec).m_Dparam = Some(NonNull::from(&mut a_decoder_param));
     (*(*p_sc_dec).m_Dparam.unwrap().as_ptr()).bSkipFlexbits =
         ((*p_sc_dec).WMISCP.sbSubband == Subband::NoFlexbits) as i32;
-    (*p_sc_dec).m_param.bTranscode = TRUE;
+    (*p_sc_dec).m_param.bTranscode = 1;
 
     (*p_param).bIgnoreOverlap = is_tile_extraction(p_sc_dec, p_param);
 
@@ -989,16 +990,13 @@ pub unsafe fn wm_photo_transcode(
         p_sc_dec_next = next_sc_ptr.as_ptr();
         *p_sc_dec_next = (*p_sc_dec).clone();
         (*p_sc_dec_next).pNextSCMemory = None;
-        (*p_sc_dec_next).m_pCodingContext = None;
         (*p_sc_dec_next).pCodingContextMemory = None;
         (*p_sc_dec_next).cNumCodingContext = 0;
         (*p_sc_dec_next).m_ppBitIO = None;
         (*p_sc_dec_next).m_ppBitIOMemory = None;
         (*p_sc_dec_next).cBitIOMemory = 0;
-        (*p_sc_dec_next).pIndexTable = None;
         (*p_sc_dec_next).pIndexTableMemory = None;
         (*p_sc_dec_next).cIndexTableMemory = 0;
-        (*p_sc_dec_next).pTile = None;
         (*p_sc_dec_next).pTileMemory = None;
         (*p_sc_dec_next).cTileMemory = 0;
         (*p_sc_dec_next).cResMemory = 0;
@@ -1023,8 +1021,8 @@ pub unsafe fn wm_photo_transcode(
         (*p_sc_dec_next).m_param.cfColorFormat = ColorFormat::YOnly;
         (*p_sc_dec_next).WMISCP.cChannel = 1;
         (*p_sc_dec_next).m_param.cNumChannels = 1;
-        (*p_sc_dec_next).m_bUVResolutionChange = FALSE;
-        (*p_sc_dec_next).m_bSecondary = TRUE;
+        (*p_sc_dec_next).m_bUVResolutionChange = 0;
+        (*p_sc_dec_next).m_bSecondary = 1;
         (*p_sc_dec_next).m_pNextSC = NonNull::new(p_sc_dec);
 
         let Some(p_wstream) = (*p_sc_dec).WMISCP.pWStream.map(NonNull::as_ptr) else {
@@ -1041,7 +1039,7 @@ pub unsafe fn wm_photo_transcode(
         );
         detach_sb(&mut sb);
 
-        if str_dec_init(p_sc_dec_next) != ICERR_OK {
+        if str_dec_init(&mut *p_sc_dec_next) != ICERR_OK {
             return ICERR_ERROR;
         }
     } else {
@@ -1069,13 +1067,13 @@ pub unsafe fn wm_photo_transcode(
     };
     (*p_sc_dec).pIOHeader = Some(p_io_header_dec);
 
-    if str_io_dec_init(p_sc_dec) != ICERR_OK {
+    if str_io_dec_init(&mut *p_sc_dec) != ICERR_OK {
         return ICERR_ERROR;
     }
-    if str_dec_init(p_sc_dec) != ICERR_OK {
+    if str_dec_init(&mut *p_sc_dec) != ICERR_OK {
         return ICERR_ERROR;
     }
-    if (*p_sc_dec).m_param.bAlphaChannel != 0 && str_dec_init(p_sc_dec_next) != ICERR_OK {
+    if (*p_sc_dec).m_param.bAlphaChannel != 0 && str_dec_init(&mut *p_sc_dec_next) != ICERR_OK {
         return ICERR_ERROR;
     }
 
@@ -1098,14 +1096,14 @@ pub unsafe fn wm_photo_transcode(
         (*p_sc_enc).WMISCP.cChannel
     };
     (*p_sc_enc).m_param.bAlphaChannel = has_alpha_mode as i32;
-    (*p_sc_enc).m_param.bTranscode = TRUE;
+    (*p_sc_enc).m_param.bTranscode = 1;
     if (*p_param).sbSubband >= Subband::Max {
         (*p_param).sbSubband = Subband::All;
     }
     if (*p_param).sbSubband > (*p_sc_enc).WMISCP.sbSubband {
         (*p_sc_enc).WMISCP.sbSubband = (*p_param).sbSubband;
     }
-    (*p_sc_enc).m_bSecondary = FALSE;
+    (*p_sc_enc).m_bSecondary = 0;
 
     if io_header_enc.try_reserve_exact(io_header_words).is_err() {
         return ICERR_ERROR;
@@ -1129,7 +1127,10 @@ pub unsafe fn wm_photo_transcode(
     let total_dec_index =
         (*p_sc_dec).cNumBitIO * ((*p_sc_dec).WMISCP.cNumOfSliceMinus1H as usize + 1);
     i = 1;
-    let dec_index_table = (*p_sc_dec).pIndexTable.map(NonNull::as_ptr);
+    let dec_index_table = (*p_sc_dec)
+        .pIndexTableMemory
+        .as_deref_mut()
+        .map(|table| table.as_mut_ptr());
     while i < total_dec_index {
         let Some(dec_index_table) = dec_index_table else {
             return ICERR_ERROR;
@@ -1138,7 +1139,7 @@ pub unsafe fn wm_photo_transcode(
             *dec_index_table.add(i) = *dec_index_table.add(i + 1);
         }
         if *dec_index_table.add(i) != 0 && *dec_index_table.add(i) < *dec_index_table.add(i - 1) {
-            (*p_param).bIgnoreOverlap = FALSE;
+            (*p_param).bIgnoreOverlap = 0;
         }
         i += 1;
     }
@@ -1167,7 +1168,7 @@ pub unsafe fn wm_photo_transcode(
         && (*p_sc_dec).WMISCP.uiTileY[(*p_sc_dec).WMISCP.cNumOfSliceMinus1H as usize] as usize
             <= mb_bottom
     {
-        (*p_param).bIgnoreOverlap = FALSE;
+        (*p_param).bIgnoreOverlap = 0;
     }
 
     (*p_sc_enc).bTileExtraction = (*p_param).bIgnoreOverlap;
@@ -1271,7 +1272,7 @@ pub unsafe fn wm_photo_transcode(
         };
     }
 
-    if (*p_param).bIgnoreOverlap == TRUE {
+    if (*p_param).bIgnoreOverlap == 1 {
         let Some(p_wstream) = (*p_sc_enc).WMISCP.pWStream.map(NonNull::as_ptr) else {
             return ICERR_ERROR;
         };
@@ -1279,9 +1280,11 @@ pub unsafe fn wm_photo_transcode(
             return ICERR_ERROR;
         };
         attach_is_write(p_io_header, p_wstream);
-        (*p_sc_enc).pTile = (*p_sc_dec).pTile;
-        (*p_sc_enc).pTileMemory = None;
-        (*p_sc_enc).cTileMemory = 0;
+        (*p_sc_enc).pTileMemory = (*p_sc_dec).pTileMemory.clone();
+        (*p_sc_enc).cTileMemory = (*p_sc_enc)
+            .pTileMemory
+            .as_ref()
+            .map_or(0, |tiles| tiles.len());
         if (*p_sc_enc)
             .WMISCP
             .cNumOfSliceMinus1H
@@ -1289,9 +1292,9 @@ pub unsafe fn wm_photo_transcode(
             == 0
             && (*p_sc_enc).WMISCP.bfBitstreamFormat == BitstreamFormat::Spatial
         {
-            (*p_sc_enc).m_param.bIndexTable = FALSE;
+            (*p_sc_enc).m_param.bIndexTable = 0;
         }
-        write_wmi_header(p_sc_enc);
+        write_wmi_header(&mut *p_sc_enc);
     } else {
         let tile_qp_count = if o_o == Orientation::None {
             1
@@ -1311,7 +1314,7 @@ pub unsafe fn wm_photo_transcode(
             return ICERR_ERROR;
         }
         tile_qp_info.resize_with(tile_qp_count, CTileQPInfo::default);
-        if str_enc_init(p_sc_enc) != ICERR_OK {
+        if str_enc_init(&mut *p_sc_enc) != ICERR_OK {
             return ICERR_ERROR;
         }
     }
@@ -1326,16 +1329,13 @@ pub unsafe fn wm_photo_transcode(
         p_sc_enc_next = next_sc_ptr.as_ptr();
         *p_sc_enc_next = (*p_sc_enc).clone();
         (*p_sc_enc_next).pNextSCMemory = None;
-        (*p_sc_enc_next).m_pCodingContext = None;
         (*p_sc_enc_next).pCodingContextMemory = None;
         (*p_sc_enc_next).cNumCodingContext = 0;
         (*p_sc_enc_next).m_ppBitIO = None;
         (*p_sc_enc_next).m_ppBitIOMemory = None;
         (*p_sc_enc_next).cBitIOMemory = 0;
-        (*p_sc_enc_next).pIndexTable = None;
         (*p_sc_enc_next).pIndexTableMemory = None;
         (*p_sc_enc_next).cIndexTableMemory = 0;
-        (*p_sc_enc_next).pTile = None;
         (*p_sc_enc_next).pTileMemory = None;
         (*p_sc_enc_next).cTileMemory = 0;
         (*p_sc_enc_next).cResMemory = 0;
@@ -1360,23 +1360,25 @@ pub unsafe fn wm_photo_transcode(
         (*p_sc_enc_next).m_param.cfColorFormat = ColorFormat::YOnly;
         (*p_sc_enc_next).WMISCP.cChannel = 1;
         (*p_sc_enc_next).m_param.cNumChannels = 1;
-        (*p_sc_enc_next).m_bUVResolutionChange = FALSE;
-        (*p_sc_enc_next).m_bSecondary = TRUE;
+        (*p_sc_enc_next).m_bUVResolutionChange = 0;
+        (*p_sc_enc_next).m_bSecondary = 1;
         (*p_sc_enc_next).m_pNextSC = NonNull::new(p_sc_enc);
         (*p_sc_enc_next).m_param = (*p_sc_dec_next).m_param.clone();
-        (*p_sc_enc).m_param.bAlphaChannel = TRUE;
+        (*p_sc_enc).m_param.bAlphaChannel = 1;
 
-        if (*p_param).bIgnoreOverlap == TRUE {
-            (*p_sc_enc_next).pTile = (*p_sc_dec_next).pTile;
-            (*p_sc_enc_next).pTileMemory = None;
-            (*p_sc_enc_next).cTileMemory = 0;
-        } else if str_enc_init(p_sc_enc_next) != ICERR_OK {
+        if (*p_param).bIgnoreOverlap == 1 {
+            (*p_sc_enc_next).pTileMemory = (*p_sc_dec_next).pTileMemory.clone();
+            (*p_sc_enc_next).cTileMemory = (*p_sc_enc_next)
+                .pTileMemory
+                .as_ref()
+                .map_or(0, |tiles| tiles.len());
+        } else if str_enc_init(&mut *p_sc_enc_next) != ICERR_OK {
             return ICERR_ERROR;
         }
-        write_image_plane_header(p_sc_enc_next);
+        write_image_plane_header(&mut *p_sc_enc_next);
     }
 
-    if (*p_param).bIgnoreOverlap == TRUE {
+    if (*p_param).bIgnoreOverlap == 1 {
         let sb_enc = (*p_sc_enc).WMISCP.sbSubband;
         let sb_dec = (*p_sc_dec).WMISCP.sbSubband;
         let cf_enc = if (*p_sc_enc).WMISCP.bfBitstreamFormat == BitstreamFormat::Spatial
@@ -1413,9 +1415,8 @@ pub unsafe fn wm_photo_transcode(
             return ICERR_ERROR;
         }
         enc_index_table.resize(index_count, 0);
-        (*p_sc_enc).pIndexTable = NonNull::new(enc_index_table.as_mut_ptr());
-        (*p_sc_enc).pIndexTableMemory = None;
-        (*p_sc_enc).cIndexTableMemory = 0;
+        (*p_sc_enc).pIndexTableMemory = Some(enc_index_table.into_boxed_slice());
+        (*p_sc_enc).cIndexTableMemory = index_count;
         if cf_enc > cf_dec {
             return ICERR_ERROR;
         }
@@ -1425,7 +1426,11 @@ pub unsafe fn wm_photo_transcode(
         let Some(dec_index_table) = dec_index_table else {
             return ICERR_ERROR;
         };
-        let Some(enc_index_table) = (*p_sc_enc).pIndexTable.map(NonNull::as_ptr) else {
+        let Some(enc_index_table) = (*p_sc_enc)
+            .pIndexTableMemory
+            .as_deref_mut()
+            .map(|table| table.as_mut_ptr())
+        else {
             return ICERR_ERROR;
         };
         let dec_tile_columns = (*p_sc_dec).WMISCP.cNumOfSliceMinus1V as usize + 1;
@@ -1456,17 +1461,17 @@ pub unsafe fn wm_photo_transcode(
             == 0
             && (*p_sc_enc).WMISCP.bfBitstreamFormat == BitstreamFormat::Spatial
         {
-            (*p_sc_enc).m_param.bIndexTable = FALSE;
+            (*p_sc_enc).m_param.bIndexTable = 0;
             (*p_sc_enc).cNumBitIO = 0;
-            write_index_table_null(p_sc_enc);
+            write_index_table_null(&mut *p_sc_enc);
         } else {
-            write_index_table(p_sc_enc);
+            write_index_table(&mut *p_sc_enc);
         }
 
         let Some(p_io_header) = (*p_sc_enc).pIOHeader.map(NonNull::as_ptr) else {
             return ICERR_ERROR;
         };
-        detach_is_write(p_sc_enc, p_io_header);
+        detach_is_write(p_io_header);
 
         l = 0;
         for (j, &tile_y) in dec_tile_y.iter().enumerate() {
@@ -1499,13 +1504,14 @@ pub unsafe fn wm_photo_transcode(
                 }
             }
         }
-        (*p_sc_enc).pIndexTable = None;
+        (*p_sc_enc).pIndexTableMemory = None;
+        (*p_sc_enc).cIndexTableMemory = 0;
     } else {
-        write_index_table_null(p_sc_enc);
+        write_index_table_null(&mut *p_sc_enc);
     }
 
     (*p_sc_dec).cRow = 0;
-    while (*p_sc_dec).cRow < mb_bottom && (*p_param).bIgnoreOverlap == FALSE {
+    while (*p_sc_dec).cRow < mb_bottom && (*p_param).bIgnoreOverlap == 0 {
         (*p_sc_dec).cColumn = 0;
         while (*p_sc_dec).cColumn < (*p_sc_dec).cmbWidth {
             let mut c_row = (*p_sc_dec).cRow as i32;
@@ -1535,15 +1541,16 @@ pub unsafe fn wm_photo_transcode(
                         (*p_sc_work_next).cTileRow = (*p_sc_work).cTileRow;
                     }
                 }
-                if read_packets(p_sc_work) != ICERR_OK {
+                if read_packets(&mut *p_sc_work) != ICERR_OK {
                     return ICERR_ERROR;
                 }
-                let Some(coding_context_base) = (*p_sc_work).m_pCodingContext.map(NonNull::as_ptr)
-                else {
+                let Some(contexts) = (*p_sc_work).pCodingContextMemory.as_deref_mut() else {
                     return ICERR_ERROR;
                 };
-                let p_context: *mut CCodingContext =
-                    coding_context_base.add((*p_sc_work).cTileColumn);
+                let Some(p_context) = contexts.get_mut((*p_sc_work).cTileColumn) else {
+                    return ICERR_ERROR;
+                };
+                let p_context = p_context as *mut CCodingContext;
                 if decode_macroblock_dc(p_sc_work, p_context, c_column, c_row) != ICERR_OK {
                     return ICERR_ERROR;
                 }
@@ -1585,8 +1592,8 @@ pub unsafe fn wm_photo_transcode(
                     c_column = mb_width as i32 - c_column - 1;
                 }
 
-                (*p_sc_enc).m_bCtxLeft = FALSE;
-                (*p_sc_enc).m_bCtxTop = FALSE;
+                (*p_sc_enc).m_bCtxLeft = 0;
+                (*p_sc_enc).m_bCtxTop = 0;
                 i = 0;
                 while i <= (*p_sc_enc).WMISCP.cNumOfSliceMinus1H as usize {
                     if (*p_sc_enc).WMISCP.uiTileY[i]
@@ -1597,7 +1604,7 @@ pub unsafe fn wm_photo_transcode(
                         }
                     {
                         (*p_sc_enc).cTileRow = i;
-                        (*p_sc_enc).m_bCtxTop = TRUE;
+                        (*p_sc_enc).m_bCtxTop = 1;
                         break;
                     }
                     i += 1;
@@ -1612,7 +1619,7 @@ pub unsafe fn wm_photo_transcode(
                         }
                     {
                         (*p_sc_enc).cTileColumn = i;
-                        (*p_sc_enc).m_bCtxLeft = TRUE;
+                        (*p_sc_enc).m_bCtxLeft = 1;
                         break;
                     }
                     i += 1;
@@ -1620,10 +1627,14 @@ pub unsafe fn wm_photo_transcode(
 
                 if (*p_sc_enc).m_bCtxLeft != 0 && (*p_sc_enc).m_bCtxTop != 0 {
                     let mut p_tmp = tile_qp_info.as_mut_ptr();
-                    let mut p_tile: *mut CWMITile = (*p_sc_dec)
-                        .pTile
-                        .map_or(std::ptr::null_mut(), NonNull::as_ptr)
-                        .add((*p_sc_dec).cTileColumn);
+                    let Some(tile) = (*p_sc_dec)
+                        .pTileMemory
+                        .as_deref_mut()
+                        .and_then(|tiles| tiles.get_mut((*p_sc_dec).cTileColumn))
+                    else {
+                        return ICERR_ERROR;
+                    };
+                    let mut p_tile = tile as *mut CWMITile;
                     if o_o != Orientation::None {
                         p_tmp = p_tmp.add(
                             (*p_sc_enc).cTileRow
@@ -1644,7 +1655,7 @@ pub unsafe fn wm_photo_transcode(
                     if (*p_sc_enc).WMISCP.sbSubband != Subband::DcOnly {
                         (*p_tmp).bUseDC = (*p_tile).bUseDC;
                         (*p_tmp).lpNum = (*p_tile).cNumQPLP;
-                        if (*p_tmp).bUseDC == FALSE {
+                        if (*p_tmp).bUseDC == 0 {
                             for j in 0..(*p_tmp).lpNum as usize {
                                 (*p_tmp).lpMode[j] = (*p_tile).cChModeLP[j];
                                 for (dst, &quantizer) in (&mut (*p_tmp).lpIndex[j])[..channel_count]
@@ -1660,7 +1671,7 @@ pub unsafe fn wm_photo_transcode(
                         if (*p_sc_enc).WMISCP.sbSubband != Subband::NoHighpass {
                             (*p_tmp).bUseLP = (*p_tile).bUseLP;
                             (*p_tmp).hpNum = (*p_tile).cNumQPHP;
-                            if (*p_tmp).bUseLP == FALSE {
+                            if (*p_tmp).bUseLP == 0 {
                                 for j in 0..(*p_tmp).hpNum as usize {
                                     (*p_tmp).hpMode[j] = (*p_tile).cChModeHP[j];
                                     for (dst, &quantizer) in (&mut (*p_tmp).hpIndex[j])
@@ -1677,17 +1688,21 @@ pub unsafe fn wm_photo_transcode(
                         }
                     }
                     if has_alpha_mode {
-                        p_tile = (*p_sc_dec_next)
-                            .pTile
-                            .map_or(std::ptr::null_mut(), NonNull::as_ptr)
-                            .add((*p_sc_dec).cTileColumn);
+                        let Some(tile) = (*p_sc_dec_next)
+                            .pTileMemory
+                            .as_deref_mut()
+                            .and_then(|tiles| tiles.get_mut((*p_sc_dec).cTileColumn))
+                        else {
+                            return ICERR_ERROR;
+                        };
+                        p_tile = tile as *mut CWMITile;
                         if let Some(quantizer) = (*p_tile).pQuantizerDC[0] {
                             (*p_tmp).dcIndex[i_alpha_pos] = (*quantizer.as_ptr()).iIndex;
                         }
                         if (*p_sc_enc).WMISCP.sbSubband != Subband::DcOnly {
                             (*p_tmp).bUseDCAlpha = (*p_tile).bUseDC;
                             (*p_tmp).lpNumAlpha = (*p_tile).cNumQPLP;
-                            if (*p_tmp).bUseDCAlpha == FALSE {
+                            if (*p_tmp).bUseDCAlpha == 0 {
                                 for j in 0..(*p_tmp).lpNumAlpha as usize {
                                     if let Some(quantizer) = (*p_tile).pQuantizerLP[0] {
                                         (*p_tmp).lpIndex[j][i_alpha_pos] =
@@ -1698,7 +1713,7 @@ pub unsafe fn wm_photo_transcode(
                             if (*p_sc_enc).WMISCP.sbSubband != Subband::NoHighpass {
                                 (*p_tmp).bUseLPAlpha = (*p_tile).bUseLP;
                                 (*p_tmp).hpNumAlpha = (*p_tile).cNumQPHP;
-                                if (*p_tmp).bUseLPAlpha == FALSE {
+                                if (*p_tmp).bUseLPAlpha == 0 {
                                     for j in 0..(*p_tmp).hpNumAlpha as usize {
                                         if let Some(quantizer) = (*p_tile).pQuantizerHP[0] {
                                             (*p_tmp).hpIndex[j][i_alpha_pos] =
@@ -1717,7 +1732,7 @@ pub unsafe fn wm_photo_transcode(
                     (*p_sc_enc).MBInfo = (*p_sc_dec).MBInfo.clone();
                     get_tile_pos(&mut *p_sc_enc, c_column as usize, c_row as usize);
                     if (*p_sc_enc).m_bCtxLeft != 0 && (*p_sc_enc).m_bCtxTop != 0 {
-                        transcode_tile_header(p_sc_enc, tile_qp_info.as_mut_ptr());
+                        transcode_tile_header(&mut *p_sc_enc, &mut tile_qp_info[0]);
                     }
                     if encode_mb(&mut *p_sc_enc, c_column, c_row) != ICERR_OK {
                         return ICERR_ERROR;
@@ -1835,14 +1850,10 @@ pub unsafe fn wm_photo_transcode(
                 let c_column = (*p_sc_enc).cColumn as i32 - 1;
                 get_tile_pos(&mut *p_sc_enc, c_column as usize, c_row as usize);
                 if (*p_sc_enc).m_bCtxLeft != 0 && (*p_sc_enc).m_bCtxTop != 0 {
-                    transcode_tile_header(
-                        p_sc_enc,
-                        tile_qp_info.as_mut_ptr().add(
-                            (*p_sc_enc).cTileRow
-                                * ((*p_sc_enc).WMISCP.cNumOfSliceMinus1V as usize + 1)
-                                + (*p_sc_enc).cTileColumn,
-                        ),
-                    );
+                    let tile_qp_index = (*p_sc_enc).cTileRow
+                        * ((*p_sc_enc).WMISCP.cNumOfSliceMinus1V as usize + 1)
+                        + (*p_sc_enc).cTileColumn;
+                    transcode_tile_header(&mut *p_sc_enc, &mut tile_qp_info[tile_qp_index]);
                 }
                 if encode_mb(&mut *p_sc_enc, c_column, c_row) != ICERR_OK {
                     return ICERR_ERROR;
@@ -1879,16 +1890,26 @@ pub unsafe fn wm_photo_transcode(
         }
     }
 
-    free_pred_info(&mut *p_sc_dec);
-    free_tile_info(&mut *p_sc_dec);
-    str_io_dec_term(p_sc_dec);
-    free_coding_context_dec(&mut *p_sc_dec);
+    (*p_sc_dec).pPredInfoMemory = None;
+    (*p_sc_dec).cPredInfoMemory = 0;
+    (*p_sc_dec).PredInfo = [None; MAX_CHANNELS];
+    (*p_sc_dec).PredInfoPrevRow = [None; MAX_CHANNELS];
+    (*p_sc_dec).pTileMemory = None;
+    (*p_sc_dec).cTileMemory = 0;
+    str_io_dec_term(&mut *p_sc_dec);
+    (*p_sc_dec).pCodingContextMemory = None;
+    (*p_sc_dec).cNumCodingContext = 0;
 
-    if (*p_param).bIgnoreOverlap == FALSE {
-        free_pred_info(&mut *p_sc_enc);
-        free_tile_info(&mut *p_sc_enc);
-        str_io_enc_term(p_sc_enc);
-        free_coding_context_enc(&mut *p_sc_enc);
+    if (*p_param).bIgnoreOverlap == 0 {
+        (*p_sc_enc).pPredInfoMemory = None;
+        (*p_sc_enc).cPredInfoMemory = 0;
+        (*p_sc_enc).PredInfo = [None; MAX_CHANNELS];
+        (*p_sc_enc).PredInfoPrevRow = [None; MAX_CHANNELS];
+        (*p_sc_enc).pTileMemory = None;
+        (*p_sc_enc).cTileMemory = 0;
+        str_io_enc_term(&mut *p_sc_enc);
+        (*p_sc_enc).pCodingContextMemory = None;
+        (*p_sc_enc).cNumCodingContext = 0;
     }
     drop(p_sc_enc_next_storage);
     drop(p_sc_dec_next_storage);

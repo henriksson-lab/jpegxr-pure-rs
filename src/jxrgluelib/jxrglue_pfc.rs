@@ -2899,16 +2899,6 @@ pub unsafe fn pk_format_converter_convert(
     WMP_errSuccess
 }
 
-/// Original function: `PKFormatConverter_Release` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:2329`.
-pub unsafe fn pk_format_converter_release(ppFC: &mut *mut tagPKFormatConverter) -> i32 {
-    let pFC = std::mem::take(ppFC);
-    if !pFC.is_null() {
-        drop(Box::from_raw(pFC));
-    }
-
-    WMP_errSuccess
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

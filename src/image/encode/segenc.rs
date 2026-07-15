@@ -170,8 +170,10 @@ pub unsafe fn encode_macroblock_dc(
     let pSC = pSC as *mut CWMImageStrCodec;
     let pContext = pContext as *mut CCodingContext;
     let p_tile = (*pSC)
-        .pTile
-        .map_or(std::ptr::null_mut(), NonNull::as_ptr)
+        .pTileMemory
+        .as_deref_mut()
+        .unwrap()
+        .as_mut_ptr()
         .add((*pSC).cTileColumn);
     let p_io = (*pContext).m_pIODC;
     let p_mb_info = std::ptr::addr_of_mut!((*pSC).MBInfo);
@@ -189,7 +191,7 @@ pub unsafe fn encode_macroblock_dc(
         ^ (iMBX as u32).wrapping_mul(0xc2b2_ae35)
         ^ (iMBY as u32).wrapping_mul(0x27d4_eb2f);
 
-    write_is(pSC, p_io);
+    write_is(p_io);
 
     if (*pSC).m_param.bTranscode == 0 {
         (*p_mb_info).iQIndexLP = if (*p_tile).cNumQPLP > 1 {
@@ -629,23 +631,14 @@ pub unsafe fn encode_macroblock_lowpass(
         return ICERR_ERROR;
     }
 
-    if (*p_sc).WMISCP.bfBitstreamFormat != BitstreamFormat::Spatial
-        && (*(*p_sc)
-            .pTile
-            .map_or(std::ptr::null_mut(), NonNull::as_ptr)
-            .add((*p_sc).cTileColumn))
-        .cBitsLP
-            > 0
-    {
-        encode_qp_index(
-            &mut *p_io,
-            (*p_mb_info).iQIndexLP,
-            (*(*p_sc)
-                .pTile
-                .map_or(std::ptr::null_mut(), NonNull::as_ptr)
-                .add((*p_sc).cTileColumn))
-            .cBitsLP,
-        );
+    let p_tile = (*p_sc)
+        .pTileMemory
+        .as_deref()
+        .unwrap()
+        .as_ptr()
+        .add((*p_sc).cTileColumn);
+    if (*p_sc).WMISCP.bfBitstreamFormat != BitstreamFormat::Spatial && (*p_tile).cBitsLP > 0 {
+        encode_qp_index(&mut *p_io, (*p_mb_info).iQIndexLP, (*p_tile).cBitsLP);
     }
 
     if (*p_sc).m_bResetRGITotals != 0 {
@@ -830,7 +823,7 @@ pub unsafe fn encode_macroblock_lowpass(
         i_model_bits = (*p_context).m_aModelLP.m_iFlcBits[1];
     }
 
-    write_is(p_sc, p_io);
+    write_is(p_io);
 
     update_model_mb(
         cf,
@@ -1133,7 +1126,7 @@ pub unsafe fn code_coeffs(
     }
 
     if (*p_sc).WMISCP.sbSubband != Subband::NoFlexbits {
-        write_is(p_sc, p_io_fl);
+        write_is(p_io_fl);
     }
 
     let p_scan = if (*p_mb_info).iOrientation == 1 {
@@ -1155,9 +1148,9 @@ pub unsafe fn code_coeffs(
 
         let mut i_index = 0usize;
         for i_block in 0..i_n_blocks {
-            write_is(p_sc, p_io);
+            write_is(p_io);
             if p_io != p_io_fl {
-                write_is(p_sc, p_io_fl);
+                write_is(p_io_fl);
             }
 
             for i_subblock in 0..4 {
@@ -1295,7 +1288,7 @@ pub unsafe fn code_cbp(
     let mut i_code_v: i32 = 0;
 
     pred_cbp_enc(&mut *p_sc, &mut *p_context);
-    write_is(p_sc, p_io);
+    write_is(p_io);
 
     i_diff_cbpcu = (*p_sc).MBInfo.iDiffCBP[1];
     i_diff_cbpcv = (*p_sc).MBInfo.iDiffCBP[2];
@@ -1541,23 +1534,14 @@ pub unsafe fn encode_macroblock_highpass(
     let p_io = (*p_context).m_pIOAC;
     let p_io_fl = (*p_context).m_pIOFL;
 
-    if (*p_sc).WMISCP.bfBitstreamFormat != BitstreamFormat::Spatial
-        && (*(*p_sc)
-            .pTile
-            .map_or(std::ptr::null_mut(), NonNull::as_ptr)
-            .add((*p_sc).cTileColumn))
-        .cBitsHP
-            > 0
-    {
-        encode_qp_index(
-            &mut *p_io,
-            (*p_sc).MBInfo.iQIndexHP,
-            (*(*p_sc)
-                .pTile
-                .map_or(std::ptr::null_mut(), NonNull::as_ptr)
-                .add((*p_sc).cTileColumn))
-            .cBitsHP,
-        );
+    let p_tile = (*p_sc)
+        .pTileMemory
+        .as_deref()
+        .unwrap()
+        .as_ptr()
+        .add((*p_sc).cTileColumn);
+    if (*p_sc).WMISCP.bfBitstreamFormat != BitstreamFormat::Spatial && (*p_tile).cBitsHP > 0 {
+        encode_qp_index(&mut *p_io, (*p_sc).MBInfo.iQIndexHP, (*p_tile).cBitsHP);
     }
 
     if (*p_sc).m_bResetRGITotals != 0 {

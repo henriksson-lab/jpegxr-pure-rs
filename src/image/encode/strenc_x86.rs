@@ -1,15 +1,19 @@
 // Auto-generated scaffold for a faithful JXRLib translation restart.
 // Keep one Rust item per original C item; replace stubs bottom-up.
 
-use crate::image::sys::strcodec::CWMImageStrCodec;
+use crate::image::sys::strcodec::{CWMITile, CWMImageStrCodec};
 
 /// Original function: `quantizeMacroblock` at `original/jxrlib/image/encode/strenc_x86.c:307`.
 pub unsafe fn quantize_macroblock_x86(pSC: &mut CWMImageStrCodec) -> i32 {
     let pSC = pSC as *mut CWMImageStrCodec;
-    let Some(p_tile_base) = (*pSC).pTile else {
+    let Some(tile) = (*pSC)
+        .pTileMemory
+        .as_deref_mut()
+        .and_then(|tiles| tiles.get_mut((*pSC).cTileColumn))
+    else {
         return 0 as i32;
     };
-    let pTile = p_tile_base.as_ptr().add((*pSC).cTileColumn);
+    let pTile = tile as *mut CWMITile;
     let pMBInfo = std::ptr::addr_of_mut!((*pSC).MBInfo);
 
     let mut iChannel = 0;
@@ -108,4 +112,4 @@ pub unsafe fn quantize_macroblock_x86(pSC: &mut CWMImageStrCodec) -> i32 {
 }
 
 /// Original function: `StrEncOpt` at `original/jxrlib/image/encode/strenc_x86.c:376`.
-pub unsafe fn str_enc_opt(_pSC: *mut CWMImageStrCodec) {}
+pub unsafe fn str_enc_opt(_sc: &mut CWMImageStrCodec) {}

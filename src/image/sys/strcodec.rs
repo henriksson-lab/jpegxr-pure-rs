@@ -18,8 +18,7 @@ use crate::image::sys::perf_timer_ansi::perf_timer_get_results;
 use crate::image::sys::str_pred_quant::{remap_qp, SHIFTZERO};
 use crate::jxrgluelib::jxrglue::{BitDepth, ColorFormat};
 use crate::{
-    WMP_errBufferOverflow, WMP_errFileIO, WMP_errOutOfMemory, WMP_errSuccess, FALSE, ICERR_ERROR,
-    ICERR_OK, TRUE,
+    WMP_errBufferOverflow, WMP_errFileIO, WMP_errOutOfMemory, WMP_errSuccess, ICERR_ERROR, ICERR_OK,
 };
 
 pub const PACKETLENGTH: usize = 1 << 12;
@@ -330,7 +329,6 @@ pub struct CWMImageStrCodec {
     pub bUseHardTileBoundaries: i32,
     pub pInterU: Option<NonNull<i32>>,
     pub pInterV: Option<NonNull<i32>>,
-    pub pIndexTable: Option<NonNull<usize>>,
     pub pIndexTableMemory: Option<Box<[usize]>>,
     pub cIndexTableMemory: usize,
     pub cTileRow: usize,
@@ -339,7 +337,6 @@ pub struct CWMImageStrCodec {
     pub m_bCtxTop: i32,
     pub m_bResetRGITotals: i32,
     pub m_bResetContext: i32,
-    pub pTile: Option<NonNull<CWMITile>>,
     pub pTileMemory: Option<Box<[CWMITile]>>,
     pub cTileMemory: usize,
     pub m_ppBitIO: Option<NonNull<Option<NonNull<tagBitIOInfo>>>>,
@@ -347,7 +344,6 @@ pub struct CWMImageStrCodec {
     pub cBitIOMemory: usize,
     pub cNumBitIO: usize,
     pub cHeaderSize: usize,
-    pub m_pCodingContext: Option<NonNull<CCodingContext>>,
     pub pCodingContextMemory: Option<Box<[CCodingContext]>>,
     pub cNumCodingContext: usize,
     pub cNumOfQPIndex: usize,
@@ -396,6 +392,8 @@ pub struct CWMImageStrCodec {
     pub cPredInfoMemory: usize,
     pub ppWStream: Option<NonNull<Option<NonNull<WMPStream>>>>,
     pub ppWStreamMemory: Option<Box<[Option<NonNull<WMPStream>>]>>,
+    pub(crate) ppWStreamFileMemory: Option<Vec<Option<Box<WMPStream>>>>,
+    pub(crate) ppWStreamListMemory: Option<Vec<Option<Box<WMPListStream>>>>,
     pub cWStreamMemory: usize,
     pub ppTempFileNameMemory: Option<Vec<PathBuf>>,
     pub cTempFileMemory: usize,
@@ -431,8 +429,9 @@ pub struct PacketInfo {
 type PacketBuffer = Box<[u8]>;
 
 #[repr(C)]
-struct WMPListStream {
-    stream: WMPStream,
+#[derive(Debug, Clone)]
+pub(crate) struct WMPListStream {
+    pub(crate) stream: WMPStream,
     packets: Vec<PacketBuffer>,
 }
 
@@ -562,10 +561,10 @@ pub unsafe fn get_tile_pos(sc: &mut CWMImageStrCodec, mb_x: usize, mb_y: usize) 
     sc.m_bResetContext = sc.m_bResetRGITotals;
     if sc.cTileColumn == sc.WMISCP.cNumOfSliceMinus1V as usize {
         if mb_x + 1 == sc.cmbWidth {
-            sc.m_bResetContext = TRUE;
+            sc.m_bResetContext = 1;
         }
     } else if mb_x + 1 == sc.WMISCP.uiTileX[sc.cTileColumn + 1] as usize {
-        sc.m_bResetContext = TRUE;
+        sc.m_bResetContext = 1;
     }
 }
 
@@ -590,7 +589,7 @@ pub unsafe fn advance_mr_ptr(sc: &mut CWMImageStrCodec) {
     let cp_chroma = (CBLK_CHROMAS[cf as usize] * 16) as usize;
     let iterations = if sc.m_pNextSC.is_none() { 1 } else { 2 };
 
-    debug_assert!(sc.m_bSecondary == FALSE);
+    debug_assert!(sc.m_bSecondary == 0);
     let mut current = Some(sc);
     for _ in 0..iterations {
         let Some(sc) = current else {
@@ -679,16 +678,10 @@ pub enum WsFileMode {
     Append,
 }
 
-/// Original function: `CreateWS_File` at `original/jxrlib/image/sys/strcodec.c:266`.
-pub unsafe fn create_ws_file(
-    ppWS: &mut *mut WMPStream,
-    szFilename: Option<&Path>,
-    szMode: Option<WsFileMode>,
-) -> i32 {
-    *ppWS = std::ptr::null_mut();
-    let (Some(filename), Some(mode)) = (szFilename, szMode) else {
-        return WMP_errFileIO;
-    };
+pub unsafe fn create_ws_file_owned(
+    filename: &Path,
+    mode: WsFileMode,
+) -> Result<Box<WMPStream>, i32> {
     let mut options = std::fs::OpenOptions::new();
     match mode {
         WsFileMode::Read => {
@@ -705,34 +698,19 @@ pub unsafe fn create_ws_file(
         }
     }
     let Ok(file) = options.open(filename) else {
-        return WMP_errFileIO;
+        return Err(WMP_errFileIO);
     };
 
     let mut stream = Box::new(WMPStream::default());
     stream.state.file.file = Some(file);
-    stream.state.file.eos = FALSE;
-    stream.Close = Some(close_ws_file);
+    stream.state.file.eos = 0;
     stream.EOS = Some(eos_ws_file);
     stream.Read = Some(read_ws_file);
     stream.Write = Some(write_ws_file);
     stream.SetPos = Some(set_pos_ws_file);
     stream.GetPos = Some(get_pos_ws_file);
 
-    *ppWS = Box::into_raw(stream);
-
-    WMP_errSuccess
-}
-
-/// Original function: `CloseWS_File` at `original/jxrlib/image/sys/strcodec.c:295`.
-pub unsafe fn close_ws_file(ppWS: &mut *mut WMPStream) -> i32 {
-    let stream = std::mem::take(ppWS);
-    if stream.is_null() {
-        return WMP_errSuccess;
-    }
-    let mut stream = Box::from_raw(stream);
-    stream.state.file.file = None;
-
-    WMP_errSuccess
+    Ok(stream)
 }
 
 /// Original function: `EOSWS_File` at `original/jxrlib/image/sys/strcodec.c:307`.
@@ -746,17 +724,17 @@ pub unsafe fn read_ws_file(pWS: &mut WMPStream, buffer: &mut [u8]) -> i32 {
         return WMP_errFileIO;
     };
     if buffer.is_empty() {
-        pWS.state.file.eos = FALSE;
+        pWS.state.file.eos = 0;
         return WMP_errSuccess;
     }
     match file.read_exact(buffer) {
         Ok(()) => {
-            pWS.state.file.eos = FALSE;
+            pWS.state.file.eos = 0;
             WMP_errSuccess
         }
         Err(err) => {
             if err.kind() == std::io::ErrorKind::UnexpectedEof {
-                pWS.state.file.eos = TRUE;
+                pWS.state.file.eos = 1;
             }
             WMP_errFileIO
         }
@@ -771,7 +749,7 @@ pub unsafe fn write_ws_file(pWS: &mut WMPStream, buffer: &[u8]) -> i32 {
     if !buffer.is_empty() && file.write_all(buffer).is_err() {
         WMP_errFileIO
     } else {
-        pWS.state.file.eos = FALSE;
+        pWS.state.file.eos = 0;
         WMP_errSuccess
     }
 }
@@ -784,7 +762,7 @@ pub unsafe fn set_pos_ws_file(pWS: &mut WMPStream, offPos: usize) -> i32 {
     if file.seek(SeekFrom::Start(offPos as u64)).is_err() {
         WMP_errFileIO
     } else {
-        pWS.state.file.eos = FALSE;
+        pWS.state.file.eos = 0;
         WMP_errSuccess
     }
 }
@@ -803,36 +781,20 @@ pub unsafe fn get_pos_ws_file(pWS: &mut WMPStream, poffPos: &mut usize) -> i32 {
     }
 }
 
-/// Original function: `CreateWS_Memory` at `original/jxrlib/image/sys/strcodec.c:355`.
-pub unsafe fn create_ws_memory(ppWS: &mut *mut WMPStream, buffer: Option<&mut [u8]>) -> i32 {
-    *ppWS = std::ptr::null_mut();
-
+pub unsafe fn create_ws_memory_owned(buffer: Option<&mut [u8]>) -> Box<WMPStream> {
     let mut stream = Box::new(WMPStream::default());
     stream.state.buf.pbBuf = buffer
         .as_ref()
         .and_then(|buffer| NonNull::new(buffer.as_ptr().cast_mut()));
     stream.state.buf.cbBuf = buffer.as_ref().map_or(0, |buffer| buffer.len());
     stream.state.buf.cbCur = 0;
-    stream.Close = Some(close_ws_memory);
     stream.EOS = Some(eos_ws_memory);
     stream.Read = Some(read_ws_memory);
     stream.Write = Some(write_ws_memory);
     stream.SetPos = Some(set_pos_ws_memory);
     stream.GetPos = Some(get_pos_ws_memory);
 
-    *ppWS = Box::into_raw(stream);
-
-    WMP_errSuccess
-}
-
-/// Original function: `CloseWS_Memory` at `original/jxrlib/image/sys/strcodec.c:380`.
-pub unsafe fn close_ws_memory(ppWS: &mut *mut WMPStream) -> i32 {
-    let stream = std::mem::take(ppWS);
-    if stream.is_null() {
-        return WMP_errSuccess;
-    }
-    drop(Box::from_raw(stream));
-    WMP_errSuccess
+    stream
 }
 
 /// Original function: `EOSWS_Memory` at `original/jxrlib/image/sys/strcodec.c:390`.
@@ -912,18 +874,15 @@ pub unsafe fn get_pos_ws_memory(pWS: &mut WMPStream, poffPos: &mut usize) -> i32
     WMP_errSuccess
 }
 
-/// Original function: `CreateWS_List` at `original/jxrlib/image/sys/strcodec.c:455`.
-pub unsafe fn create_ws_list(ppWS: &mut *mut WMPStream) -> i32 {
-    *ppWS = std::ptr::null_mut();
-
+pub(crate) unsafe fn create_ws_list_owned() -> Result<Box<WMPListStream>, i32> {
     let mut packets = Vec::new();
     if packets.try_reserve_exact(1).is_err() {
-        return WMP_errOutOfMemory;
+        return Err(WMP_errOutOfMemory);
     }
 
     let mut packet = Vec::<u8>::new();
     if packet.try_reserve_exact(PACKETLENGTH).is_err() {
-        return WMP_errOutOfMemory;
+        return Err(WMP_errOutOfMemory);
     }
     packet.resize(PACKETLENGTH, 0);
     packets.push(packet.into_boxed_slice());
@@ -937,26 +896,13 @@ pub unsafe fn create_ws_list(ppWS: &mut *mut WMPStream) -> i32 {
     stream_header.state.buf.cbBuf = PACKETLENGTH;
     stream_header.state.buf.cbCur = 0;
     stream_header.state.buf.cbBufCount = 0;
-    stream_header.Close = Some(close_ws_list);
     stream_header.EOS = None;
     stream_header.Read = Some(read_ws_list);
     stream_header.Write = Some(write_ws_list);
     stream_header.SetPos = Some(set_pos_ws_list);
     stream_header.GetPos = Some(get_pos_ws_list);
 
-    *ppWS = Box::into_raw(stream).cast::<WMPStream>();
-    WMP_errSuccess
-}
-
-/// Original function: `CloseWS_List` at `original/jxrlib/image/sys/strcodec.c:485`.
-pub unsafe fn close_ws_list(ppWS: &mut *mut WMPStream) -> i32 {
-    let stream = std::mem::take(ppWS);
-    if stream.is_null() {
-        return WMP_errSuccess;
-    }
-    drop(Box::from_raw(stream.cast::<WMPListStream>()));
-
-    WMP_errSuccess
+    Ok(stream)
 }
 
 /// Original function: `ReadWS_List` at `original/jxrlib/image/sys/strcodec.c:506`.
@@ -1257,12 +1203,11 @@ pub unsafe fn allocate_bit_io_info(sc: &mut CWMImageStrCodec) -> i32 {
             return ICERR_ERROR;
         }
         index_table.resize(index_table_count, 0);
-        let mut index_table = index_table.into_boxed_slice();
+        let index_table = index_table.into_boxed_slice();
 
         sc.m_ppBitIO = Some(bit_io_base);
         sc.cBitIOMemory = c_num_bit_io;
         sc.m_ppBitIOMemory = Some(bit_io_memory);
-        sc.pIndexTable = NonNull::new(index_table.as_mut_ptr());
         sc.cIndexTableMemory = index_table_count;
         sc.pIndexTableMemory = Some(index_table);
     }
@@ -1275,13 +1220,12 @@ pub unsafe fn allocate_bit_io_info(sc: &mut CWMImageStrCodec) -> i32 {
 /// Original function: `setBitIOPointers` at `original/jxrlib/image/sys/strcodec.c:763`.
 pub unsafe fn set_bit_io_pointers(sc: &mut CWMImageStrCodec) -> i32 {
     if sc.cNumBitIO > 0 {
-        let Some(coding_context_base) = sc.m_pCodingContext.map(NonNull::as_ptr) else {
+        let Some(contexts) = sc.pCodingContextMemory.as_deref_mut() else {
             return ICERR_ERROR;
         };
-        let contexts = std::slice::from_raw_parts_mut(
-            coding_context_base,
-            sc.WMISCP.cNumOfSliceMinus1V as usize + 1,
-        );
+        let Some(contexts) = contexts.get_mut(..sc.WMISCP.cNumOfSliceMinus1V as usize + 1) else {
+            return ICERR_ERROR;
+        };
         let bit_io_base = if let Some(bit_io_memory) = sc.m_ppBitIOMemory.as_mut() {
             bit_io_memory.slots.as_mut_ptr()
         } else {
@@ -1334,10 +1278,12 @@ pub unsafe fn set_bit_io_pointers(sc: &mut CWMImageStrCodec) -> i32 {
         let Some(header_io) = sc.pIOHeader else {
             return ICERR_ERROR;
         };
-        let Some(coding_context_base) = sc.m_pCodingContext.map(NonNull::as_ptr) else {
+        let Some(contexts) = sc.pCodingContextMemory.as_deref_mut() else {
             return ICERR_ERROR;
         };
-        let context = &mut *coding_context_base;
+        let Some(context) = contexts.first_mut() else {
+            return ICERR_ERROR;
+        };
         context.m_pIODC = header_io.as_ptr();
         context.m_pIOLP = header_io.as_ptr();
         context.m_pIOAC = header_io.as_ptr();
@@ -1368,82 +1314,12 @@ pub unsafe fn allocate_tile_info(sc: &mut CWMImageStrCodec) -> i32 {
     }
     sc.pTileMemory = Some(tiles);
     let Some(tiles) = sc.pTileMemory.as_mut() else {
-        sc.pTile = None;
         sc.cTileMemory = 0;
         return ICERR_ERROR;
     };
-    sc.pTile = NonNull::new(tiles.as_mut_ptr());
     sc.cTileMemory = tiles.len();
 
     ICERR_OK
-}
-
-/// Original function: `freeTileInfo` at `original/jxrlib/image/sys/strcodec.c:811`.
-pub unsafe fn free_tile_info(sc: &mut CWMImageStrCodec) {
-    let Some(tiles) = sc.pTileMemory.as_mut() else {
-        sc.cTileMemory = 0;
-        sc.pTile = None;
-        return;
-    };
-
-    if (sc.m_param.uQPMode & 1) != 0 {
-        for tile in tiles.iter_mut() {
-            free_quantizer(
-                &mut tile.pQuantizerDC,
-                &mut tile.pQuantizerDCMemory,
-                &mut tile.cQuantizerDCMemory,
-            );
-        }
-    } else {
-        let tile = &mut tiles[0];
-        free_quantizer(
-            &mut tile.pQuantizerDC,
-            &mut tile.pQuantizerDCMemory,
-            &mut tile.cQuantizerDCMemory,
-        );
-    }
-
-    if sc.WMISCP.sbSubband != Subband::DcOnly {
-        if (sc.m_param.uQPMode & 2) != 0 {
-            for tile in tiles.iter_mut() {
-                free_quantizer(
-                    &mut tile.pQuantizerLP,
-                    &mut tile.pQuantizerLPMemory,
-                    &mut tile.cQuantizerLPMemory,
-                );
-            }
-        } else {
-            let tile = &mut tiles[0];
-            free_quantizer(
-                &mut tile.pQuantizerLP,
-                &mut tile.pQuantizerLPMemory,
-                &mut tile.cQuantizerLPMemory,
-            );
-        }
-    }
-
-    if sc.WMISCP.sbSubband != Subband::DcOnly && sc.WMISCP.sbSubband != Subband::NoHighpass {
-        if (sc.m_param.uQPMode & 4) != 0 {
-            for tile in tiles.iter_mut() {
-                free_quantizer(
-                    &mut tile.pQuantizerHP,
-                    &mut tile.pQuantizerHPMemory,
-                    &mut tile.cQuantizerHPMemory,
-                );
-            }
-        } else {
-            let tile = &mut tiles[0];
-            free_quantizer(
-                &mut tile.pQuantizerHP,
-                &mut tile.pQuantizerHPMemory,
-                &mut tile.cQuantizerHPMemory,
-            );
-        }
-    }
-
-    sc.pTileMemory = None;
-    sc.cTileMemory = 0;
-    sc.pTile = None;
 }
 
 /// Original function: `allocateQuantizer` at `original/jxrlib/image/sys/strcodec.c:839`.
@@ -1496,19 +1372,6 @@ pub unsafe fn allocate_quantizer(
     ICERR_OK
 }
 
-/// Original function: `freeQuantizer` at `original/jxrlib/image/sys/strcodec.c:855`.
-pub unsafe fn free_quantizer(
-    quantizer_slots: &mut [Option<NonNull<tagCWMIQuantizer>>],
-    quantizer_owner: &mut Option<Box<[tagCWMIQuantizer]>>,
-    quantizer_memory: &mut usize,
-) {
-    if quantizer_owner.is_some() {
-        *quantizer_owner = None;
-    }
-    *quantizer_memory = 0;
-    quantizer_slots.fill(None);
-}
-
 /// Original function: `formatQuantizer` at `original/jxrlib/image/sys/strcodec.c:861`.
 pub unsafe fn format_quantizer(
     pQuantizer: *mut Option<NonNull<tagCWMIQuantizer>>,
@@ -1537,7 +1400,7 @@ pub unsafe fn format_quantizer(
         }
         remap_qp(
             &mut *current.add(iPos),
-            if i_ch > 0 && bShiftedUV == TRUE {
+            if i_ch > 0 && bShiftedUV == 1 {
                 SHIFTZERO - 1
             } else {
                 SHIFTZERO
@@ -1550,16 +1413,11 @@ pub unsafe fn format_quantizer(
 /// Original function: `setUniformQuantizer` at `original/jxrlib/image/sys/strcodec.c:876`.
 pub unsafe fn set_uniform_quantizer(sc: &mut CWMImageStrCodec, sb: usize) {
     let tile_count = sc.WMISCP.cNumOfSliceMinus1V as usize + 1;
-    let tiles = if let Some(tiles) = sc.pTileMemory.as_deref_mut() {
-        let Some(tiles) = tiles.get_mut(..tile_count) else {
-            return;
-        };
-        tiles
-    } else {
-        let Some(tile_base) = sc.pTile else {
-            return;
-        };
-        std::slice::from_raw_parts_mut(tile_base.as_ptr(), tile_count)
+    let Some(tiles) = sc.pTileMemory.as_deref_mut() else {
+        return;
+    };
+    let Some(tiles) = tiles.get_mut(..tile_count) else {
+        return;
     };
     let Some((first_tile, remaining_tiles)) = tiles.split_first_mut() else {
         return;
@@ -1580,16 +1438,11 @@ pub unsafe fn set_uniform_quantizer(sc: &mut CWMImageStrCodec, sb: usize) {
 
 /// Original function: `useDCQuantizer` at `original/jxrlib/image/sys/strcodec.c:890`.
 pub unsafe fn use_dc_quantizer(sc: &mut CWMImageStrCodec, i_tile: usize) {
-    let tile = if let Some(tiles) = sc.pTileMemory.as_deref_mut() {
-        let Some(tile) = tiles.get_mut(i_tile) else {
-            return;
-        };
-        tile
-    } else {
-        let Some(tile_base) = sc.pTile else {
-            return;
-        };
-        &mut *tile_base.as_ptr().add(i_tile)
+    let Some(tiles) = sc.pTileMemory.as_deref_mut() else {
+        return;
+    };
+    let Some(tile) = tiles.get_mut(i_tile) else {
+        return;
     };
     for (&dc_quantizer, &lp_quantizer) in tile.pQuantizerDC[..sc.m_param.cNumChannels]
         .iter()
@@ -1604,16 +1457,11 @@ pub unsafe fn use_dc_quantizer(sc: &mut CWMImageStrCodec, i_tile: usize) {
 
 /// Original function: `useLPQuantizer` at `original/jxrlib/image/sys/strcodec.c:898`.
 pub unsafe fn use_lp_quantizer(sc: &mut CWMImageStrCodec, c_qp: usize, i_tile: usize) {
-    let tile = if let Some(tiles) = sc.pTileMemory.as_deref_mut() {
-        let Some(tile) = tiles.get_mut(i_tile) else {
-            return;
-        };
-        tile
-    } else {
-        let Some(tile_base) = sc.pTile else {
-            return;
-        };
-        &mut *tile_base.as_ptr().add(i_tile)
+    let Some(tiles) = sc.pTileMemory.as_deref_mut() else {
+        return;
+    };
+    let Some(tile) = tiles.get_mut(i_tile) else {
+        return;
     };
     for (&lp_quantizer, &hp_quantizer) in tile.pQuantizerLP[..sc.m_param.cNumChannels]
         .iter()
@@ -1758,22 +1606,17 @@ pub unsafe fn fill_to_byte(pIO: *mut tagBitIOInfo) {
 }
 
 /// Original function: `getBit16_S` at `original/jxrlib/image/sys/strcodec.c:1021`.
-pub unsafe fn get_bit16_s(pSC: *mut CWMImageStrCodec, pIO: *mut tagBitIOInfo, cBits: u32) -> u32 {
+pub unsafe fn get_bit16_s(pIO: *mut tagBitIOInfo, cBits: u32) -> u32 {
     let rc = get_bit16(&mut *pIO, cBits);
-    read_is(pSC, pIO);
+    read_is(pIO);
 
     rc
 }
 
 /// Original function: `putBit16_S` at `original/jxrlib/image/sys/strcodec.c:1029`.
-pub unsafe fn put_bit16_s(
-    pSC: *mut CWMImageStrCodec,
-    pIO: *mut tagBitIOInfo,
-    uiBits: u32,
-    cBits: u32,
-) -> u32 {
+pub unsafe fn put_bit16_s(pIO: *mut tagBitIOInfo, uiBits: u32, cBits: u32) -> u32 {
     put_bit16(pIO, uiBits, cBits);
-    write_is(pSC, pIO);
+    write_is(pIO);
 
     0
 }
@@ -1804,11 +1647,7 @@ pub unsafe fn get_pos_read(pIO: *mut tagBitIOInfo) -> u32 {
 }
 
 /// Original function: `attachISRead` at `original/jxrlib/image/sys/strcodec.c:1065`.
-pub unsafe fn attach_is_read(
-    pIO: *mut tagBitIOInfo,
-    pWS: *mut WMPStream,
-    _pSC: *mut CWMImageStrCodec,
-) -> i32 {
+pub unsafe fn attach_is_read(pIO: *mut tagBitIOInfo, pWS: *mut WMPStream) -> i32 {
     let io = &mut *pIO;
     let Some(stream) = NonNull::new(pWS) else {
         return WMP_errFileIO;
@@ -1857,7 +1696,7 @@ pub unsafe fn attach_is_read(
 }
 
 /// Original function: `readIS` at `original/jxrlib/image/sys/strcodec.c:1090`.
-pub unsafe fn read_is(_pSC: *mut CWMImageStrCodec, pIO: *mut tagBitIOInfo) -> i32 {
+pub unsafe fn read_is(pIO: *mut tagBitIOInfo) -> i32 {
     let io = &mut *pIO;
 
     if ((io.pbStart.addr() ^ io.pbCurrent.addr()) & PACKETLENGTH) != 0 {
@@ -1909,12 +1748,12 @@ pub unsafe fn read_is(_pSC: *mut CWMImageStrCodec, pIO: *mut tagBitIOInfo) -> i3
 }
 
 /// Original function: `detachISRead` at `original/jxrlib/image/sys/strcodec.c:1119`.
-pub unsafe fn detach_is_read(pSC: *mut CWMImageStrCodec, pIO: *mut tagBitIOInfo) -> i32 {
+pub unsafe fn detach_is_read(pIO: *mut tagBitIOInfo) -> i32 {
     let pWS = (*pIO).pWS;
 
     flush_to_byte(&mut *pIO);
     debug_assert_eq!(0, (*pIO).cBitsUsed % 8);
-    let read_err = read_is(pSC, pIO);
+    let read_err = read_is(pIO);
     if read_err != WMP_errSuccess {
         return read_err;
     }
@@ -1965,7 +1804,7 @@ pub unsafe fn attach_is_write(pIO: *mut tagBitIOInfo, pWS: *mut WMPStream) -> i3
 }
 
 /// Original function: `writeIS` at `original/jxrlib/image/sys/strcodec.c:1158`.
-pub unsafe fn write_is(_pSC: *mut CWMImageStrCodec, pIO: *mut tagBitIOInfo) -> i32 {
+pub unsafe fn write_is(pIO: *mut tagBitIOInfo) -> i32 {
     let io = &mut *pIO;
 
     if ((io.pbStart.addr() ^ io.pbCurrent.addr()) & PACKETLENGTH) != 0 {
@@ -1992,10 +1831,10 @@ pub unsafe fn write_is(_pSC: *mut CWMImageStrCodec, pIO: *mut tagBitIOInfo) -> i
 }
 
 /// Original function: `detachISWrite` at `original/jxrlib/image/sys/strcodec.c:1180`.
-pub unsafe fn detach_is_write(pSC: *mut CWMImageStrCodec, pIO: *mut tagBitIOInfo) -> i32 {
+pub unsafe fn detach_is_write(pIO: *mut tagBitIOInfo) -> i32 {
     debug_assert_eq!(0, (*pIO).cBitsUsed % 8);
 
-    let mut err = write_is(pSC, pIO);
+    let mut err = write_is(pIO);
     if err != WMP_errSuccess {
         return err;
     }
@@ -2055,30 +1894,27 @@ pub unsafe fn output_indiv_perf_timer(
 }
 
 /// Original function: `OutputPerfTimerReport` at `original/jxrlib/image/sys/strcodec.c:1233`.
-pub unsafe fn output_perf_timer_report(pState: *mut CWMImageStrCodec) {
-    debug_assert!((*pState).m_fMeasurePerf != 0);
+pub unsafe fn output_perf_timer_report(state: &mut CWMImageStrCodec) {
+    debug_assert!(state.m_fMeasurePerf != 0);
 
     println!("***************************************************************************");
     println!("* Perf Report");
     println!("***************************************************************************\n");
 
-    let fltMegaPixels =
-        ((*pState).WMII.cWidth as f32 * (*pState).WMII.cHeight as f32) / 1_000_000.0_f32;
+    let fltMegaPixels = (state.WMII.cWidth as f32 * state.WMII.cHeight as f32) / 1_000_000.0_f32;
     println!(
         "Image Width = {}, Height = {}, total MegaPixels = {:.1} MP",
-        (*pState).WMII.cWidth,
-        (*pState).WMII.cHeight,
-        fltMegaPixels as f64,
+        state.WMII.cWidth, state.WMII.cHeight, fltMegaPixels as f64,
     );
 
     output_indiv_perf_timer(
-        (*pState).m_ptEncDecPerf.as_mut(),
+        state.m_ptEncDecPerf.as_mut(),
         "m_ptEncDecPerf",
         "excl I/O",
         fltMegaPixels,
     );
     output_indiv_perf_timer(
-        (*pState).m_ptEndToEndPerf.as_mut(),
+        state.m_ptEndToEndPerf.as_mut(),
         "m_ptEndToEndPerf",
         "incl I/O",
         fltMegaPixels,
@@ -2089,8 +1925,7 @@ pub unsafe fn output_perf_timer_report(pState: *mut CWMImageStrCodec) {
 mod tests {
     use super::*;
     use crate::{
-        WMP_errBufferOverflow, WMP_errFileIO, WMP_errOutOfMemory, WMP_errSuccess, FALSE, ICERR_OK,
-        TRUE,
+        WMP_errBufferOverflow, WMP_errFileIO, WMP_errOutOfMemory, WMP_errSuccess, ICERR_OK,
     };
 
     #[test]
@@ -2132,12 +1967,12 @@ mod tests {
             );
             assert!(!stream.is_null());
             assert_eq!((*stream).state.buf.cbBuf, backing.len());
-            assert_eq!(eos_ws_memory(&*stream), FALSE);
+            assert_eq!(eos_ws_memory(&*stream), 0);
 
             assert_eq!(read_ws_memory(&mut *stream, &mut out[..6]), WMP_errSuccess);
             assert_eq!(&out[..4], &backing);
             assert_eq!((*stream).state.buf.cbCur, backing.len());
-            assert_eq!(eos_ws_memory(&*stream), TRUE);
+            assert_eq!(eos_ws_memory(&*stream), 1);
 
             let mut pos = 0;
             assert_eq!(get_pos_ws_memory(&mut *stream, &mut pos), WMP_errSuccess);
@@ -2564,7 +2399,7 @@ mod tests {
                 WMP_errSuccess
             );
             bit_io.pWS = NonNull::new(stream);
-            assert_eq!(write_is(std::ptr::null_mut(), &mut bit_io), WMP_errSuccess);
+            assert_eq!(write_is(&mut bit_io), WMP_errSuccess);
             assert_eq!(&output[..], &packet[..PACKETLENGTH]);
             assert_eq!(bit_io.pbStart, packet.as_mut_ptr().add(PACKETLENGTH));
             assert_eq!((*stream).state.buf.cbCur, PACKETLENGTH);
@@ -2590,10 +2425,7 @@ mod tests {
                 WMP_errSuccess
             );
             no_write_io.pWS = NonNull::new(no_write_stream);
-            assert_eq!(
-                write_is(std::ptr::null_mut(), &mut no_write_io),
-                WMP_errSuccess
-            );
+            assert_eq!(write_is(&mut no_write_io), WMP_errSuccess);
             assert_eq!((*no_write_stream).state.buf.cbCur, 0);
             assert_eq!(no_write_io.pbStart, packet.as_mut_ptr());
             assert_eq!(close_ws_memory(&mut no_write_stream), WMP_errSuccess);
@@ -2622,10 +2454,7 @@ mod tests {
                 WMP_errSuccess
             );
             bit_io.pWS = NonNull::new(stream);
-            assert_eq!(
-                detach_is_write(std::ptr::null_mut(), &mut bit_io),
-                WMP_errSuccess
-            );
+            assert_eq!(detach_is_write(&mut bit_io), WMP_errSuccess);
             assert_eq!(&output[..11], &packet[..11]);
             assert_eq!((*stream).state.buf.cbCur, 11);
             assert!(bit_io.pWS.is_none());
@@ -2664,10 +2493,7 @@ mod tests {
                 create_ws_memory(&mut stream, Some(&mut input)),
                 WMP_errSuccess
             );
-            assert_eq!(
-                attach_is_read(pio, stream, std::ptr::null_mut()),
-                WMP_errSuccess
-            );
+            assert_eq!(attach_is_read(pio, stream), WMP_errSuccess);
             assert_eq!((*pio).pbStart, base);
             assert_eq!((*pio).pbCurrent, base);
             assert_eq!((*pio).offRef, PACKETLENGTH * 2);
@@ -2684,7 +2510,7 @@ mod tests {
             (*pio).pbCurrent = (*pio).pbStart.add(PACKETLENGTH);
             let expected_start =
                 (((*pio).pbStart.add(PACKETLENGTH) as isize) & ((*pio).iMask as isize)) as *mut u8;
-            assert_eq!(read_is(std::ptr::null_mut(), pio), WMP_errSuccess);
+            assert_eq!(read_is(pio), WMP_errSuccess);
             assert_eq!((*pio).offRef, PACKETLENGTH * 3);
             assert_eq!(
                 (*pio).uiShadow,
@@ -2732,11 +2558,8 @@ mod tests {
                 create_ws_memory(&mut stream, Some(&mut input)),
                 WMP_errSuccess
             );
-            assert_eq!(
-                attach_is_read(pio, stream, std::ptr::null_mut()),
-                WMP_errSuccess
-            );
-            assert_eq!(detach_is_read(std::ptr::null_mut(), pio), WMP_errSuccess);
+            assert_eq!(attach_is_read(pio, stream), WMP_errSuccess);
+            assert_eq!(detach_is_read(pio), WMP_errSuccess);
             assert!((*pio).pWS.is_none());
             assert_eq!(get_pos_ws_memory(&mut *stream, &mut pos), WMP_errSuccess);
             let cb_remain = ((*pio).pbStart as usize + PACKETLENGTH * 2)
@@ -2774,13 +2597,10 @@ mod tests {
 
         unsafe {
             read_io.uiAccumulator = load4_be(std::slice::from_raw_parts(read_io.pbStart, 4));
-            assert_eq!(get_bit16_s(std::ptr::null_mut(), &mut read_io, 4), 0b1101);
+            assert_eq!(get_bit16_s(&mut read_io, 4), 0b1101);
             assert_eq!(read_io.cBitsUsed, 4);
 
-            assert_eq!(
-                put_bit16_s(std::ptr::null_mut(), &mut write_io, 0b1010, 4),
-                0
-            );
+            assert_eq!(put_bit16_s(&mut write_io, 0b1010, 4), 0);
             let bytes = std::slice::from_raw_parts(write_backing.as_ptr().cast::<u8>(), 4);
             assert_eq!(&bytes[..2], &[0xa0, 0]);
             assert_eq!(write_io.cBitsUsed, 4);
@@ -2908,7 +2728,7 @@ mod tests {
             assert_eq!(read_ws_file(&mut *stream, &mut output), WMP_errSuccess);
             assert_eq!(output, input);
             assert_eq!(read_ws_file(&mut *stream, &mut output), WMP_errFileIO);
-            assert_ne!(eos_ws_file(&*stream), FALSE);
+            assert_ne!(eos_ws_file(&*stream), 0);
             assert_eq!(close_ws_file(&mut stream), WMP_errSuccess);
             assert!(stream.is_null());
         }

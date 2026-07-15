@@ -153,7 +153,9 @@ pub unsafe fn adapt_dec_fixed(p_ah: &mut CAdaptiveHuffman) -> i32 {
 }
 
 /// Original function: `DecodeCBP` at `original/jxrlib/image/decode/segdec.c:181`.
-pub unsafe fn decode_cbp(p_sc: *mut CWMImageStrCodec, p_context: *mut CCodingContext) {
+pub unsafe fn decode_cbp(p_sc: &mut CWMImageStrCodec, p_context: &mut CCodingContext) {
+    let p_sc = p_sc as *mut CWMImageStrCodec;
+    let p_context = p_context as *mut CCodingContext;
     let p_io = (*p_context).m_pIOAC;
     let cf = (*p_sc).m_param.cfColorFormat;
     let i_channel = if cf == ColorFormat::NComponent || cf == ColorFormat::Cmyk {
@@ -174,7 +176,7 @@ pub unsafe fn decode_cbp(p_sc: *mut CWMImageStrCodec, p_context: *mut CCodingCon
     };
     let p_ahex1 = p_ahex1.as_ptr();
 
-    read_is(p_sc, p_io);
+    read_is(p_io);
 
     let mut i = 0;
     while i < i_channel {
@@ -697,8 +699,10 @@ pub unsafe fn decode_coeffs(
     p_io_fl: *mut tagBitIOInfo,
 ) -> i32 {
     let p_tile = (*p_sc)
-        .pTile
-        .map_or(std::ptr::null_mut(), NonNull::as_ptr)
+        .pTileMemory
+        .as_deref()
+        .unwrap()
+        .as_ptr()
         .add((*p_sc).cTileColumn);
     let cf = (*p_sc).m_param.cfColorFormat;
     let i_channels = (*p_sc).m_param.cNumChannels as i32;
@@ -738,14 +742,14 @@ pub unsafe fn decode_coeffs(
         let mut i_index = 0;
 
         if (*p_sc).WMISCP.sbSubband != Subband::NoFlexbits {
-            read_is(p_sc, p_io_fl);
+            read_is(p_io_fl);
         }
 
         let mut i_block = 0;
         while i_block < i_n_blocks {
-            read_is(p_sc, p_io);
+            read_is(p_io);
             if p_io != p_io_fl {
-                read_is(p_sc, p_io_fl);
+                read_is(p_io_fl);
             }
 
             let i_qp = if (*p_sc).m_param.bTranscode != 0 {
@@ -915,23 +919,15 @@ pub unsafe fn decode_macroblock_lowpass(
     let p_mb_info = std::ptr::addr_of_mut!((*p_sc).MBInfo);
     let mut a_dc: [Option<NonNull<i32>>; MAX_CHANNELS] = [None; MAX_CHANNELS];
 
-    read_is(p_sc, p_io);
-    if (*p_sc).WMISCP.bfBitstreamFormat != BitstreamFormat::Spatial
-        && (*(*p_sc)
-            .pTile
-            .map_or(std::ptr::null_mut(), NonNull::as_ptr)
-            .add((*p_sc).cTileColumn))
-        .cBitsLP
-            > 0
-    {
-        (*p_mb_info).iQIndexLP = decode_qp_index(
-            p_io,
-            (*(*p_sc)
-                .pTile
-                .map_or(std::ptr::null_mut(), NonNull::as_ptr)
-                .add((*p_sc).cTileColumn))
-            .cBitsLP,
-        );
+    read_is(p_io);
+    let p_tile = (*p_sc)
+        .pTileMemory
+        .as_deref()
+        .unwrap()
+        .as_ptr()
+        .add((*p_sc).cTileColumn);
+    if (*p_sc).WMISCP.bfBitstreamFormat != BitstreamFormat::Spatial && (*p_tile).cBitsLP > 0 {
+        (*p_mb_info).iQIndexLP = decode_qp_index(p_io, (*p_tile).cBitsLP);
     }
 
     let mut k = 0;
@@ -1192,8 +1188,10 @@ pub unsafe fn decode_macroblock_dc(
     _i_mby: i32,
 ) -> i32 {
     let p_tile = (*p_sc)
-        .pTile
-        .map_or(std::ptr::null_mut(), NonNull::as_ptr)
+        .pTileMemory
+        .as_deref()
+        .unwrap()
+        .as_ptr()
         .add((*p_sc).cTileColumn);
     let p_mb_info = std::ptr::addr_of_mut!((*p_sc).MBInfo);
     let cf = (*p_sc).m_param.cfColorFormat;
@@ -1209,7 +1207,7 @@ pub unsafe fn decode_macroblock_dc(
         i += 1;
     }
 
-    read_is(p_sc, p_io);
+    read_is(p_io);
 
     (*p_mb_info).iQIndexLP = 0;
     (*p_mb_info).iQIndexHP = 0;
@@ -1367,8 +1365,10 @@ pub unsafe fn decode_macroblock_highpass(
     }
 
     let p_tile = (*p_sc)
-        .pTile
-        .map_or(std::ptr::null_mut(), NonNull::as_ptr)
+        .pTileMemory
+        .as_deref()
+        .unwrap()
+        .as_ptr()
         .add((*p_sc).cTileColumn);
     if (*p_sc).WMISCP.bfBitstreamFormat != BitstreamFormat::Spatial && (*p_tile).cBitsHP > 0 {
         (*p_sc).MBInfo.iQIndexHP = decode_qp_index((*p_context).m_pIOAC, (*p_tile).cBitsHP);
@@ -1379,7 +1379,7 @@ pub unsafe fn decode_macroblock_highpass(
         (*p_sc).MBInfo.iQIndexHP = (*p_sc).MBInfo.iQIndexLP;
     }
 
-    decode_cbp(p_sc, p_context);
+    decode_cbp(&mut *p_sc, &mut *p_context);
     pred_cbp_dec(&mut *p_sc, &mut *p_context);
 
     if decode_coeffs(

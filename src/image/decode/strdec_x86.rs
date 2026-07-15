@@ -161,4 +161,4 @@ pub unsafe fn str_idct4x4_stage1_opt5(p0: *mut i32, p1: *mut i32) {
 }
 
 /// Original function: `StrDecOpt` at `original/jxrlib/image/decode/strdec_x86.c:1581`.
-pub unsafe fn str_dec_opt(_pSC: *mut CWMImageStrCodec) {}
+pub unsafe fn str_dec_opt(_sc: &mut CWMImageStrCodec) {}

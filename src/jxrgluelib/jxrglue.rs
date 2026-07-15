@@ -2,21 +2,23 @@
 // Keep one Rust item per original C item; replace stubs bottom-up.
 
 use crate::common::include::guiddef::{is_equal_guid, GUID};
-use crate::image::sys::strcodec::{create_ws_file, create_ws_memory, CWMImageStrCodec, WsFileMode};
+use crate::image::sys::strcodec::{create_ws_file_owned, CWMImageStrCodec, WsFileMode};
 use crate::image::sys::windowsmediaphoto::{
     tagCWMImageInfo, tagCWMTranscodingParam, BitstreamFormat, Orientation, Subband, WMPStream,
 };
-use crate::jxrgluelib::jxrglue_jxr::{pk_image_decode_create_wmp, pk_image_encode_create_wmp};
+use crate::jxrgluelib::jxrglue_jxr::{
+    pk_image_decode_create_wmp_owned, pk_image_encode_create_wmp_owned,
+};
 use crate::jxrgluelib::jxrglue_pfc::{
     pk_format_converter_convert, pk_format_converter_copy, pk_format_converter_get_pixel_format,
     pk_format_converter_get_resolution, pk_format_converter_get_size,
     pk_format_converter_get_source_pixel_format, pk_format_converter_initialize,
-    pk_format_converter_initialize_convert, pk_format_converter_release,
+    pk_format_converter_initialize_convert,
 };
 use crate::jxrgluelib::jxrmeta::{tagWmpDEMisc, DESCRIPTIVEMETADATA};
 use crate::{
     WMP_errAbstractMethod, WMP_errInvalidParameter, WMP_errNotYetImplemented, WMP_errOutOfMemory,
-    WMP_errSuccess, WMP_errUnsupportedFormat, FALSE, TRUE,
+    WMP_errSuccess, WMP_errUnsupportedFormat,
 };
 use std::ffi::OsStr;
 use std::ops::{BitAnd, BitOr};
@@ -117,18 +119,6 @@ pub enum PixelFormatInterpretation {
     NChannel = 100,
     Rgbe = 101,
 }
-pub type PKCreateStreamFn = unsafe fn(&mut *mut tagPKStream) -> i32;
-pub type PKCreateStreamFromFilenameFn =
-    unsafe fn(&mut *mut WMPStream, Option<&Path>, Option<WsFileMode>) -> i32;
-pub type PKCreateStreamFromMemoryFn = unsafe fn(&mut *mut WMPStream, Option<&mut [u8]>) -> i32;
-pub type PKFactoryReleaseFn = unsafe fn(&mut *mut tagPKFactory) -> i32;
-pub type PKStreamInitializeFromFilenameFn = unsafe fn(*const u8, u64) -> i32;
-pub type PKStreamReleaseFn = unsafe fn() -> i32;
-pub type PKCodecFactoryCreateCodecFn = unsafe fn(*const PkIid, &mut Option<PKCodec>) -> i32;
-pub type PKCodecFactoryCreateDecoderFromFileFn =
-    unsafe fn(Option<&Path>, &mut *mut tagPKImageDecode) -> i32;
-pub type PKCodecFactoryCreateFormatConverterFn = unsafe fn(&mut *mut tagPKFormatConverter) -> i32;
-pub type PKCodecFactoryReleaseFn = unsafe fn(&mut *mut tagPKCodecFactory) -> i32;
 pub type PKFormatConverterInitializeFn = unsafe fn(
     *mut tagPKFormatConverter,
     *mut tagPKImageDecode,
@@ -147,10 +137,9 @@ pub type PKFormatConverterCopyFn =
     unsafe fn(*mut tagPKFormatConverter, Option<&tagPKRect>, &mut [u8], u32) -> i32;
 pub type PKPixelConverterFn =
     unsafe fn(*mut tagPKFormatConverter, *const tagPKRect, *mut u8, u32) -> i32;
-pub type PKFormatConverterReleaseFn = unsafe fn(&mut *mut tagPKFormatConverter) -> i32;
 pub type PKImageDecodeGetPixelFormatFn =
     unsafe fn(*mut tagPKImageDecode, Option<&mut PKPixelFormatGUID>) -> i32;
-pub type PKImageDecodeInitializeFn = unsafe fn(*mut tagPKImageDecode, *mut WMPStream) -> i32;
+pub type PKImageDecodeInitializeFn = unsafe fn(*mut tagPKImageDecode, &mut WMPStream) -> i32;
 pub type PKImageDecodeGetSizeFn =
     unsafe fn(*mut tagPKImageDecode, Option<&mut i32>, Option<&mut i32>) -> i32;
 pub type PKImageDecodeGetResolutionFn =
@@ -160,33 +149,31 @@ pub type PKImageDecodeGetColorContextFn =
 pub type PKImageDecodeGetDescriptiveMetadataFn =
     unsafe fn(*mut tagPKImageDecode, Option<&mut DESCRIPTIVEMETADATA>) -> i32;
 pub type PKImageDecodeGetRawStreamFn =
-    unsafe fn(*mut tagPKImageDecode, Option<&mut *mut WMPStream>) -> i32;
+    unsafe fn(*mut tagPKImageDecode) -> Result<NonNull<WMPStream>, i32>;
 pub type PKImageDecodeCopyFn =
     unsafe fn(*mut tagPKImageDecode, Option<&tagPKRect>, &mut [u8], u32) -> i32;
 pub type PKImageDecodeGetFrameCountFn = unsafe fn(*mut tagPKImageDecode, Option<&mut u32>) -> i32;
 pub type PKImageDecodeSelectFrameFn = unsafe fn(*mut tagPKImageDecode, u32) -> i32;
-pub type PKImageDecodeReleaseFn = unsafe fn(&mut *mut tagPKImageDecode) -> i32;
 pub type PKImageEncodeInitializeFn =
-    unsafe fn(*mut tagPKImageEncode, *mut WMPStream, Option<&tagWmpStrCodecParam>, usize) -> i32;
-pub type PKImageEncodeTerminateFn = unsafe fn(*mut tagPKImageEncode) -> i32;
-pub type PKImageEncodeSetPixelFormatFn = unsafe fn(*mut tagPKImageEncode, PKPixelFormatGUID) -> i32;
-pub type PKImageEncodeSetSizeFn = unsafe fn(*mut tagPKImageEncode, i32, i32) -> i32;
-pub type PKImageEncodeSetResolutionFn = unsafe fn(*mut tagPKImageEncode, f32, f32) -> i32;
-pub type PKImageEncodeSetColorContextFn = unsafe fn(*mut tagPKImageEncode, Option<&[u8]>) -> i32;
+    unsafe fn(&mut tagPKImageEncode, &mut WMPStream, Option<&tagWmpStrCodecParam>, usize) -> i32;
+pub type PKImageEncodeTerminateFn = unsafe fn(&mut tagPKImageEncode) -> i32;
+pub type PKImageEncodeSetPixelFormatFn = unsafe fn(&mut tagPKImageEncode, PKPixelFormatGUID) -> i32;
+pub type PKImageEncodeSetSizeFn = unsafe fn(&mut tagPKImageEncode, i32, i32) -> i32;
+pub type PKImageEncodeSetResolutionFn = unsafe fn(&mut tagPKImageEncode, f32, f32) -> i32;
+pub type PKImageEncodeSetColorContextFn = unsafe fn(&mut tagPKImageEncode, Option<&[u8]>) -> i32;
 pub type PKImageEncodeSetDescriptiveMetadataFn =
-    unsafe fn(*mut tagPKImageEncode, Option<&DESCRIPTIVEMETADATA>) -> i32;
-pub type PKImageEncodeWritePixelsFn = unsafe fn(*mut tagPKImageEncode, u32, &[u8], u32) -> i32;
+    unsafe fn(&mut tagPKImageEncode, Option<&DESCRIPTIVEMETADATA>) -> i32;
+pub type PKImageEncodeWritePixelsFn = unsafe fn(&mut tagPKImageEncode, u32, &[u8], u32) -> i32;
 pub type PKImageEncodeWriteSourceFn =
-    unsafe fn(*mut tagPKImageEncode, *mut tagPKFormatConverter, *mut tagPKRect) -> i32;
+    unsafe fn(&mut tagPKImageEncode, *mut tagPKFormatConverter, *mut tagPKRect) -> i32;
 pub type PKImageEncodeWritePixelsBandedBeginFn =
-    unsafe fn(*mut tagPKImageEncode, *mut WMPStream) -> i32;
+    unsafe fn(&mut tagPKImageEncode, Option<&mut WMPStream>) -> i32;
 pub type PKImageEncodeWritePixelsBandedFn =
-    unsafe fn(*mut tagPKImageEncode, u32, *mut u8, u32, i32) -> i32;
-pub type PKImageEncodeWritePixelsBandedEndFn = unsafe fn(*mut tagPKImageEncode) -> i32;
+    unsafe fn(&mut tagPKImageEncode, u32, *mut u8, u32, i32) -> i32;
+pub type PKImageEncodeWritePixelsBandedEndFn = unsafe fn(&mut tagPKImageEncode) -> i32;
 pub type PKImageEncodeTranscodeFn =
-    unsafe fn(*mut tagPKImageEncode, *mut tagPKImageDecode, *mut tagCWMTranscodingParam) -> i32;
-pub type PKImageEncodeCreateNewFrameFn = unsafe fn(*mut tagPKImageEncode) -> i32;
-pub type PKImageEncodeReleaseFn = unsafe fn(&mut *mut tagPKImageEncode) -> i32;
+    unsafe fn(&mut tagPKImageEncode, *mut tagPKImageDecode, *mut tagCWMTranscodingParam) -> i32;
+pub type PKImageEncodeCreateNewFrameFn = unsafe fn(&mut tagPKImageEncode) -> i32;
 
 pub const LOOKUP_FORWARD: u8 = 0;
 pub const LOOKUP_BACKWARD_TIF: u8 = 1;
@@ -337,34 +324,6 @@ pub struct tagPKPixelInfo {
     pub uSampleFormat: u32,
 }
 
-/// Original struct: `tagPKStream` at `original/jxrlib/jxrgluelib/JXRGlue.h:319`.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default)]
-pub struct tagPKStream {
-    pub InitializeFromFilename: Option<PKStreamInitializeFromFilenameFn>,
-    pub Release: Option<PKStreamReleaseFn>,
-}
-
-/// Original struct: `tagPKFactory` at `original/jxrlib/jxrgluelib/JXRGlue.h:330`.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default)]
-pub struct tagPKFactory {
-    pub CreateStream: Option<PKCreateStreamFn>,
-    pub CreateStreamFromFilename: Option<PKCreateStreamFromFilenameFn>,
-    pub CreateStreamFromMemory: Option<PKCreateStreamFromMemoryFn>,
-    pub Release: Option<PKFactoryReleaseFn>,
-}
-
-/// Original struct: `tagPKCodecFactory` at `original/jxrlib/jxrgluelib/JXRGlue.h:351`.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default)]
-pub struct tagPKCodecFactory {
-    pub CreateCodec: Option<PKCodecFactoryCreateCodecFn>,
-    pub CreateDecoderFromFile: Option<PKCodecFactoryCreateDecoderFromFileFn>,
-    pub CreateFormatConverter: Option<PKCodecFactoryCreateFormatConverterFn>,
-    pub Release: Option<PKCodecFactoryReleaseFn>,
-}
-
 /// Original struct: `tagPKImageEncode` at `original/jxrlib/jxrgluelib/JXRGlue.h:380`.
 #[repr(C)]
 #[derive(Debug, Default)]
@@ -383,7 +342,6 @@ pub struct tagPKImageEncode {
     pub WritePixelsBandedEnd: Option<PKImageEncodeWritePixelsBandedEndFn>,
     pub Transcode: Option<PKImageEncodeTranscodeFn>,
     pub CreateNewFrame: Option<PKImageEncodeCreateNewFrameFn>,
-    pub Release: Option<PKImageEncodeReleaseFn>,
     pub pStream: Option<NonNull<WMPStream>>,
     pub offStart: usize,
     pub guidPixFormat: PKPixelFormatGUID,
@@ -448,9 +406,8 @@ pub struct tagPKImageDecode {
     pub Copy: Option<PKImageDecodeCopyFn>,
     pub GetFrameCount: Option<PKImageDecodeGetFrameCountFn>,
     pub SelectFrame: Option<PKImageDecodeSelectFrameFn>,
-    pub Release: Option<PKImageDecodeReleaseFn>,
     pub pStream: Option<NonNull<WMPStream>>,
-    pub fStreamOwner: bool,
+    pub pStreamMemory: Option<Box<WMPStream>>,
     pub offStart: usize,
     pub guidPixFormat: PKPixelFormatGUID,
     pub uWidth: u32,
@@ -505,7 +462,6 @@ pub struct tagPKFormatConverter {
     pub GetResolution: Option<PKFormatConverterGetResolutionFn>,
     pub Copy: Option<PKFormatConverterCopyFn>,
     pub Convert: Option<PKPixelConverterFn>,
-    pub Release: Option<PKFormatConverterReleaseFn>,
     pub pDecoder: Option<NonNull<tagPKImageDecode>>,
     pub enPixelFormat: PKPixelFormatGUID,
 }
@@ -1529,36 +1485,6 @@ pub unsafe fn get_image_decode_iid(
     err
 }
 
-/// Original function: `PKCreateFactory_CreateStream` at `original/jxrlib/jxrgluelib/JXRGlue.c:334`.
-pub unsafe fn pk_create_factory_create_stream(ppStream: &mut *mut tagPKStream) -> i32 {
-    *ppStream = std::ptr::null_mut();
-    *ppStream = Box::into_raw(Box::new(tagPKStream::default()));
-    WMP_errSuccess
-}
-
-/// Original function: `PKCreateFactory_Release` at `original/jxrlib/jxrgluelib/JXRGlue.c:344`.
-pub unsafe fn pk_create_factory_release(ppFactory: &mut *mut tagPKFactory) -> i32 {
-    let factory = std::mem::replace(ppFactory, std::ptr::null_mut());
-    if !factory.is_null() {
-        drop(Box::from_raw(factory));
-    }
-
-    WMP_errSuccess
-}
-
-/// Original function: `PKCreateFactory` at `original/jxrlib/jxrgluelib/JXRGlue.c:355`.
-pub unsafe fn pk_create_factory(ppFactory: &mut *mut tagPKFactory, _uVersion: u32) -> i32 {
-    *ppFactory = std::ptr::null_mut();
-    *ppFactory = Box::into_raw(Box::new(tagPKFactory {
-        CreateStream: Some(pk_create_factory_create_stream),
-        CreateStreamFromFilename: Some(create_ws_file),
-        CreateStreamFromMemory: Some(create_ws_memory),
-        Release: Some(pk_create_factory_release),
-    }));
-
-    WMP_errSuccess
-}
-
 /// Original function: `PKCodecFactory_CreateCodec` at `original/jxrlib/jxrgluelib/JXRGlue.c:380`.
 pub unsafe fn pk_codec_factory_create_codec(iid: *const PkIid, ppv: &mut Option<PKCodec>) -> i32 {
     *ppv = None;
@@ -1568,27 +1494,11 @@ pub unsafe fn pk_codec_factory_create_codec(iid: *const PkIid, ppv: &mut Option<
     let iid = *iid;
 
     if IID_PKImageWmpEncode == iid {
-        let mut encoder_ptr: *mut tagPKImageEncode = std::ptr::null_mut();
-        let err = pk_image_encode_create_wmp(&mut encoder_ptr);
-        if err == WMP_errSuccess {
-            if encoder_ptr.is_null() {
-                return WMP_errOutOfMemory;
-            }
-            let encoder = Box::from_raw(encoder_ptr);
-            *ppv = Some(PKCodec::Encode(encoder));
-        }
-        err
+        *ppv = Some(PKCodec::Encode(pk_image_encode_create_wmp_owned()));
+        WMP_errSuccess
     } else if IID_PKImageWmpDecode == iid {
-        let mut decoder_ptr: *mut tagPKImageDecode = std::ptr::null_mut();
-        let err = pk_image_decode_create_wmp(&mut decoder_ptr);
-        if err == WMP_errSuccess {
-            if decoder_ptr.is_null() {
-                return WMP_errOutOfMemory;
-            }
-            let decoder = Box::from_raw(decoder_ptr);
-            *ppv = Some(PKCodec::Decode(decoder));
-        }
-        err
+        *ppv = Some(PKCodec::Decode(pk_image_decode_create_wmp_owned()));
+        WMP_errSuccess
     } else {
         WMP_errUnsupportedFormat
     }
@@ -1597,100 +1507,53 @@ pub unsafe fn pk_codec_factory_create_codec(iid: *const PkIid, ppv: &mut Option<
 /// Original function: `PKCodecFactory_CreateDecoderFromFile` at `original/jxrlib/jxrgluelib/JXRGlue.c:401`.
 pub unsafe fn pk_codec_factory_create_decoder_from_file(
     filename: Option<&Path>,
-    ppDecoder: &mut *mut tagPKImageDecode,
-) -> i32 {
-    *ppDecoder = std::ptr::null_mut();
+) -> Result<Box<tagPKImageDecode>, i32> {
     let Some(filename) = filename else {
-        return WMP_errInvalidParameter;
+        return Err(WMP_errInvalidParameter);
     };
     let Some(extension) = filename.extension() else {
-        return WMP_errUnsupportedFormat;
+        return Err(WMP_errUnsupportedFormat);
     };
 
     let mut iid_ptr: *const PkIid = std::ptr::null();
     let mut err = get_image_decode_iid(Some(extension), Some(&mut iid_ptr));
     if err != WMP_errSuccess {
-        return err;
+        return Err(err);
     }
     if iid_ptr.is_null() {
-        return WMP_errUnsupportedFormat;
+        return Err(WMP_errUnsupportedFormat);
     }
 
-    let mut stream_ptr: *mut WMPStream = std::ptr::null_mut();
-    err = create_ws_file(&mut stream_ptr, Some(filename), Some(WsFileMode::Read));
-    if err != WMP_errSuccess {
-        return err;
-    }
-    let Some(stream) = NonNull::new(stream_ptr) else {
-        return WMP_errInvalidParameter;
+    let Ok(mut stream) = create_ws_file_owned(filename, WsFileMode::Read) else {
+        return Err(WMP_errInvalidParameter);
     };
-
     let mut codec: Option<PKCodec> = None;
     err = pk_codec_factory_create_codec(iid_ptr, &mut codec);
     if err != WMP_errSuccess {
-        if let Some(close) = (*stream.as_ptr()).Close {
-            let mut stream_ptr = stream.as_ptr();
-            close(&mut stream_ptr);
-        }
-        return err;
+        return Err(err);
     }
     let decoder = match codec {
         Some(PKCodec::Decode(decoder)) => decoder,
-        Some(PKCodec::Encode(encoder)) => {
-            let mut encoder_ptr = Box::into_raw(encoder);
-            if let Some(release) = (*encoder_ptr).Release {
-                release(&mut encoder_ptr);
-            } else if !encoder_ptr.is_null() {
-                drop(Box::from_raw(encoder_ptr));
-            }
-            if let Some(close) = (*stream.as_ptr()).Close {
-                let mut stream_ptr = stream.as_ptr();
-                close(&mut stream_ptr);
-            }
-            return WMP_errUnsupportedFormat;
-        }
-        None => {
-            if let Some(close) = (*stream.as_ptr()).Close {
-                let mut stream_ptr = stream.as_ptr();
-                close(&mut stream_ptr);
-            }
-            return WMP_errUnsupportedFormat;
-        }
+        Some(PKCodec::Encode(_encoder)) => return Err(WMP_errUnsupportedFormat),
+        None => return Err(WMP_errUnsupportedFormat),
     };
-    *ppDecoder = Box::into_raw(decoder);
 
-    let Some(initialize) = (**ppDecoder).Initialize else {
-        if let Some(release) = (**ppDecoder).Release {
-            release(ppDecoder);
-        }
-        if let Some(close) = (*stream.as_ptr()).Close {
-            let mut stream_ptr = stream.as_ptr();
-            close(&mut stream_ptr);
-        }
-        return WMP_errAbstractMethod;
+    let mut decoder = decoder;
+    let Some(initialize) = decoder.Initialize else {
+        return Err(WMP_errAbstractMethod);
     };
-    err = initialize(*ppDecoder, stream.as_ptr());
+    err = initialize(&mut *decoder, stream.as_mut());
     if err != WMP_errSuccess {
-        if let Some(release) = (**ppDecoder).Release {
-            release(ppDecoder);
-        }
-        if let Some(close) = (*stream.as_ptr()).Close {
-            let mut stream_ptr = stream.as_ptr();
-            close(&mut stream_ptr);
-        }
-        return err;
+        return Err(err);
     }
-    (**ppDecoder).fStreamOwner = true;
+    decoder.pStreamMemory = Some(stream);
 
-    err
+    Ok(decoder)
 }
 
 /// Original function: `PKCodecFactory_CreateFormatConverter` at `original/jxrlib/jxrgluelib/JXRGlue.c:433`.
-pub unsafe fn pk_codec_factory_create_format_converter(
-    ppFConverter: &mut *mut tagPKFormatConverter,
-) -> i32 {
-    *ppFConverter = std::ptr::null_mut();
-    *ppFConverter = Box::into_raw(Box::new(tagPKFormatConverter {
+pub unsafe fn pk_codec_factory_create_format_converter_owned() -> Box<tagPKFormatConverter> {
+    Box::new(tagPKFormatConverter {
         Initialize: Some(pk_format_converter_initialize),
         InitializeConvert: Some(pk_format_converter_initialize_convert),
         GetPixelFormat: Some(pk_format_converter_get_pixel_format),
@@ -1699,57 +1562,24 @@ pub unsafe fn pk_codec_factory_create_format_converter(
         GetResolution: Some(pk_format_converter_get_resolution),
         Copy: Some(pk_format_converter_copy),
         Convert: Some(pk_format_converter_convert),
-        Release: Some(pk_format_converter_release),
         ..Default::default()
-    }));
-
-    WMP_errSuccess
-}
-
-/// Original function: `PKCreateCodecFactory_Release` at `original/jxrlib/jxrgluelib/JXRGlue.c:455`.
-pub unsafe fn pk_create_codec_factory_release(ppCFactory: &mut *mut tagPKCodecFactory) -> i32 {
-    let factory = std::mem::replace(ppCFactory, std::ptr::null_mut());
-    if !factory.is_null() {
-        drop(Box::from_raw(factory));
-    }
-
-    WMP_errSuccess
-}
-
-/// Original function: `PKCreateCodecFactory` at `original/jxrlib/jxrgluelib/JXRGlue.c:465`.
-pub unsafe fn pk_create_codec_factory(
-    ppCFactory: &mut *mut tagPKCodecFactory,
-    _uVersion: u32,
-) -> i32 {
-    *ppCFactory = std::ptr::null_mut();
-    *ppCFactory = Box::into_raw(Box::new(tagPKCodecFactory {
-        CreateCodec: Some(pk_codec_factory_create_codec),
-        CreateDecoderFromFile: Some(pk_codec_factory_create_decoder_from_file),
-        CreateFormatConverter: Some(pk_codec_factory_create_format_converter),
-        Release: Some(pk_create_codec_factory_release),
-    }));
-
-    WMP_errSuccess
+    })
 }
 
 /// Original function: `PKImageEncode_Initialize` at `original/jxrlib/jxrgluelib/JXRGlue.c:488`.
 pub unsafe fn pk_image_encode_initialize(
-    pIE: *mut tagPKImageEncode,
-    pStream: *mut WMPStream,
+    encoder: &mut tagPKImageEncode,
+    pStream: &mut WMPStream,
     _param: Option<&tagWmpStrCodecParam>,
     _cbParam: usize,
 ) -> i32 {
-    let encoder = &mut *pIE;
-
-    encoder.pStream = NonNull::new(pStream);
+    encoder.pStream = Some(NonNull::from(&mut *pStream));
+    let mut stream = NonNull::from(pStream);
     encoder.guidPixFormat = GUID_PKPixelFormatDontCare;
     encoder.fResX = 96.0;
     encoder.fResY = 96.0;
     encoder.cFrame = 1;
 
-    let Some(mut stream) = encoder.pStream else {
-        return WMP_errInvalidParameter;
-    };
     let Some(get_pos) = (*stream.as_ptr()).GetPos else {
         return WMP_errAbstractMethod;
     };
@@ -1757,27 +1587,26 @@ pub unsafe fn pk_image_encode_initialize(
 }
 
 /// Original function: `PKImageEncode_Terminate` at `original/jxrlib/jxrgluelib/JXRGlue.c:512`.
-pub unsafe fn pk_image_encode_terminate(_pIE: *mut tagPKImageEncode) -> i32 {
+pub unsafe fn pk_image_encode_terminate(_encoder: &mut tagPKImageEncode) -> i32 {
     WMP_errSuccess
 }
 
 /// Original function: `PKImageEncode_SetPixelFormat` at `original/jxrlib/jxrgluelib/JXRGlue.c:519`.
 pub unsafe fn pk_image_encode_set_pixel_format(
-    pIE: *mut tagPKImageEncode,
+    encoder: &mut tagPKImageEncode,
     enPixelFormat: PKPixelFormatGUID,
 ) -> i32 {
-    (&mut *pIE).guidPixFormat = enPixelFormat;
+    encoder.guidPixFormat = enPixelFormat;
 
     WMP_errSuccess
 }
 
 /// Original function: `PKImageEncode_SetSize` at `original/jxrlib/jxrgluelib/JXRGlue.c:528`.
 pub unsafe fn pk_image_encode_set_size(
-    pIE: *mut tagPKImageEncode,
+    encoder: &mut tagPKImageEncode,
     iWidth: i32,
     iHeight: i32,
 ) -> i32 {
-    let encoder = &mut *pIE;
     encoder.uWidth = iWidth as u32;
     encoder.uHeight = iHeight as u32;
 
@@ -1786,11 +1615,10 @@ pub unsafe fn pk_image_encode_set_size(
 
 /// Original function: `PKImageEncode_SetResolution` at `original/jxrlib/jxrgluelib/JXRGlue.c:541`.
 pub unsafe fn pk_image_encode_set_resolution(
-    pIE: *mut tagPKImageEncode,
+    encoder: &mut tagPKImageEncode,
     fResX: f32,
     fResY: f32,
 ) -> i32 {
-    let encoder = &mut *pIE;
     encoder.fResX = fResX;
     encoder.fResY = fResY;
 
@@ -1799,7 +1627,7 @@ pub unsafe fn pk_image_encode_set_resolution(
 
 /// Original function: `PKImageEncode_SetColorContext` at `original/jxrlib/jxrgluelib/JXRGlue.c:552`.
 pub unsafe fn pk_image_encode_set_color_context(
-    _pIE: *mut tagPKImageEncode,
+    _encoder: &mut tagPKImageEncode,
     _colorContext: Option<&[u8]>,
 ) -> i32 {
     WMP_errNotYetImplemented
@@ -1807,7 +1635,7 @@ pub unsafe fn pk_image_encode_set_color_context(
 
 /// Original function: `PKImageEncode_SetDescriptiveMetadata` at `original/jxrlib/jxrgluelib/JXRGlue.c:563`.
 pub unsafe fn pk_image_encode_set_descriptive_metadata(
-    _pIE: *mut tagPKImageEncode,
+    _encoder: &mut tagPKImageEncode,
     _pDescMetadata: Option<&DESCRIPTIVEMETADATA>,
 ) -> i32 {
     WMP_errNotYetImplemented
@@ -1815,7 +1643,7 @@ pub unsafe fn pk_image_encode_set_descriptive_metadata(
 
 /// Original function: `PKImageEncode_WritePixels` at `original/jxrlib/jxrgluelib/JXRGlue.c:570`.
 pub unsafe fn pk_image_encode_write_pixels(
-    _pIE: *mut tagPKImageEncode,
+    _encoder: &mut tagPKImageEncode,
     _cLine: u32,
     _pbPixels: &[u8],
     _cbStride: u32,
@@ -1825,11 +1653,10 @@ pub unsafe fn pk_image_encode_write_pixels(
 
 /// Original function: `PKImageEncode_WriteSource` at `original/jxrlib/jxrgluelib/JXRGlue.c:583`.
 pub unsafe fn pk_image_encode_write_source(
-    pIE: *mut tagPKImageEncode,
+    encoder: &mut tagPKImageEncode,
     pFC: *mut tagPKFormatConverter,
     pRect: *mut tagPKRect,
 ) -> i32 {
-    let encoder = &mut *pIE;
     let converter = &mut *pFC;
     let rect = &*pRect;
     let mut enPFFrom = GUID_PKPixelFormatDontCare;
@@ -1934,7 +1761,7 @@ pub unsafe fn pk_image_encode_write_source(
         return err;
     }
 
-    err = write_pixels(pIE, rect.Height as u32, pixels, cbStride);
+    err = write_pixels(encoder, rect.Height as u32, pixels, cbStride);
     if err != WMP_errSuccess {
         return err;
     }
@@ -1944,15 +1771,15 @@ pub unsafe fn pk_image_encode_write_source(
 
 /// Original function: `PKImageEncode_WritePixelsBandedBegin` at `original/jxrlib/jxrgluelib/JXRGlue.c:644`.
 pub unsafe fn pk_image_encode_write_pixels_banded_begin(
-    _pEncoder: *mut tagPKImageEncode,
-    _pPATempFile: *mut WMPStream,
+    _encoder: &mut tagPKImageEncode,
+    _pPATempFile: Option<&mut WMPStream>,
 ) -> i32 {
     WMP_errAbstractMethod
 }
 
 /// Original function: `PKImageEncode_WritePixelsBanded` at `original/jxrlib/jxrgluelib/JXRGlue.c:651`.
 pub unsafe fn pk_image_encode_write_pixels_banded(
-    _pEncoder: *mut tagPKImageEncode,
+    _encoder: &mut tagPKImageEncode,
     _cLines: u32,
     _pbPixels: *mut u8,
     _cbStride: u32,
@@ -1962,17 +1789,16 @@ pub unsafe fn pk_image_encode_write_pixels_banded(
 }
 
 /// Original function: `PKImageEncode_WritePixelsBandedEnd` at `original/jxrlib/jxrgluelib/JXRGlue.c:661`.
-pub unsafe fn pk_image_encode_write_pixels_banded_end(_pEncoder: *mut tagPKImageEncode) -> i32 {
+pub unsafe fn pk_image_encode_write_pixels_banded_end(_encoder: &mut tagPKImageEncode) -> i32 {
     WMP_errAbstractMethod
 }
 
 /// Original function: `PKImageEncode_Transcode` at `original/jxrlib/jxrgluelib/JXRGlue.c:668`.
 pub unsafe fn pk_image_encode_transcode(
-    pIE: *mut tagPKImageEncode,
+    encoder: &mut tagPKImageEncode,
     pFC: *mut tagPKFormatConverter,
     pRect: *mut tagPKRect,
 ) -> i32 {
-    let encoder = &mut *pIE;
     let converter = &mut *pFC;
     let rect = &*pRect;
     let mut enPFFrom = GUID_PKPixelFormatDontCare;
@@ -2071,7 +1897,7 @@ pub unsafe fn pk_image_encode_transcode(
         let Some(transcode) = encoder.Transcode else {
             return WMP_errAbstractMethod;
         };
-        err = transcode(pIE, decoder, &mut cParam);
+        err = transcode(encoder, decoder, &mut cParam);
         if err != WMP_errSuccess {
             return err;
         }
@@ -2102,7 +1928,7 @@ pub unsafe fn pk_image_encode_transcode(
             return err;
         }
 
-        err = write_pixels(pIE, rect.Height as u32, pixels, cbStride);
+        err = write_pixels(encoder, rect.Height as u32, pixels, cbStride);
         if err != WMP_errSuccess {
             return err;
         }
@@ -2112,35 +1938,13 @@ pub unsafe fn pk_image_encode_transcode(
 }
 
 /// Original function: `PKImageEncode_CreateNewFrame` at `original/jxrlib/jxrgluelib/JXRGlue.c:744`.
-pub unsafe fn pk_image_encode_create_new_frame(_pIE: *mut tagPKImageEncode) -> i32 {
-    WMP_errSuccess
-}
-
-/// Original function: `PKImageEncode_Release` at `original/jxrlib/jxrgluelib/JXRGlue.c:756`.
-pub unsafe fn pk_image_encode_release(ppIE: &mut *mut tagPKImageEncode) -> i32 {
-    if (*ppIE).is_null() {
-        return WMP_errSuccess;
-    }
-    let image_encode = &mut **ppIE;
-    let Some(stream) = image_encode.pStream else {
-        return WMP_errInvalidParameter;
-    };
-    let Some(close) = (*stream.as_ptr()).Close else {
-        return WMP_errAbstractMethod;
-    };
-    let mut p_stream = stream.as_ptr();
-    close(&mut p_stream);
-    image_encode.pStream = NonNull::new(p_stream);
-
-    let image_encode = std::mem::replace(ppIE, std::ptr::null_mut());
-    drop(Box::from_raw(image_encode));
+pub unsafe fn pk_image_encode_create_new_frame(_encoder: &mut tagPKImageEncode) -> i32 {
     WMP_errSuccess
 }
 
 /// Original function: `PKImageEncode_Create` at `original/jxrlib/jxrgluelib/JXRGlue.c:765`.
-pub unsafe fn pk_image_encode_create(ppIE: &mut *mut tagPKImageEncode) -> i32 {
-    *ppIE = std::ptr::null_mut();
-    *ppIE = Box::into_raw(Box::new(tagPKImageEncode {
+pub unsafe fn pk_image_encode_create_owned() -> Box<tagPKImageEncode> {
+    Box::new(tagPKImageEncode {
         Initialize: Some(pk_image_encode_initialize),
         Terminate: Some(pk_image_encode_terminate),
         SetPixelFormat: Some(pk_image_encode_set_pixel_format),
@@ -2153,30 +1957,25 @@ pub unsafe fn pk_image_encode_create(ppIE: &mut *mut tagPKImageEncode) -> i32 {
         WritePixelsBanded: Some(pk_image_encode_write_pixels_banded),
         WritePixelsBandedEnd: Some(pk_image_encode_write_pixels_banded_end),
         CreateNewFrame: Some(pk_image_encode_create_new_frame),
-        Release: Some(pk_image_encode_release),
         bWMP: false,
         ..Default::default()
-    }));
-
-    WMP_errSuccess
+    })
 }
 
 /// Original function: `PKImageDecode_Initialize` at `original/jxrlib/jxrgluelib/JXRGlue.c:799`.
 pub unsafe fn pk_image_decode_initialize(
     pID: *mut tagPKImageDecode,
-    pStream: *mut WMPStream,
+    pStream: &mut WMPStream,
 ) -> i32 {
     let decoder = &mut *pID;
 
-    decoder.pStream = NonNull::new(pStream);
+    decoder.pStream = Some(NonNull::from(&mut *pStream));
+    let mut stream = NonNull::from(pStream);
     decoder.guidPixFormat = GUID_PKPixelFormatDontCare;
     decoder.fResX = 96.0;
     decoder.fResY = 96.0;
     decoder.cFrame = 1;
 
-    let Some(mut stream) = decoder.pStream else {
-        return WMP_errInvalidParameter;
-    };
     let Some(get_pos) = (*stream.as_ptr()).GetPos else {
         return WMP_errAbstractMethod;
     };
@@ -2286,34 +2085,9 @@ pub unsafe fn pk_image_decode_select_frame(_pID: *mut tagPKImageDecode, _uFrame:
     WMP_errSuccess
 }
 
-/// Original function: `PKImageDecode_Release` at `original/jxrlib/jxrgluelib/JXRGlue.c:897`.
-pub unsafe fn pk_image_decode_release(ppID: &mut *mut tagPKImageDecode) -> i32 {
-    if (*ppID).is_null() {
-        return WMP_errSuccess;
-    }
-    let image_decode = &mut **ppID;
-
-    if image_decode.fStreamOwner {
-        let Some(stream) = image_decode.pStream else {
-            return WMP_errInvalidParameter;
-        };
-        let Some(close) = (*stream.as_ptr()).Close else {
-            return WMP_errAbstractMethod;
-        };
-        let mut p_stream = stream.as_ptr();
-        close(&mut p_stream);
-        image_decode.pStream = NonNull::new(p_stream);
-    }
-
-    let image_decode = std::mem::replace(ppID, std::ptr::null_mut());
-    drop(Box::from_raw(image_decode));
-    WMP_errSuccess
-}
-
 /// Original function: `PKImageDecode_Create` at `original/jxrlib/jxrgluelib/JXRGlue.c:907`.
-pub unsafe fn pk_image_decode_create(ppID: &mut *mut tagPKImageDecode) -> i32 {
-    *ppID = std::ptr::null_mut();
-    *ppID = Box::into_raw(Box::new(tagPKImageDecode {
+pub unsafe fn pk_image_decode_create_owned() -> Box<tagPKImageDecode> {
+    Box::new(tagPKImageDecode {
         Initialize: Some(pk_image_decode_initialize),
         GetPixelFormat: Some(pk_image_decode_get_pixel_format),
         GetSize: Some(pk_image_decode_get_size),
@@ -2323,11 +2097,8 @@ pub unsafe fn pk_image_decode_create(ppID: &mut *mut tagPKImageDecode) -> i32 {
         Copy: Some(pk_image_decode_copy),
         GetFrameCount: Some(pk_image_decode_get_frame_count),
         SelectFrame: Some(pk_image_decode_select_frame),
-        Release: Some(pk_image_decode_release),
         ..Default::default()
-    }));
-
-    WMP_errSuccess
+    })
 }
 
 #[cfg(test)]
@@ -2342,7 +2113,7 @@ mod tests {
     use crate::image::sys::strcodec::close_ws_memory;
     use crate::{
         WMP_errAbstractMethod, WMP_errNotYetImplemented, WMP_errOutOfMemory, WMP_errSuccess,
-        WMP_errUnsupportedFormat, TRUE,
+        WMP_errUnsupportedFormat,
     };
 
     #[test]
@@ -2733,7 +2504,7 @@ mod tests {
                 WMP_errAbstractMethod
             );
             assert_eq!(
-                ((*encoder).WritePixelsBanded.unwrap())(encoder, 1, &mut pixel, 1, TRUE),
+                ((*encoder).WritePixelsBanded.unwrap())(encoder, 1, &mut pixel, 1, 1),
                 WMP_errAbstractMethod
             );
             assert_eq!(

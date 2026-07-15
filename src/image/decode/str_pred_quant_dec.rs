@@ -5,7 +5,9 @@ use std::ptr::NonNull;
 
 use crate::image::sys::common::{CCBPModel, AVG_NDIFF};
 use crate::image::sys::str_pred_quant::{get_ac_pred_mode, get_dcac_pred_mode};
-use crate::image::sys::strcodec::{blk_offset_uv_422, dct_index, CCodingContext, CWMImageStrCodec};
+use crate::image::sys::strcodec::{
+    blk_offset_uv_422, dct_index, CCodingContext, CWMITile, CWMImageStrCodec,
+};
 use crate::image::sys::windowsmediaphoto::Subband;
 use crate::jxrgluelib::jxrglue::ColorFormat;
 use crate::ICERR_OK;
@@ -40,10 +42,14 @@ pub unsafe fn dequantize_macroblock(p_sc: &mut CWMImageStrCodec) -> i32 {
     let p_sc = p_sc as *mut CWMImageStrCodec;
     let cf = (*p_sc).m_param.cfColorFormat;
     let p_mb_info = std::ptr::addr_of_mut!((*p_sc).MBInfo);
-    let Some(p_tile_base) = (*p_sc).pTile else {
+    let Some(tile) = (*p_sc)
+        .pTileMemory
+        .as_deref_mut()
+        .and_then(|tiles| tiles.get_mut((*p_sc).cTileColumn))
+    else {
         return ICERR_OK;
     };
-    let p_tile = p_tile_base.as_ptr().add((*p_sc).cTileColumn);
+    let p_tile = tile as *mut CWMITile;
     let i_channels = (*p_sc).m_param.cNumChannels;
 
     for i in 0..i_channels {

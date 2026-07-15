@@ -5,7 +5,7 @@ use std::ptr::NonNull;
 
 use super::postprocess::{post_proc_block, post_proc_mb, slide_one_mb_row, update_post_proc_info};
 use crate::image::sys::str_transform::{fourbutterfly_hardcoded1, str_dct2x2dn, str_dct2x2up};
-use crate::image::sys::strcodec::{CWMImageStrCodec, MAX_CHANNELS};
+use crate::image::sys::strcodec::{CWMITile, CWMImageStrCodec, MAX_CHANNELS};
 use crate::image::sys::windowsmediaphoto::{Overlap, Subband};
 use crate::jxrgluelib::jxrglue::ColorFormat;
 use crate::ICERR_OK;
@@ -857,10 +857,14 @@ pub unsafe fn inv_transform_macroblock(p_sc: &mut CWMImageStrCodec) -> i32 {
     let i_strength = 1 << (*p_sc).WMII.cPostProcStrength;
     let b_hp_absent = ((*p_sc).WMISCP.sbSubband == Subband::NoHighpass
         || (*p_sc).WMISCP.sbSubband == Subband::DcOnly) as i32;
-    let Some(p_tile_base) = (*p_sc).pTile else {
+    let Some(tile) = (*p_sc)
+        .pTileMemory
+        .as_deref_mut()
+        .and_then(|tiles| tiles.get_mut((*p_sc).cTileColumn))
+    else {
         return ICERR_OK;
     };
-    let p_tile = p_tile_base.as_ptr().add((*p_sc).cTileColumn);
+    let p_tile = tile as *mut CWMITile;
 
     if (*p_sc).WMII.cPostProcStrength > 0 {
         let mut i = 0;
@@ -1554,10 +1558,14 @@ pub unsafe fn inv_transform_macroblock_altered_operators_hard(p_sc: &mut CWMImag
     let mut qp = [0 as i32; MAX_CHANNELS];
     let mut dcqp = [0 as i32; MAX_CHANNELS];
     let i_strength = 1 << (*p_sc).WMII.cPostProcStrength;
-    let Some(p_tile_base) = (*p_sc).pTile else {
+    let Some(tile) = (*p_sc)
+        .pTileMemory
+        .as_deref_mut()
+        .and_then(|tiles| tiles.get_mut((*p_sc).cTileColumn))
+    else {
         return ICERR_OK;
     };
-    let p_tile = p_tile_base.as_ptr().add((*p_sc).cTileColumn);
+    let p_tile = tile as *mut CWMITile;
 
     if (*p_sc).WMISCP.bUseHardTileBoundaries != 0 {
         if (*p_sc).cColumn == 0 {

@@ -139,11 +139,6 @@ const MEMORY: i32 = 8;
 static G_MAX_TABLES: [i32; 13] = [0, 0, 0, 0, 1, 2, 4, 2, 2, 2, 0, 0, 5];
 static G_SECOND_DISC: [i32; 13] = [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1];
 
-/// Original function: `Clean` at `original/jxrlib/image/sys/adapthuff.c:128`.
-pub unsafe fn clean(p_ad_huff: &mut Option<Box<CAdaptiveHuffman>>) {
-    *p_ad_huff = None;
-}
-
 /// Original function: `Allocate` at `original/jxrlib/image/sys/adapthuff.c:135`.
 pub unsafe fn allocate(i_n_symbols: i32, _cm: CodingMode) -> Option<Box<CAdaptiveHuffman>> {
     if i_n_symbols > 255 || i_n_symbols <= 0 {

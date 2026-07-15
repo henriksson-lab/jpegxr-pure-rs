@@ -154,7 +154,6 @@ impl Shr<i32> for Orientation {
 pub const LOG_MAX_TILES: u32 = 12;
 pub const MAX_TILES: u32 = 1 << LOG_MAX_TILES;
 
-pub type WMPStreamCloseFn = unsafe fn(&mut *mut WMPStream) -> i32;
 pub type WMPStreamEosFn = unsafe fn(&WMPStream) -> i32;
 pub type WMPStreamReadFn = unsafe fn(&mut WMPStream, &mut [u8]) -> i32;
 pub type WMPStreamWriteFn = unsafe fn(&mut WMPStream, &[u8]) -> i32;
@@ -170,16 +169,41 @@ pub struct WMPStreamState {
 
 /// Original struct: `WMPStream` at `original/jxrlib/image/sys/windowsmediaphoto.h:282`.
 #[repr(C)]
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct WMPStream {
     pub state: WMPStreamState,
     pub fMem: i32,
-    pub Close: Option<WMPStreamCloseFn>,
     pub EOS: Option<WMPStreamEosFn>,
     pub Read: Option<WMPStreamReadFn>,
     pub Write: Option<WMPStreamWriteFn>,
     pub SetPos: Option<WMPStreamSetPosFn>,
     pub GetPos: Option<WMPStreamGetPosFn>,
+}
+
+impl Clone for WMPStream {
+    fn clone(&self) -> Self {
+        Self {
+            state: WMPStreamState {
+                file: tagFile {
+                    file: self
+                        .state
+                        .file
+                        .file
+                        .as_ref()
+                        .and_then(|file| file.try_clone().ok()),
+                    eos: self.state.file.eos,
+                },
+                buf: self.state.buf,
+                pv_obj: self.state.pv_obj,
+            },
+            fMem: self.fMem,
+            EOS: self.EOS,
+            Read: self.Read,
+            Write: self.Write,
+            SetPos: self.SetPos,
+            GetPos: self.GetPos,
+        }
+    }
 }
 
 /// Original struct: `tagFile` at `original/jxrlib/image/sys/windowsmediaphoto.h:286`.

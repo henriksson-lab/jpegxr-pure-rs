@@ -27,21 +27,20 @@ there is a specific audit reason not to.
    and `Box::into_raw` use as one of:
    - drop-only: remove explicit cleanup once fields own their data;
    - reset: keep as a reset operation when state must be reused;
-   - FFI shim: retain only as a thin wrapper around Rust-owned APIs;
    - early-release: keep explicit `.take()` or `= None` when memory should be
      released before the parent object drops.
 
-3. Introduce Rust-owned constructors first.
+3. Introduce Rust-owned constructors directly.
    Add owned constructors for codec/factory/stream objects, such as
-   `try_new`/`new` methods returning Rust values or `Result<T, i32>`. Existing
-   C-shaped `Create*` functions should become compatibility shims around those
-   constructors until all internal call sites use owned values.
+   `try_new`/`new` methods returning Rust values or `Result<T, i32>`. Do not
+   add compatibility shims. Existing C-shaped `Create*` functions should be
+   converted or removed directly as their call sites are updated.
 
 4. Replace release functions with ownership.
    Internal code should store `Box<T>`, concrete structs, `Option<T>`, or
-   stream enum values instead of raw pointers requiring `Release`. Keep
-   `Release` function pointers only where translated compatibility tables
-   still require them.
+   stream enum values instead of raw pointers requiring `Release`. Treat
+   function-table `Release` entries as cleanup targets, not compatibility
+   surfaces to preserve.
 
 5. Collapse free functions.
    If a `free_*` function only clears `Option<Box<_>>`, `Vec<_>`, or owned enum
@@ -60,13 +59,12 @@ there is a specific audit reason not to.
 7. Convert stream lifecycle.
    Replace `create_ws_*(&mut *mut WMPStream)` and
    `close_ws_*(&mut *mut WMPStream)` internal use with owned stream
-   constructors/destructors. Keep C-shaped wrappers only for compatibility
-   while remaining translated code still expects function tables.
+   constructors/destructors. Do not add wrapper shims; convert call sites and
+   let temporary compile breakage guide the remaining cleanup.
 
 8. Reduce function-table lifecycle use.
    Move internal paths away from `Create*`/`Release` function pointers toward
-   direct Rust calls. Keep tables as compatibility adapters until dependent
-   translated code is cleaned.
+   direct Rust calls. Do not add compatibility adapters.
 
 9. Verify each lifecycle slice.
    After each slice, run `cargo fmt`, `cargo check`, and `cargo test --no-run`.

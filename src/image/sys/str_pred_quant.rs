@@ -246,16 +246,6 @@ pub fn allocate_pred_info(sc: &mut CWMImageStrCodec) -> i32 {
     ICERR_OK
 }
 
-/// Original function: `freePredInfo` at `original/jxrlib/image/sys/strPredQuant.c:158`.
-pub fn free_pred_info(sc: &mut CWMImageStrCodec) {
-    sc.pPredInfoMemory = None;
-    sc.cPredInfoMemory = 0;
-    for i in 0..sc.m_param.cNumChannels {
-        sc.PredInfo[i] = None;
-        sc.PredInfoPrevRow[i] = None;
-    }
-}
-
 /// Original function: `getACPredMode` at `original/jxrlib/image/sys/strPredQuant.c:166`.
 pub unsafe fn get_ac_pred_mode(mb_info: &tagCWMIMBInfo, cf: ColorFormat) -> i32 {
     const ORIENT_WEIGHT: i32 = 4;

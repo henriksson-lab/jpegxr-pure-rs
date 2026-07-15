@@ -3,7 +3,7 @@
 
 use std::ptr::NonNull;
 
-use crate::image::sys::adapthuff::{allocate, clean, CodingMode};
+use crate::image::sys::adapthuff::{allocate, CodingMode};
 use crate::image::sys::common::NUMVLCTABLES;
 use crate::image::sys::image::{init_zigzag_scan, reset_coding_context};
 use crate::image::sys::strcodec::{CCodingContext, CWMImageStrCodec};
@@ -14,17 +14,13 @@ use super::segenc::{adapt_highpass_enc, adapt_lowpass_enc};
 
 /// Original function: `AllocateCodingContextEnc` at `original/jxrlib/image/encode/encode.c:48`.
 pub unsafe fn allocate_coding_context_enc(
-    p_sc: *mut CWMImageStrCodec,
+    sc: &mut CWMImageStrCodec,
     i_num_contexts: i32,
     mut i_trim_flex_bits: i32,
 ) -> i32 {
     const A_ALPHABET: [i32; NUMVLCTABLES as usize] = [
         5, 4, 8, 7, 7, 12, 6, 6, 12, 6, 6, 7, 7, 12, 6, 6, 12, 6, 6, 7, 7,
     ];
-
-    let Some(sc) = p_sc.as_mut() else {
-        return ICERR_ERROR;
-    };
 
     i_trim_flex_bits = i_trim_flex_bits.clamp(0, 15);
     sc.m_param.bTrimFlexbitsFlag = (i_trim_flex_bits > 0) as i32;
@@ -41,9 +37,7 @@ pub unsafe fn allocate_coding_context_enc(
         return ICERR_ERROR;
     }
     contexts.resize_with(context_count, CCodingContext::default);
-    let mut contexts = contexts.into_boxed_slice();
-
-    sc.m_pCodingContext = NonNull::new(contexts.as_mut_ptr());
+    let contexts = contexts.into_boxed_slice();
     sc.cNumCodingContext = context_count;
     sc.pCodingContextMemory = Some(contexts);
     let i_cbp_size = if sc.m_param.cfColorFormat == ColorFormat::YOnly
@@ -56,7 +50,6 @@ pub unsafe fn allocate_coding_context_enc(
     };
 
     let Some(contexts) = sc.pCodingContextMemory.as_mut() else {
-        sc.m_pCodingContext = None;
         sc.cNumCodingContext = 0;
         return ICERR_ERROR;
     };
@@ -91,7 +84,8 @@ pub unsafe fn allocate_coding_context_enc(
         context.m_iTrimFlexBits = i_trim_flex_bits;
     }
     if allocation_failed {
-        free_coding_context_enc(sc);
+        sc.pCodingContextMemory = None;
+        sc.cNumCodingContext = 0;
         return ICERR_ERROR;
     }
 
@@ -134,20 +128,4 @@ pub unsafe fn reset_coding_context_enc(context: &mut CCodingContext) {
 
     init_zigzag_scan(context);
     reset_coding_context(context);
-}
-
-/// Original function: `FreeCodingContextEnc` at `original/jxrlib/image/encode/encode.c:129`.
-pub unsafe fn free_coding_context_enc(sc: &mut CWMImageStrCodec) {
-    if let Some(contexts) = sc.pCodingContextMemory.as_mut() {
-        for context in contexts.iter_mut().take(sc.cNumCodingContext) {
-            clean(&mut context.m_pAdaptHuffCBPCYMemory);
-            clean(&mut context.m_pAdaptHuffCBPCY1Memory);
-            for k in 0..NUMVLCTABLES {
-                clean(&mut context.m_pAHexptMemory[k as usize]);
-            }
-        }
-    }
-    sc.pCodingContextMemory = None;
-    sc.m_pCodingContext = None;
-    sc.cNumCodingContext = 0;
 }

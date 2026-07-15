@@ -12,10 +12,9 @@ use crate::image::sys::windowsmediaphoto::{
     WMPStream,
 };
 use crate::jxrgluelib::jxrglue::{
-    pixel_format_lookup, pk_image_decode_create, pk_image_decode_initialize,
-    pk_image_decode_release, pk_image_encode_create, tagPKImageDecode, tagPKImageEncode,
-    tagPKPixelInfo, tagPKRect, BandedEncodeState, BitDepth, ColorFormat, PKPixelFormatGUID,
-    PixelFormatFlags, LOOKUP_FORWARD,
+    pixel_format_lookup, pk_image_decode_create_owned, pk_image_decode_initialize,
+    pk_image_encode_create_owned, tagPKImageDecode, tagPKImageEncode, tagPKPixelInfo, tagPKRect,
+    BandedEncodeState, BitDepth, ColorFormat, PKPixelFormatGUID, PixelFormatFlags, LOOKUP_FORWARD,
 };
 use crate::jxrgluelib::jxrmeta::{
     buffer_copy_ifd, get_u_long, get_u_short, put_u_long, put_u_short, read_propvar,
@@ -35,7 +34,7 @@ use crate::{
     WMP_errAlphaModeCannotBeTranscoded, WMP_errBufferOverflow, WMP_errFail, WMP_errInvalidArgument,
     WMP_errInvalidParameter, WMP_errMustBeMultipleOf16LinesUntilLastCall, WMP_errNotYetImplemented,
     WMP_errOutOfMemory, WMP_errOutOfSequence, WMP_errPlanarAlphaBandedEncRequiresTempFile,
-    WMP_errSuccess, WMP_errUnsupportedFormat, FALSE, ICERR_OK, TRUE,
+    WMP_errSuccess, WMP_errUnsupportedFormat, ICERR_OK,
 };
 use std::ptr::NonNull;
 pub const TEMPFILE_COPYBUF_SIZE: usize = 8192;
@@ -284,22 +283,6 @@ pub unsafe fn copy_desc_metadata(dst_var: &mut DPKPROPVARIANT, varSrc: &DPKPROPV
     WMP_errSuccess
 }
 
-/// Original function: `FreeDescMetadata` at `original/jxrlib/jxrgluelib/JXRGlueJxr.c:182`.
-pub unsafe fn free_desc_metadata(pvar: &mut DPKPROPVARIANT) {
-    match pvar.vt {
-        DpkVarType::LpStr => {
-            pvar.value = DpkPropVariantValue::Empty;
-        }
-        DpkVarType::LpWStr => {
-            pvar.value = DpkPropVariantValue::Empty;
-        }
-        DpkVarType::Empty | DpkVarType::Ui2 | DpkVarType::Ui4 => {}
-        _ => {
-            debug_assert!(false);
-        }
-    }
-}
-
 /// Original function: `WriteDescMetadata` at `original/jxrlib/jxrgluelib/JXRGlueJxr.c:206`.
 pub unsafe fn write_desc_metadata(
     image_encode: &mut tagPKImageEncode,
@@ -308,11 +291,11 @@ pub unsafe fn write_desc_metadata(
     curr_desc_metadata_offset: &mut u32,
     off_pos: &mut usize,
 ) -> i32 {
-    let p_de_misc = &mut image_encode.WMP.wmiDEMisc;
     let Some(p_ws) = image_encode.pStream else {
         return WMP_errInvalidParameter;
     };
     let p_ws = &mut *p_ws.as_ptr();
+    let p_de_misc = &mut image_encode.WMP.wmiDEMisc;
     let mut ui_metadata_offset_size = 0;
     let mut ui_count = 0;
     let mut ui_data_written_to_offset = 0;
@@ -1279,11 +1262,12 @@ pub unsafe fn write_container_post(pIE: *mut tagPKImageEncode) -> i32 {
 
 /// Original function: `PKImageEncode_Initialize_WMP` at `original/jxrlib/jxrgluelib/JXRGlueJxr.c:739`.
 pub unsafe fn pk_image_encode_initialize_wmp(
-    pIE: *mut tagPKImageEncode,
-    pStream: *mut WMPStream,
+    pIE: &mut tagPKImageEncode,
+    pStream: &mut WMPStream,
     param: Option<&crate::jxrgluelib::jxrglue::tagWmpStrCodecParam>,
     cbParam: usize,
 ) -> i32 {
+    let pIE = pIE as *mut tagPKImageEncode;
     if std::mem::size_of_val(&(*pIE).WMP.wmiSCP) != cbParam {
         return WMP_errInvalidArgument;
     }
@@ -1293,16 +1277,16 @@ pub unsafe fn pk_image_encode_initialize_wmp(
 
     (*pIE).WMP.wmiSCP = *param;
     (*pIE).WMP.wmiSCP_Alpha = *param;
-    (*pIE).pStream = NonNull::new(pStream);
+    (*pIE).pStream = Some(NonNull::from(&mut *pStream));
 
-    (*pIE).WMP.wmiSCP.pWStream = NonNull::new(pStream);
-    (*pIE).WMP.wmiSCP_Alpha.pWStream = NonNull::new(pStream);
+    (*pIE).WMP.wmiSCP.pWStream = Some(NonNull::from(&mut *pStream));
+    (*pIE).WMP.wmiSCP_Alpha.pWStream = Some(NonNull::from(pStream));
 
     WMP_errSuccess
 }
 
 /// Original function: `PKImageEncode_Terminate_WMP` at `original/jxrlib/jxrgluelib/JXRGlueJxr.c:760`.
-pub unsafe fn pk_image_encode_terminate_wmp(_pIE: *mut tagPKImageEncode) -> i32 {
+pub unsafe fn pk_image_encode_terminate_wmp(_pIE: &mut tagPKImageEncode) -> i32 {
     let err = WMP_errSuccess;
     err
 }
@@ -1328,7 +1312,7 @@ pub unsafe fn pk_image_encode_encode_content_init(
         && 0 == (cLine % 16)
         && 0 == (cbStride % 128)
     {
-        (*pIE).WMP.wmiI.fPaddedUserBuffer = crate::TRUE;
+        (*pIE).WMP.wmiI.fPaddedUserBuffer = 1;
     }
 
     if PI.cfColorFormat == ColorFormat::NComponent
@@ -1341,7 +1325,7 @@ pub unsafe fn pk_image_encode_encode_content_init(
 
     (*pIE).idxCurrentLine = 0;
 
-    (*pIE).WMP.wmiSCP.fMeasurePerf = crate::TRUE;
+    (*pIE).WMP.wmiSCP.fMeasurePerf = 1;
     let mut ctx_sc = None;
     if image_str_enc_init(
         std::ptr::addr_of_mut!((*pIE).WMP.wmiI),
@@ -1487,7 +1471,7 @@ pub unsafe fn pk_image_encode_encode_alpha_init(
     (*pIE).WMP.wmiSCP_Alpha.cfColorFormat = ColorFormat::YOnly;
 
     (*pIE).idxCurrentLine = 0;
-    (*pIE).WMP.wmiSCP_Alpha.fMeasurePerf = crate::TRUE;
+    (*pIE).WMP.wmiSCP_Alpha.fMeasurePerf = 1;
     let mut ctx_sc_alpha = None;
     if image_str_enc_init(
         std::ptr::addr_of_mut!((*pIE).WMP.wmiI_Alpha),
@@ -1639,15 +1623,14 @@ pub unsafe fn set_metadata(
 
 /// Original function: `PKImageEncode_SetColorContext_WMP` at `original/jxrlib/jxrgluelib/JXRGlueJxr.c:1038`.
 pub unsafe fn pk_image_encode_set_color_context_wmp(
-    pIE: *mut tagPKImageEncode,
+    pIE: &mut tagPKImageEncode,
     colorContext: Option<&[u8]>,
 ) -> i32 {
-    let Some(image_encode) = pIE.as_mut() else {
-        return WMP_errInvalidParameter;
-    };
     let Some(color_context) = colorContext else {
         return WMP_errInvalidParameter;
     };
+    let pIE = pIE as *mut tagPKImageEncode;
+    let image_encode = &mut *pIE;
 
     set_metadata(
         pIE,
@@ -1846,9 +1829,10 @@ pub unsafe fn pk_image_encode_set_photoshop_metadata_wmp(
 
 /// Original function: `PKImageEncode_SetDescriptiveMetadata_WMP` at `original/jxrlib/jxrgluelib/JXRGlueJxr.c:1144`.
 pub unsafe fn pk_image_encode_set_descriptive_metadata_wmp(
-    pIE: *mut tagPKImageEncode,
+    pIE: &mut tagPKImageEncode,
     pSrcMeta: Option<&DESCRIPTIVEMETADATA>,
 ) -> i32 {
+    let pIE = pIE as *mut tagPKImageEncode;
     let Some(src_meta) = pSrcMeta else {
         return WMP_errInvalidParameter;
     };
@@ -1888,11 +1872,12 @@ pub unsafe fn pk_image_encode_set_descriptive_metadata_wmp(
 
 /// Original function: `PKImageEncode_WritePixels_WMP` at `original/jxrlib/jxrgluelib/JXRGlueJxr.c:1178`.
 pub unsafe fn pk_image_encode_write_pixels_wmp(
-    pIE: *mut tagPKImageEncode,
+    pIE: &mut tagPKImageEncode,
     cLine: u32,
     pbPixels: &[u8],
     cbStride: u32,
 ) -> i32 {
+    let pIE = pIE as *mut tagPKImageEncode;
     let mut PI = tagPKPixelInfo::default();
 
     debug_assert!(BandedEncodeState::Uninitialized == (*pIE).WMP.eBandedEncState);
@@ -1932,30 +1917,32 @@ pub unsafe fn pk_image_encode_write_pixels_wmp(
 
 /// Original function: `PKImageEncode_WritePixelsBandedBegin_WMP` at `original/jxrlib/jxrgluelib/JXRGlueJxr.c:1220`.
 pub unsafe fn pk_image_encode_write_pixels_banded_begin_wmp(
-    pIE: *mut tagPKImageEncode,
-    pPATempFile: *mut WMPStream,
+    pIE: &mut tagPKImageEncode,
+    pPATempFile: Option<&mut WMPStream>,
 ) -> i32 {
+    let pIE = pIE as *mut tagPKImageEncode;
     debug_assert!(BandedEncodeState::Uninitialized == (*pIE).WMP.eBandedEncState);
     (*pIE).WMP.eBandedEncState = BandedEncodeState::Init;
-    (*pIE).WMP.pPATempFile = NonNull::new(pPATempFile);
+    (*pIE).WMP.pPATempFile = pPATempFile.map(NonNull::from);
 
     WMP_errSuccess
 }
 
 /// Original function: `PKImageEncode_WritePixelsBanded_WMP` at `original/jxrlib/jxrgluelib/JXRGlueJxr.c:1235`.
 pub unsafe fn pk_image_encode_write_pixels_banded_wmp(
-    pIE: *mut tagPKImageEncode,
+    pIE: &mut tagPKImageEncode,
     cLine: u32,
     pbPixels: *mut u8,
     cbStride: u32,
     fLastCall: i32,
 ) -> i32 {
+    let pIE = pIE as *mut tagPKImageEncode;
     let mut PI = tagPKPixelInfo::default();
-    let mut fPI = FALSE;
+    let mut fPI = 0;
     let eEncStateOrig = (*pIE).WMP.eBandedEncState;
     let pPATempFile = (*pIE).WMP.pPATempFile;
 
-    if fLastCall == FALSE && 0 != cLine % 16 {
+    if fLastCall == 0 && 0 != cLine % 16 {
         return WMP_errMustBeMultipleOf16LinesUntilLastCall;
     }
 
@@ -1966,7 +1953,7 @@ pub unsafe fn pk_image_encode_write_pixels_banded_wmp(
             return err;
         }
         (*pIE).WMP.bHasAlpha = (PI.grBit & PixelFormatFlags::HAS_ALPHA) != PixelFormatFlags::NONE;
-        fPI = TRUE;
+        fPI = 1;
 
         if (*pIE).WMP.bHasAlpha
             && AlphaMode::from_u8((*pIE).WMP.wmiSCP.uAlphaMode) == Some(AlphaMode::Planar)
@@ -1977,7 +1964,7 @@ pub unsafe fn pk_image_encode_write_pixels_banded_wmp(
     }
 
     if !(*pIE).fHeaderDone {
-        debug_assert!(fPI != FALSE);
+        debug_assert!(fPI != 0);
         let err = write_container_pre(pIE);
         if err != WMP_errSuccess {
             return err;
@@ -1999,7 +1986,7 @@ pub unsafe fn pk_image_encode_write_pixels_banded_wmp(
         }
         (*pIE).WMP.nOffImage = offPos as _;
 
-        debug_assert!(fPI != FALSE);
+        debug_assert!(fPI != 0);
         let err = pk_image_encode_encode_content_init(pIE, PI, cLine, pbPixels, cbStride);
         if err != WMP_errSuccess {
             return err;
@@ -2048,7 +2035,8 @@ pub unsafe fn pk_image_encode_write_pixels_banded_wmp(
 }
 
 /// Original function: `PKImageEncode_WritePixelsBandedEnd_WMP` at `original/jxrlib/jxrgluelib/JXRGlueJxr.c:1305`.
-pub unsafe fn pk_image_encode_write_pixels_banded_end_wmp(pIE: *mut tagPKImageEncode) -> i32 {
+pub unsafe fn pk_image_encode_write_pixels_banded_end_wmp(pIE: &mut tagPKImageEncode) -> i32 {
+    let pIE = pIE as *mut tagPKImageEncode;
     let Some(pMainStream) = (*pIE).WMP.wmiSCP.pWStream.map(NonNull::as_ptr) else {
         return WMP_errInvalidParameter;
     };
@@ -2133,10 +2121,11 @@ pub unsafe fn pk_image_encode_write_pixels_banded_end_wmp(pIE: *mut tagPKImageEn
 
 /// Original function: `PKImageEncode_Transcode_WMP` at `original/jxrlib/jxrgluelib/JXRGlueJxr.c:1360`.
 pub unsafe fn pk_image_encode_transcode_wmp(
-    pIE: *mut tagPKImageEncode,
+    pIE: &mut tagPKImageEncode,
     pID: *mut tagPKImageDecode,
     pParam: *mut tagCWMTranscodingParam,
 ) -> i32 {
+    let pIE = pIE as *mut tagPKImageEncode;
     let mut fResX: f32 = 0.0;
     let mut fResY: f32 = 0.0;
     let mut pixGUID = PKPixelFormatGUID::default();
@@ -2175,12 +2164,12 @@ pub unsafe fn pk_image_encode_transcode_wmp(
     if err != WMP_errSuccess {
         return err;
     }
-    err = set_pixel_format(pIE, pixGUID);
+    err = set_pixel_format(&mut *pIE, pixGUID);
     if err != WMP_errSuccess {
         return err;
     }
 
-    err = set_size(pIE, (*pParam).cWidth as i32, (*pParam).cHeight as i32);
+    err = set_size(&mut *pIE, (*pParam).cWidth as i32, (*pParam).cHeight as i32);
     if err != WMP_errSuccess {
         return err;
     }
@@ -2189,7 +2178,7 @@ pub unsafe fn pk_image_encode_transcode_wmp(
     if err != WMP_errSuccess {
         return err;
     }
-    err = set_resolution(pIE, fResX, fResY);
+    err = set_resolution(&mut *pIE, fResX, fResY);
     if err != WMP_errSuccess {
         return err;
     }
@@ -2234,17 +2223,13 @@ pub unsafe fn pk_image_encode_transcode_wmp(
         return err;
     }
 
-    if fPlanarAlpha != FALSE {
+    if fPlanarAlpha != 0 {
         tcParamAlpha = (*pParam).clone();
     }
 
-    let mut p_ws_dec_raw: *mut WMPStream = std::ptr::null_mut();
-    err = get_raw_stream(pID, Some(&mut p_ws_dec_raw));
-    if err != WMP_errSuccess {
-        return err;
-    }
-    let Some(p_ws_dec) = NonNull::new(p_ws_dec_raw) else {
-        return WMP_errInvalidParameter;
+    let p_ws_dec = match get_raw_stream(pID) {
+        Ok(p_ws_dec) => p_ws_dec,
+        Err(err) => return err,
     };
     let pWSDec = p_ws_dec.as_ptr();
     let Some(dec_set_pos) = (*pWSDec).SetPos else {
@@ -2260,7 +2245,7 @@ pub unsafe fn pk_image_encode_transcode_wmp(
     }
     (*pIE).WMP.nCbImage = offPos as i64 - (*pIE).WMP.nOffImage;
 
-    if fPlanarAlpha != FALSE {
+    if fPlanarAlpha != 0 {
         (*pIE).WMP.nOffAlpha = offPos as _;
 
         debug_assert!((*pID).WMP.wmiDEMisc.uAlphaOffset > 0);
@@ -2283,7 +2268,7 @@ pub unsafe fn pk_image_encode_transcode_wmp(
 }
 
 /// Original function: `PKImageEncode_CreateNewFrame_WMP` at `original/jxrlib/jxrgluelib/JXRGlueJxr.c:1438`.
-pub unsafe fn pk_image_encode_create_new_frame_wmp(_pIE: *mut tagPKImageEncode) -> i32 {
+pub unsafe fn pk_image_encode_create_new_frame_wmp(_pIE: &mut tagPKImageEncode) -> i32 {
     let err;
 
     err = WMP_errNotYetImplemented;
@@ -2291,103 +2276,24 @@ pub unsafe fn pk_image_encode_create_new_frame_wmp(_pIE: *mut tagPKImageEncode) 
     err
 }
 
-/// Original function: `PKImageEncode_Release_WMP` at `original/jxrlib/jxrgluelib/JXRGlueJxr.c:1455`.
-pub unsafe fn pk_image_encode_release_wmp(ppIE: &mut *mut tagPKImageEncode) -> i32 {
-    let Some(p_ie) = NonNull::new(*ppIE) else {
-        return WMP_errSuccess;
-    };
-    let pIE = p_ie.as_ptr();
-    if let Some(stream) = (*pIE).pStream {
-        let Some(close) = (*stream.as_ptr()).Close else {
-            return WMP_errInvalidParameter;
-        };
-        let mut p_stream = stream.as_ptr();
-        close(&mut p_stream);
-        (*pIE).pStream = NonNull::new(p_stream);
-    }
-
-    let image_encode = &mut *pIE;
-    for (byte_count, owner) in [
-        (
-            &mut image_encode.cbColorContext,
-            &mut image_encode.colorContextMemory,
-        ),
-        (
-            &mut image_encode.cbXMPMetadataByteCount,
-            &mut image_encode.xmpMetadataMemory,
-        ),
-        (
-            &mut image_encode.cbEXIFMetadataByteCount,
-            &mut image_encode.exifMetadataMemory,
-        ),
-        (
-            &mut image_encode.cbGPSInfoMetadataByteCount,
-            &mut image_encode.gpsInfoMetadataMemory,
-        ),
-        (
-            &mut image_encode.cbIPTCNAAMetadataByteCount,
-            &mut image_encode.iptcNAAMetadataMemory,
-        ),
-        (
-            &mut image_encode.cbPhotoshopMetadataByteCount,
-            &mut image_encode.photoshopMetadataMemory,
-        ),
-    ] {
-        *owner = None;
-        *byte_count = 0;
-    }
-
-    let desc_metadata = &mut (*pIE).sDescMetadata;
-    free_desc_metadata(&mut desc_metadata.pvarImageDescription);
-    free_desc_metadata(&mut desc_metadata.pvarCameraMake);
-    free_desc_metadata(&mut desc_metadata.pvarCameraModel);
-    free_desc_metadata(&mut desc_metadata.pvarSoftware);
-    free_desc_metadata(&mut desc_metadata.pvarDateTime);
-    free_desc_metadata(&mut desc_metadata.pvarArtist);
-    free_desc_metadata(&mut desc_metadata.pvarCopyright);
-    free_desc_metadata(&mut desc_metadata.pvarRatingStars);
-    free_desc_metadata(&mut desc_metadata.pvarRatingValue);
-    free_desc_metadata(&mut desc_metadata.pvarCaption);
-    free_desc_metadata(&mut desc_metadata.pvarDocumentName);
-    free_desc_metadata(&mut desc_metadata.pvarPageName);
-    free_desc_metadata(&mut desc_metadata.pvarPageNumber);
-    free_desc_metadata(&mut desc_metadata.pvarHostComputer);
-
-    let image_encode = std::mem::take(ppIE);
-    if !image_encode.is_null() {
-        drop(Box::from_raw(image_encode));
-    }
-    WMP_errSuccess
-}
-
 /// Original function: `PKImageEncode_Create_WMP` at `original/jxrlib/jxrgluelib/JXRGlueJxr.c:1499`.
-pub unsafe fn pk_image_encode_create_wmp(ppIE: &mut *mut tagPKImageEncode) -> i32 {
-    *ppIE = std::ptr::null_mut();
-    let err = pk_image_encode_create(ppIE);
-    if err != WMP_errSuccess {
-        return err;
-    }
+pub unsafe fn pk_image_encode_create_wmp_owned() -> Box<tagPKImageEncode> {
+    let mut image_encode = pk_image_encode_create_owned();
+    image_encode.Initialize = Some(pk_image_encode_initialize_wmp);
+    image_encode.Terminate = Some(pk_image_encode_terminate_wmp);
+    image_encode.SetColorContext = Some(pk_image_encode_set_color_context_wmp);
+    image_encode.SetDescriptiveMetadata = Some(pk_image_encode_set_descriptive_metadata_wmp);
+    image_encode.WritePixels = Some(pk_image_encode_write_pixels_wmp);
 
-    let Some(p_ie) = NonNull::new(*ppIE) else {
-        return WMP_errOutOfMemory;
-    };
-    let pIE = p_ie.as_ptr();
-    (*pIE).Initialize = Some(pk_image_encode_initialize_wmp);
-    (*pIE).Terminate = Some(pk_image_encode_terminate_wmp);
-    (*pIE).SetColorContext = Some(pk_image_encode_set_color_context_wmp);
-    (*pIE).SetDescriptiveMetadata = Some(pk_image_encode_set_descriptive_metadata_wmp);
-    (*pIE).WritePixels = Some(pk_image_encode_write_pixels_wmp);
+    image_encode.WritePixelsBandedBegin = Some(pk_image_encode_write_pixels_banded_begin_wmp);
+    image_encode.WritePixelsBanded = Some(pk_image_encode_write_pixels_banded_wmp);
+    image_encode.WritePixelsBandedEnd = Some(pk_image_encode_write_pixels_banded_end_wmp);
 
-    (*pIE).WritePixelsBandedBegin = Some(pk_image_encode_write_pixels_banded_begin_wmp);
-    (*pIE).WritePixelsBanded = Some(pk_image_encode_write_pixels_banded_wmp);
-    (*pIE).WritePixelsBandedEnd = Some(pk_image_encode_write_pixels_banded_end_wmp);
+    image_encode.Transcode = Some(pk_image_encode_transcode_wmp);
+    image_encode.CreateNewFrame = Some(pk_image_encode_create_new_frame_wmp);
+    image_encode.bWMP = true;
 
-    (*pIE).Transcode = Some(pk_image_encode_transcode_wmp);
-    (*pIE).CreateNewFrame = Some(pk_image_encode_create_new_frame_wmp);
-    (*pIE).Release = Some(pk_image_encode_release_wmp);
-    (*pIE).bWMP = true;
-
-    err
+    image_encode
 }
 
 /// Original function: `ParsePFDEntry` at `original/jxrlib/jxrgluelib/JXRGlueJxr.c:1531`.
@@ -2866,9 +2772,9 @@ pub unsafe fn read_container(pID: *mut tagPKImageDecode) -> i32 {
 /// Original function: `PKImageDecode_Initialize_WMP` at `original/jxrlib/jxrgluelib/JXRGlueJxr.c:1838`.
 pub unsafe fn pk_image_decode_initialize_wmp(
     pID: *mut tagPKImageDecode,
-    pWS: *mut WMPStream,
+    pWS: &mut WMPStream,
 ) -> i32 {
-    let mut err = pk_image_decode_initialize(pID, pWS);
+    let mut err = pk_image_decode_initialize(pID, &mut *pWS);
     if err != WMP_errSuccess {
         return err;
     }
@@ -2878,7 +2784,7 @@ pub unsafe fn pk_image_decode_initialize_wmp(
         return err;
     }
 
-    (*pID).WMP.wmiSCP.pWStream = NonNull::new(pWS);
+    (*pID).WMP.wmiSCP.pWStream = Some(NonNull::from(pWS));
     (*pID).WMP.DecoderCurrMBRow = 0;
     (*pID).WMP.cLinesDecoded = 0;
     (*pID).WMP.cLinesCropped = 0;
@@ -2936,26 +2842,21 @@ pub unsafe fn pk_image_decode_get_size_wmp(
 /// Original function: `PKImageDecode_GetRawStream_WMP` at `original/jxrlib/jxrgluelib/JXRGlueJxr.c:1904`.
 pub unsafe fn pk_image_decode_get_raw_stream_wmp(
     pID: *mut tagPKImageDecode,
-    ppWS: Option<&mut *mut WMPStream>,
-) -> i32 {
+) -> Result<NonNull<WMPStream>, i32> {
     let err;
-    let Some(out) = ppWS else {
-        return WMP_errInvalidParameter;
+    let Some(p_ws) = (*pID).pStream else {
+        return Err(WMP_errInvalidParameter);
     };
-    *out = std::ptr::null_mut();
-    let Some(pWS) = (*pID).pStream.map(NonNull::as_ptr) else {
-        return WMP_errInvalidParameter;
-    };
+    let pWS = p_ws.as_ptr();
     let Some(set_pos) = (*pWS).SetPos else {
-        return WMP_errInvalidParameter;
+        return Err(WMP_errInvalidParameter);
     };
     err = set_pos(&mut *pWS, (*pID).WMP.wmiDEMisc.uImageOffset as usize);
     if err != WMP_errSuccess {
-        return err;
+        return Err(err);
     }
-    *out = pWS;
 
-    err
+    Ok(p_ws)
 }
 
 /// Original function: `PKImageDecode_Copy_WMP` at `original/jxrlib/jxrgluelib/JXRGlueJxr.c:1919`.
@@ -3006,7 +2907,7 @@ pub unsafe fn pk_image_decode_copy_wmp(
         && 0 == (rect.Width % 16)
         && 0 == (cbStride % 128)
     {
-        (*pID).WMP.wmiI.fPaddedUserBuffer = TRUE;
+        (*pID).WMP.wmiI.fPaddedUserBuffer = 1;
     }
 
     if !(*pID).WMP.bHasAlpha
@@ -3018,7 +2919,7 @@ pub unsafe fn pk_image_decode_copy_wmp(
         } else {
             temp_alpha_mode = AlphaMode::None as u8;
         }
-        (*pID).WMP.wmiSCP.fMeasurePerf = TRUE;
+        (*pID).WMP.wmiSCP.fMeasurePerf = 1;
 
         let mut ctx_sc = None;
         if image_str_dec_init(
@@ -3075,7 +2976,7 @@ pub unsafe fn pk_image_decode_copy_wmp(
             _ => {}
         }
 
-        (*pID).WMP.wmiSCP_Alpha.fMeasurePerf = TRUE;
+        (*pID).WMP.wmiSCP_Alpha.fMeasurePerf = 1;
         err = set_pos(&mut *p_ws, (*pID).WMP.wmiDEMisc.uAlphaOffset as usize);
         if err != WMP_errSuccess {
             return err;
@@ -3300,58 +3201,17 @@ pub unsafe fn pk_image_decode_get_descriptive_metadata_wmp(
     err
 }
 
-/// Original function: `PKImageDecode_Release_WMP` at `original/jxrlib/jxrgluelib/JXRGlueJxr.c:2230`.
-pub unsafe fn pk_image_decode_release_wmp(ppID: &mut *mut tagPKImageDecode) -> i32 {
-    let Some(p_id) = NonNull::new(*ppID) else {
-        return WMP_errSuccess;
-    };
-    let pID = p_id.as_ptr();
-
-    let desc_metadata = &mut (*pID).WMP.sDescMetadata;
-    free_desc_metadata(&mut desc_metadata.pvarImageDescription);
-    free_desc_metadata(&mut desc_metadata.pvarCameraMake);
-    free_desc_metadata(&mut desc_metadata.pvarCameraModel);
-    free_desc_metadata(&mut desc_metadata.pvarSoftware);
-    free_desc_metadata(&mut desc_metadata.pvarDateTime);
-    free_desc_metadata(&mut desc_metadata.pvarArtist);
-    free_desc_metadata(&mut desc_metadata.pvarCopyright);
-    free_desc_metadata(&mut desc_metadata.pvarRatingStars);
-    free_desc_metadata(&mut desc_metadata.pvarRatingValue);
-    free_desc_metadata(&mut desc_metadata.pvarCaption);
-    free_desc_metadata(&mut desc_metadata.pvarDocumentName);
-    free_desc_metadata(&mut desc_metadata.pvarPageName);
-    free_desc_metadata(&mut desc_metadata.pvarPageNumber);
-    free_desc_metadata(&mut desc_metadata.pvarHostComputer);
-
-    let err = pk_image_decode_release(ppID);
-    if err != WMP_errSuccess {
-        return err;
-    }
-
-    WMP_errSuccess
-}
-
 /// Original function: `PKImageDecode_Create_WMP` at `original/jxrlib/jxrgluelib/JXRGlueJxr.c:2265`.
-pub unsafe fn pk_image_decode_create_wmp(ppID: &mut *mut tagPKImageDecode) -> i32 {
-    *ppID = std::ptr::null_mut();
-    let err = pk_image_decode_create(ppID);
-    if err != WMP_errSuccess {
-        return err;
-    }
+pub unsafe fn pk_image_decode_create_wmp_owned() -> Box<tagPKImageDecode> {
+    let mut image_decode = pk_image_decode_create_owned();
+    image_decode.Initialize = Some(pk_image_decode_initialize_wmp);
+    image_decode.GetSize = Some(pk_image_decode_get_size_wmp);
+    image_decode.GetRawStream = Some(pk_image_decode_get_raw_stream_wmp);
+    image_decode.Copy = Some(pk_image_decode_copy_wmp);
+    image_decode.GetColorContext = Some(pk_image_decode_get_color_context_wmp);
+    image_decode.GetDescriptiveMetadata = Some(pk_image_decode_get_descriptive_metadata_wmp);
 
-    let Some(p_id) = NonNull::new(*ppID) else {
-        return WMP_errOutOfMemory;
-    };
-    let pID = p_id.as_ptr();
-    (*pID).Initialize = Some(pk_image_decode_initialize_wmp);
-    (*pID).GetSize = Some(pk_image_decode_get_size_wmp);
-    (*pID).GetRawStream = Some(pk_image_decode_get_raw_stream_wmp);
-    (*pID).Copy = Some(pk_image_decode_copy_wmp);
-    (*pID).GetColorContext = Some(pk_image_decode_get_color_context_wmp);
-    (*pID).GetDescriptiveMetadata = Some(pk_image_decode_get_descriptive_metadata_wmp);
-    (*pID).Release = Some(pk_image_decode_release_wmp);
-
-    err
+    image_decode
 }
 
 #[cfg(test)]
@@ -3515,7 +3375,7 @@ mod tests {
                 panic!("missing copied byte metadata")
             };
             assert_eq!(dst_bytes, ascii);
-            free_desc_metadata(&mut dst);
+            dst = DPKPROPVARIANT::default();
             assert_eq!(dst.value, DpkPropVariantValue::Empty);
 
             assert_eq!(
@@ -3533,7 +3393,7 @@ mod tests {
                 panic!("missing copied wide metadata")
             };
             assert_eq!(dst_wide, &wide);
-            free_desc_metadata(&mut dst);
+            dst = DPKPROPVARIANT::default();
             assert_eq!(dst.value, DpkPropVariantValue::Empty);
 
             assert_eq!(

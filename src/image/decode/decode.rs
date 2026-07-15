@@ -3,7 +3,7 @@
 
 use std::ptr::NonNull;
 
-use crate::image::sys::adapthuff::{allocate, clean, CodingMode};
+use crate::image::sys::adapthuff::{allocate, CodingMode};
 use crate::image::sys::common::{CAdaptiveHuffman, NUMVLCTABLES};
 use crate::image::sys::image::{init_zigzag_scan, reset_coding_context};
 use crate::image::sys::strcodec::{CCodingContext, CWMImageStrCodec};
@@ -29,27 +29,6 @@ pub struct CWMDecoderParameters {
     pub offset_y: Vec<usize>,
 }
 
-/// Original function: `CleanAH` at `original/jxrlib/image/decode/decode.c:53`.
-pub unsafe fn clean_ah(
-    pp_ad_huff: &mut Option<NonNull<CAdaptiveHuffman>>,
-    p_ad_huff_owner: &mut Option<Box<CAdaptiveHuffman>>,
-) {
-    clean(p_ad_huff_owner);
-    *pp_ad_huff = None;
-}
-
-/// Original function: `CleanAHDec` at `original/jxrlib/image/decode/decode.c:66`.
-pub unsafe fn clean_ah_dec(sc: &mut CCodingContext) {
-    for kk in 0..NUMVLCTABLES {
-        clean_ah(
-            &mut sc.m_pAHexpt[kk as usize],
-            &mut sc.m_pAHexptMemory[kk as usize],
-        );
-    }
-    clean_ah(&mut sc.m_pAdaptHuffCBPCY, &mut sc.m_pAdaptHuffCBPCYMemory);
-    clean_ah(&mut sc.m_pAdaptHuffCBPCY1, &mut sc.m_pAdaptHuffCBPCY1Memory);
-}
-
 /// Original function: `InitializeAH` at `original/jxrlib/image/decode/decode.c:80`.
 pub unsafe fn initialize_ah(
     pp_ad_huff: &mut Option<NonNull<CAdaptiveHuffman>>,
@@ -68,14 +47,10 @@ pub unsafe fn initialize_ah(
 }
 
 /// Original function: `AllocateCodingContextDec` at `original/jxrlib/image/decode/decode.c:113`.
-pub unsafe fn allocate_coding_context_dec(p_sc: *mut CWMImageStrCodec, i_num_contexts: i32) -> i32 {
+pub unsafe fn allocate_coding_context_dec(sc: &mut CWMImageStrCodec, i_num_contexts: i32) -> i32 {
     const A_ALPHABET: [i32; NUMVLCTABLES as usize] = [
         5, 4, 8, 7, 7, 12, 6, 6, 12, 6, 6, 7, 7, 12, 6, 6, 12, 6, 6, 7, 7,
     ];
-
-    let Some(sc) = p_sc.as_mut() else {
-        return ICERR_ERROR;
-    };
 
     if i_num_contexts > crate::image::sys::windowsmediaphoto::MAX_TILES as i32 || i_num_contexts < 1
     {
@@ -89,9 +64,7 @@ pub unsafe fn allocate_coding_context_dec(p_sc: *mut CWMImageStrCodec, i_num_con
         return ICERR_ERROR;
     }
     contexts.resize_with(context_count, CCodingContext::default);
-    let mut contexts = contexts.into_boxed_slice();
-
-    sc.m_pCodingContext = NonNull::new(contexts.as_mut_ptr());
+    let contexts = contexts.into_boxed_slice();
     sc.cNumCodingContext = context_count;
     sc.pCodingContextMemory = Some(contexts);
     let i_cbp_size = if sc.m_param.cfColorFormat == ColorFormat::YOnly
@@ -104,7 +77,6 @@ pub unsafe fn allocate_coding_context_dec(p_sc: *mut CWMImageStrCodec, i_num_con
     };
 
     let Some(contexts) = sc.pCodingContextMemory.as_mut() else {
-        sc.m_pCodingContext = None;
         sc.cNumCodingContext = 0;
         return ICERR_ERROR;
     };
@@ -144,7 +116,8 @@ pub unsafe fn allocate_coding_context_dec(p_sc: *mut CWMImageStrCodec, i_num_con
         reset_coding_context_dec(context);
     }
     if allocation_failed {
-        free_coding_context_dec(sc);
+        sc.pCodingContextMemory = None;
+        sc.cNumCodingContext = 0;
         return ICERR_ERROR;
     }
 
@@ -187,29 +160,4 @@ pub unsafe fn reset_coding_context_dec(context: &mut CCodingContext) {
 
     init_zigzag_scan(context);
     reset_coding_context(context);
-}
-
-/// Original function: `FreeCodingContextDec` at `original/jxrlib/image/decode/decode.c:184`.
-pub unsafe fn free_coding_context_dec(sc: &mut CWMImageStrCodec) {
-    if let Some(contexts) = sc.pCodingContextMemory.as_mut() {
-        for context in contexts.iter_mut().take(sc.cNumCodingContext) {
-            clean_ah(
-                &mut context.m_pAdaptHuffCBPCY,
-                &mut context.m_pAdaptHuffCBPCYMemory,
-            );
-            clean_ah(
-                &mut context.m_pAdaptHuffCBPCY1,
-                &mut context.m_pAdaptHuffCBPCY1Memory,
-            );
-            for k in 0..NUMVLCTABLES {
-                clean_ah(
-                    &mut context.m_pAHexpt[k as usize],
-                    &mut context.m_pAHexptMemory[k as usize],
-                );
-            }
-        }
-    }
-    sc.pCodingContextMemory = None;
-    sc.m_pCodingContext = None;
-    sc.cNumCodingContext = 0;
 }

@@ -8,9 +8,6 @@
 
 //! Faithful Rust translation scaffold for JXRLib JPEG-XR.
 
-pub const FALSE: i32 = 0;
-pub const TRUE: i32 = 1;
-
 pub const ICERR_OK: i32 = 0;
 pub const ICERR_ERROR: i32 = -1;
 

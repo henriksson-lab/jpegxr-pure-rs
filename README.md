@@ -2,6 +2,7 @@
 
 Faithful Rust translation of the JXRLib JPEG-XR (based on JXRLib "JPEG XR Device Porting Kit v1.0 April 2013)
 
+* 2206-08-01: Added CI
 * 2026-07-26: API maybe stable; awaiting integration in one upstream library
 * 2026-07-15: Basic testing done
 

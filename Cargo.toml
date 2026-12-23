@@ -24,7 +24,6 @@ name = "jpegxr"
 path = "src/lib.rs"
 
 [dependencies]
-libc = "0.2"
 tempfile = "3"
 
 [dev-dependencies]

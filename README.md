@@ -2,6 +2,7 @@
 
 Faithful Rust translation of the JXRLib JPEG-XR (based on JXRLib "JPEG XR Device Porting Kit v1.0 April 2013)
 
+* 2026-12-23 **v0.2.0** — Hardened input validation and error handling. Fixed alpha, orientation, and metadata handling for better JPEG XR compliance.
 * 2206-08-01: Added CI
 * 2026-07-26: API maybe stable; awaiting integration in one upstream library
 * 2026-07-15: Basic testing done
@@ -10,8 +11,9 @@ Faithful Rust translation of the JXRLib JPEG-XR (based on JXRLib "JPEG XR Device
 
 Most users should probably first see if the existing original code works for them, unless they have
 reason otherwise. The original source may have newer features and it has had more love in terms of
-fixing bugs. In fact, we aim to replicate (logical) bugs if they are present, for the sake of reproducibility!
-(but then we might have added a few more bugs in the process)
+fixing bugs. We aim to match JXRLib wherever its behavior conforms to the
+[JPEG XR specification](https://www.itu.int/rec/T-REC-T.832). When the two differ,
+we follow the specification and add regression tests for the corrected behavior.
 
 There are however cases when you might prefer this Rust version. We generally agree with
 [this manifesto](https://rewrites.bio/) but more specifically:
@@ -57,9 +59,7 @@ But:
 * **If you are the author of the original code and wish to move to Rust, you can obtain ownership of
   this repository and crate**. Until then, our commitment is to offer an as-faithful-as-possible
   translation of a snapshot of your code. If we find serious bugs, we will report them to you.
-  Otherwise we will just replicate them, to ensure comparability across studies that claim to use
-  package XYZ v.666. Think of this like a fancy Ubuntu .deb-package of your software - that is how we
-  treat it
+  We document intentional differences from upstream so users can assess reproducibility.
 
 This blurb might be out of date. Go to
 [this page](https://github.com/henriksson-lab/rustification) for the latest information and further
@@ -160,7 +160,14 @@ python3 tools/extract-czi-jpegxr-fixtures.py \
 The integration tests in `tests/real_fixtures.rs` open the pinned fixtures
 through the translated decoder and compare decoded bytes against the local
 upstream `jpegxr` `0.3.1` JXRLib wrapper. This oracle is a dev-dependency only.
-The same integration test also runs translated transcode on `sample.jxr`,
+For BGRA fixtures with a separate alpha plane, the wrapper leaves the alpha
+channel untouched by default. The tests decode that plane separately with
+JXRLib as grayscale and compare all four channels. The encoder and transcoder
+write the alpha plane length in `ALPHA_BYTE_COUNT` as specified in T.832
+A.7.30. The decoder also accepts older JXRLib files that store the end offset
+in that field.
+
+The integration suite also runs translated transcode on `sample.jxr`,
 decodes the translated output with upstream JXRLib, and compares pixels against
 the source. Direct encode is covered by encoding decoded `red.jxr` pixels with
 the translated encoder and checking that upstream JXRLib can decode the result

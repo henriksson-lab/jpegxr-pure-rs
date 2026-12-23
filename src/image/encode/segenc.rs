@@ -89,31 +89,26 @@ pub unsafe fn encode_significant_abs_level(
     mut iAbsLevel: u32,
     pAHexpt: *mut CAdaptiveHuffman,
     pOut: *mut tagBitIOInfo,
-) {
+) -> Result<(), WmpError> {
     let iIndex: i32;
     let iFixed: i32;
     let aIndex: [i32; 16] = [0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5];
     let aFixedLength: [i32; 6] = [0, 0, 1, 2, 2, 2];
 
-    debug_assert!(iAbsLevel > 0);
+    // The escape code stores at most 29 trailing bits after the leading one.
+    if iAbsLevel == 0 || iAbsLevel > (1 << 30) {
+        return Err(WmpError::Fail);
+    }
     let Some(delta) = (*pAHexpt).m_pDelta else {
-        return;
+        return Err(WmpError::Fail);
     };
     let Some(table) = (*pAHexpt).m_pTable else {
-        return;
+        return Err(WmpError::Fail);
     };
     iAbsLevel = iAbsLevel.wrapping_sub(1);
     if iAbsLevel >= 16 {
-        let mut i = iAbsLevel as i32;
         iIndex = 6;
-        i >>= 5;
-        let mut iFixedMut: i32 = 4;
-        while i != 0 {
-            iFixedMut += 1;
-            debug_assert!(iFixedMut < 30);
-            i >>= 1;
-        }
-        iFixed = iFixedMut;
+        iFixed = iAbsLevel.ilog2() as i32;
 
         (*pAHexpt).m_iDiscriminant = (*pAHexpt)
             .m_iDiscriminant
@@ -149,6 +144,7 @@ pub unsafe fn encode_significant_abs_level(
         );
         put_bit32(pOut, iAbsLevel, iFixed as _);
     }
+    Ok(())
 }
 
 /// Original function: `encodeQPIndex` at `original/jxrlib/image/encode/segenc.c:104`.
@@ -231,8 +227,7 @@ pub unsafe fn encode_macroblock_dc(
 
     if (*pSC).m_param.bTranscode == 0 {
         if let Some(quantize) = (*pSC).Quantize {
-            // C discards this return (faithful to EncodeMacroblockDC)
-            let _ = quantize(&mut *pSC);
+            quantize(&mut *pSC)?;
         }
     }
 
@@ -245,7 +240,7 @@ pub unsafe fn encode_macroblock_dc(
         while j < i_channels {
             i_dc = (*p_mb_info).iBlockDC[j as usize][0];
             i_sign = (i_dc < 0) as i32;
-            i_dc = i_dc.abs();
+            i_dc = i_dc.checked_abs().ok_or(WmpError::Fail)?;
             i_qdc = i_dc >> i_model_bits;
 
             if i_qdc != 0 {
@@ -253,7 +248,7 @@ pub unsafe fn encode_macroblock_dc(
                 let Some(ahexpt) = (*pContext).m_pAHexpt[3] else {
                     return Err(WmpError::Fail);
                 };
-                encode_significant_abs_level(i_qdc as u32, ahexpt.as_ptr(), p_io);
+                encode_significant_abs_level(i_qdc as u32, ahexpt.as_ptr(), p_io)?;
                 *p_lm += 1;
             } else {
                 put_bit16z(p_io, 0, 1);
@@ -281,11 +276,11 @@ pub unsafe fn encode_macroblock_dc(
         };
         p_ah = ahexpt.as_ptr();
         i_dcy = (*p_mb_info).iBlockDC[0][0];
-        i_qdcy = i_dcy.abs();
+        i_qdcy = i_dcy.checked_abs().ok_or(WmpError::Fail)?;
         i_dcu = (*p_mb_info).iBlockDC[1][0];
-        i_qdcu = i_dcu.abs();
+        i_qdcu = i_dcu.checked_abs().ok_or(WmpError::Fail)?;
         i_dcv = (*p_mb_info).iBlockDC[2][0];
-        i_qdcv = i_dcv.abs();
+        i_qdcv = i_dcv.checked_abs().ok_or(WmpError::Fail)?;
         if i_model_bits != 0 {
             i_qdcy >>= i_model_bits;
         }
@@ -311,10 +306,10 @@ pub unsafe fn encode_macroblock_dc(
             let Some(ahexpt) = (*pContext).m_pAHexpt[3] else {
                 return Err(WmpError::Fail);
             };
-            encode_significant_abs_level(i_qdcy as u32, ahexpt.as_ptr(), p_io);
+            encode_significant_abs_level(i_qdcy as u32, ahexpt.as_ptr(), p_io)?;
             *p_lm += 1;
         }
-        put_bit16(p_io, i_dcy.abs() as u32, i_model_bits as u32);
+        put_bit16(p_io, i_dcy.unsigned_abs(), i_model_bits as u32);
         if i_dcy != 0 {
             put_bit16z(p_io, (i_dcy < 0) as u32, 1);
         }
@@ -326,10 +321,10 @@ pub unsafe fn encode_macroblock_dc(
             let Some(ahexpt) = (*pContext).m_pAHexpt[4] else {
                 return Err(WmpError::Fail);
             };
-            encode_significant_abs_level(i_qdcu as u32, ahexpt.as_ptr(), p_io);
+            encode_significant_abs_level(i_qdcu as u32, ahexpt.as_ptr(), p_io)?;
             *p_lm += 1;
         }
-        put_bit16(p_io, i_dcu.abs() as u32, i_model_bits as u32);
+        put_bit16(p_io, i_dcu.unsigned_abs(), i_model_bits as u32);
         if i_dcu != 0 {
             put_bit16z(p_io, (i_dcu < 0) as u32, 1);
         }
@@ -338,10 +333,10 @@ pub unsafe fn encode_macroblock_dc(
             let Some(ahexpt) = (*pContext).m_pAHexpt[4] else {
                 return Err(WmpError::Fail);
             };
-            encode_significant_abs_level(i_qdcv as u32, ahexpt.as_ptr(), p_io);
+            encode_significant_abs_level(i_qdcv as u32, ahexpt.as_ptr(), p_io)?;
             *p_lm += 1;
         }
-        put_bit16(p_io, i_dcv.abs() as u32, i_model_bits as u32);
+        put_bit16(p_io, i_dcv.unsigned_abs(), i_model_bits as u32);
         if i_dcv != 0 {
             put_bit16z(p_io, (i_dcv < 0) as u32, 1);
         }
@@ -1012,7 +1007,7 @@ pub unsafe fn encode_block(
 ) -> Result<(), WmpError> {
     let mut iLev = *aLocalCoef.add(1);
     let iSR = (*aLocalCoef.add(0) == 0) as i32;
-    let iSL = ((iLev + 1) as u32 > 2) as i32;
+    let iSL = (iLev.unsigned_abs() > 1) as i32;
     let mut iSRn = 1;
     if iNumNonzero == 1 {
         iSRn = 0;
@@ -1031,11 +1026,11 @@ pub unsafe fn encode_block(
     );
     let mut iCont = iSR & iSRn;
     if iSL != 0 {
-        let abs_lev = if iLev < 0 { iLev.wrapping_neg() } else { iLev };
+        let abs_lev = iLev.unsigned_abs();
         let Some(ahexpt) = pAHexpt[(6 + iContextOffset + iCont) as usize] else {
             return Err(WmpError::Fail);
         };
-        encode_significant_abs_level((abs_lev - 1) as u32, ahexpt.as_ptr(), pOut);
+        encode_significant_abs_level(abs_lev - 1, ahexpt.as_ptr(), pOut)?;
     }
     if iSR == 0 {
         let Some(ahexpt) = pAHexpt[0] else {
@@ -1071,7 +1066,7 @@ pub unsafe fn encode_block(
             iSRn = 2;
         }
         iLev = *aLocalCoef.add((k * 2 + 1) as usize);
-        let iSL = ((iLev + 1) as u32 > 2) as i32;
+        let iSL = (iLev.unsigned_abs() > 1) as i32;
         iIndex = iSRn * 2 + iSL;
         encode_index(
             bChroma,
@@ -1085,11 +1080,11 @@ pub unsafe fn encode_block(
 
         iCont &= iSRn;
         if iSL != 0 {
-            let abs_lev = if iLev < 0 { iLev.wrapping_neg() } else { iLev };
+            let abs_lev = iLev.unsigned_abs();
             let Some(ahexpt) = pAHexpt[(6 + iContextOffset + iCont) as usize] else {
                 return Err(WmpError::Fail);
             };
-            encode_significant_abs_level((abs_lev - 1) as u32, ahexpt.as_ptr(), pOut);
+            encode_significant_abs_level(abs_lev - 1, ahexpt.as_ptr(), pOut)?;
         }
         k += 1;
     }
@@ -1571,9 +1566,7 @@ pub unsafe fn encode_macroblock_highpass(
     }
 
     code_cbp(p_sc, p_context, i_mbx, i_mby, p_io)?;
-    if code_coeffs(p_sc, p_context, i_mbx, i_mby, p_io, p_io_fl).is_err() {
-        return Err(WmpError::Fail);
-    }
+    code_coeffs(p_sc, p_context, i_mbx, i_mby, p_io, p_io_fl)?;
 
     if (*p_sc).m_bResetContext != 0 {
         adapt_highpass_enc(&mut *p_context);

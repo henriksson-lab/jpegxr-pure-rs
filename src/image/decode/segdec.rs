@@ -353,6 +353,9 @@ pub unsafe fn decode_significant_run(
     pIO: *mut tagBitIOInfo,
 ) -> Option<i32> {
     let aRemap: [i32; 15] = [1, 2, 3, 5, 7, 1, 2, 3, 5, 7, 1, 2, 3, 4, 5];
+    if !(1..=14).contains(&iMaxRun) {
+        return None;
+    }
     let iBin = gSignificantRunBin[iMaxRun as usize];
 
     if iMaxRun < 5 {
@@ -379,7 +382,7 @@ pub unsafe fn decode_significant_run(
     if iFLC != 0 {
         iRun += get_bit16(&mut *pIO, iFLC as u32) as i32;
     }
-    Some(iRun)
+    (iRun <= iMaxRun).then_some(iRun)
 }
 
 /// Original function: `DecodeFirstIndex` at `original/jxrlib/image/decode/segdec.c:392`.
@@ -489,6 +492,9 @@ pub unsafe fn decode_block(
     iLocation += *aLocalCoef.add(0) + 1;
 
     while iSRn != 0 {
+        if iLocation >= 16 {
+            return None;
+        }
         iSR = iSRn & 1;
         *aLocalCoef.add((iNumNonzero * 2) as usize) = 0;
         if iSR == 0 {
@@ -553,12 +559,12 @@ pub unsafe fn decode_block_highpass(
     let mut iCont = iSR & iSRn;
     let mut iSign = get_sign(&mut *pIO);
 
-    let mut iLevel = (iQP ^ iSign) - iSign;
+    let mut iLevel = (iQP ^ iSign).checked_sub(iSign)?;
     if (iIndex & 2) != 0 {
         let Some(ahexpt) = *pAHexpt.add((6 + iContextOffset + iCont) as usize) else {
             return Some(0);
         };
-        iLevel *= decode_significant_abs_level(ahexpt.as_ptr(), pIO)?;
+        iLevel = iLevel.checked_mul(decode_significant_abs_level(ahexpt.as_ptr(), pIO)?)?;
     }
     if iSR == 0 {
         let Some(ahexpt) = *pAHexpt.add(0) else {
@@ -577,6 +583,9 @@ pub unsafe fn decode_block_highpass(
     iLoc = (iLoc + 1) & 0xf;
 
     while iSRn != 0 {
+        if iLoc == 0 {
+            return None;
+        }
         iSR = iSRn & 1;
         if iSR == 0 {
             let Some(ahexpt) = *pAHexpt.add(0) else {
@@ -602,12 +611,12 @@ pub unsafe fn decode_block_highpass(
         iCont &= iSRn;
         iSign = get_sign(&mut *pIO);
 
-        iLevel = (iQP ^ iSign) - iSign;
+        iLevel = (iQP ^ iSign).checked_sub(iSign)?;
         if (iIndex & 1) != 0 {
             let Some(ahexpt) = *pAHexpt.add((6 + iContextOffset + iCont) as usize) else {
                 return Some(0);
             };
-            iLevel *= decode_significant_abs_level(ahexpt.as_ptr(), pIO)?;
+            iLevel = iLevel.checked_mul(decode_significant_abs_level(ahexpt.as_ptr(), pIO)?)?;
         }
 
         *pCoef.add((*pScan.add(iLoc as usize)).uScan as usize) = iLevel;
@@ -648,7 +657,7 @@ pub unsafe fn decode_block_adaptive(
     }
 
     if bNoSkip != 0 {
-        let iQP1 = iQP << iModelBits;
+        let iQP1 = iQP.checked_mul(1 << iModelBits)?;
         iNumNonzero = decode_block_highpass(bChroma, pAdHuff, pIO, iQP1, pCoeffs, pScan)?;
     }
     if iFlex != 0 {
@@ -662,29 +671,30 @@ pub unsafe fn decode_block_adaptive(
                 let pk = pCoeffs.add(*pOrder.add(k as usize) as usize);
                 if *pk < 0 {
                     let fine = get_bit16(&mut *pIOFL, iFlex as u32) as i32;
-                    *pk -= fine;
+                    *pk = (*pk).checked_sub(fine)?;
                 } else if *pk > 0 {
                     let fine = get_bit16(&mut *pIOFL, iFlex as u32) as i32;
-                    *pk += fine;
+                    *pk = (*pk).checked_add(fine)?;
                 } else {
                     *pk = get_bit16s(&mut *pIOFL, iFlex as u32);
                 }
                 k += 1;
             }
         } else {
-            let iQP1 = iQP << iTrim;
+            let iQP1 = iQP.checked_mul(1 << iTrim)?;
             k = 1;
             while k < 16 {
                 let order = *pOrder.add(k as usize);
                 let kk = *pCoeffs.add(order as usize);
                 if kk < 0 {
                     let fine = get_bit16(&mut *pIOFL, iFlex as u32) as i32;
-                    *pCoeffs.add(order as usize) -= iQP1 * fine;
+                    *pCoeffs.add(order as usize) = kk.checked_sub(iQP1.checked_mul(fine)?)?;
                 } else if kk > 0 {
                     let fine = get_bit16(&mut *pIOFL, iFlex as u32) as i32;
-                    *pCoeffs.add(order as usize) += iQP1 * fine;
+                    *pCoeffs.add(order as usize) = kk.checked_add(iQP1.checked_mul(fine)?)?;
                 } else {
-                    *pCoeffs.add(order as usize) = iQP1 * get_bit16s(&mut *pIOFL, iFlex as u32);
+                    *pCoeffs.add(order as usize) =
+                        iQP1.checked_mul(get_bit16s(&mut *pIOFL, iFlex as u32))?;
                 }
                 k += 1;
             }
@@ -754,7 +764,7 @@ pub unsafe fn decode_coeffs(
         let mut i_block = 0;
         while i_block < i_n_blocks {
             read_is(p_io)?;
-            if p_io != p_io_fl {
+            if p_io != p_io_fl && (*p_sc).WMISCP.sbSubband != Subband::NoFlexbits {
                 read_is(p_io_fl)?;
             }
 
@@ -913,6 +923,26 @@ pub unsafe fn decode_qp_index(pIO: *mut tagBitIOInfo, cBits: u8) -> u8 {
     get_bit16(&mut *pIO, cBits as u32).wrapping_add(1) as u8
 }
 
+// A zero coarse coefficient only consumes a sign bit if the fine bits are nonzero.
+unsafe fn refine_lowpass(
+    coeff: &mut i32,
+    io: &mut tagBitIOInfo,
+    bits: u32,
+    wide: bool,
+) -> Result<(), WmpError> {
+    let fine = if wide {
+        crate::image::sys::strcodec::get_bit32(io, bits)
+    } else {
+        get_bit16(io, bits)
+    } as i32;
+    let negative = *coeff < 0 || (*coeff == 0 && fine != 0 && get_bool16(io) != 0);
+    *coeff = coeff
+        .checked_mul(1 << bits)
+        .and_then(|coarse| coarse.checked_add(if negative { -fine } else { fine }))
+        .ok_or(WmpError::Fail)?;
+    Ok(())
+}
+
 /// Original function: `DecodeMacroblockLowpass` at `original/jxrlib/image/decode/segdec.c:781`.
 pub unsafe fn decode_macroblock_lowpass(
     p_sc: *mut CWMImageStrCodec,
@@ -949,6 +979,10 @@ pub unsafe fn decode_macroblock_lowpass(
         .add((*p_sc).cTileColumn);
     if (*p_sc).WMISCP.bfBitstreamFormat != BitstreamFormat::Spatial && (*p_tile).cBitsLP > 0 {
         (*p_mb_info).iQIndexLP = decode_qp_index(p_io, (*p_tile).cBitsLP);
+        // Frequency mode reads this index after the DC decoder's range checks.
+        if (*p_mb_info).iQIndexLP >= (*p_tile).cNumQPLP {
+            return Err(WmpError::Fail);
+        }
     }
 
     let mut k = 0;
@@ -1101,83 +1135,24 @@ pub unsafe fn decode_macroblock_lowpass(
                 let dc2 = dc2.as_ptr();
                 k = 1;
                 while k < if cf == ColorFormat::Yuv420 { 4 } else { 8 } {
-                    if *dc1.add(k as usize) > 0 {
-                        *dc1.add(k as usize) <<= i_model_bits;
-                        *dc1.add(k as usize) += if use_wide_get_bits {
-                            crate::image::sys::strcodec::get_bit32(&mut *p_io, i_model_bits as u32)
-                        } else {
-                            get_bit16(&mut *p_io, i_model_bits as u32)
-                        } as i32;
-                    } else if *dc1.add(k as usize) < 0 {
-                        *dc1.add(k as usize) <<= i_model_bits;
-                        *dc1.add(k as usize) -= if use_wide_get_bits {
-                            crate::image::sys::strcodec::get_bit32(&mut *p_io, i_model_bits as u32)
-                        } else {
-                            get_bit16(&mut *p_io, i_model_bits as u32)
-                        } as i32;
-                    } else {
-                        *dc1.add(k as usize) = if use_wide_get_bits {
-                            crate::image::sys::strcodec::get_bit32(&mut *p_io, i_model_bits as u32)
-                        } else {
-                            get_bit16(&mut *p_io, i_model_bits as u32)
-                        } as i32;
-                        if *dc1.add(k as usize) != 0 && get_bool16(&mut *p_io) != 0 {
-                            *dc1.add(k as usize) = -*dc1.add(k as usize);
-                        }
-                    }
-
-                    if *dc2.add(k as usize) > 0 {
-                        *dc2.add(k as usize) <<= i_model_bits;
-                        *dc2.add(k as usize) += if use_wide_get_bits {
-                            crate::image::sys::strcodec::get_bit32(&mut *p_io, i_model_bits as u32)
-                        } else {
-                            get_bit16(&mut *p_io, i_model_bits as u32)
-                        } as i32;
-                    } else if *dc2.add(k as usize) < 0 {
-                        *dc2.add(k as usize) <<= i_model_bits;
-                        *dc2.add(k as usize) -= if use_wide_get_bits {
-                            crate::image::sys::strcodec::get_bit32(&mut *p_io, i_model_bits as u32)
-                        } else {
-                            get_bit16(&mut *p_io, i_model_bits as u32)
-                        } as i32;
-                    } else {
-                        *dc2.add(k as usize) = if use_wide_get_bits {
-                            crate::image::sys::strcodec::get_bit32(&mut *p_io, i_model_bits as u32)
-                        } else {
-                            get_bit16(&mut *p_io, i_model_bits as u32)
-                        } as i32;
-                        if *dc2.add(k as usize) != 0 && get_bool16(&mut *p_io) != 0 {
-                            *dc2.add(k as usize) = -*dc2.add(k as usize);
-                        }
+                    for channel in [dc1, dc2] {
+                        refine_lowpass(
+                            &mut *channel.add(k as usize),
+                            &mut *p_io,
+                            i_model_bits as u32,
+                            use_wide_get_bits,
+                        )?;
                     }
                     k += 1;
                 }
             } else {
-                k = 1;
-                while k < 16 {
-                    if *p_coeffs.add(k as usize) > 0 {
-                        *p_coeffs.add(k as usize) <<= i_model_bits;
-                        *p_coeffs.add(k as usize) += if use_wide_get_bits {
-                            crate::image::sys::strcodec::get_bit32(&mut *p_io, i_model_bits as u32)
-                        } else {
-                            get_bit16(&mut *p_io, i_model_bits as u32)
-                        } as i32;
-                    } else if *p_coeffs.add(k as usize) < 0 {
-                        *p_coeffs.add(k as usize) <<= i_model_bits;
-                        *p_coeffs.add(k as usize) -= if use_wide_get_bits {
-                            crate::image::sys::strcodec::get_bit32(&mut *p_io, i_model_bits as u32)
-                        } else {
-                            get_bit16(&mut *p_io, i_model_bits as u32)
-                        } as i32;
-                    } else {
-                        let r1 = peek_bit16(&*p_io, (i_model_bits + 1) as u32) as i32;
-                        *p_coeffs.add(k as usize) = ((r1 >> 1) ^ (-(r1 & 1))) + (r1 & 1);
-                        flush_bit16(
-                            &mut *p_io,
-                            (i_model_bits + (*p_coeffs.add(k as usize) != 0) as i32) as u32,
-                        );
-                    }
-                    k += 1;
+                for index in 1..16 {
+                    refine_lowpass(
+                        &mut *p_coeffs.add(index),
+                        &mut *p_io,
+                        i_model_bits as u32,
+                        use_wide_get_bits,
+                    )?;
                 }
             }
         }
@@ -1196,8 +1171,7 @@ pub unsafe fn decode_macroblock_lowpass(
     );
 
     if (*p_sc).m_bResetContext != 0 {
-        // C discards this return (faithful to DecodeMacroblockLowpass)
-        let _ = adapt_lowpass_dec(&mut *p_context);
+        adapt_lowpass_dec(&mut *p_context)?;
     }
 
     Ok(())
@@ -1257,7 +1231,7 @@ pub unsafe fn decode_macroblock_dc(
     if cf == ColorFormat::YOnly || cf == ColorFormat::Cmyk || cf == ColorFormat::NComponent {
         i = 0;
         while i < i_channels {
-            let mut i_qdcy = 0;
+            let mut i_qdcy = 0_i32;
             if get_bool16(&mut *p_io) != 0 {
                 let Some(ahexpt) = (*p_context).m_pAHexpt[3] else {
                     return Err(WmpError::Fail);
@@ -1267,8 +1241,10 @@ pub unsafe fn decode_macroblock_dc(
                 *p_lm += 1;
             }
             if i_model_bits != 0 {
-                i_qdcy =
-                    (i_qdcy << i_model_bits) | get_bit16(&mut *p_io, i_model_bits as u32) as i32;
+                i_qdcy = i_qdcy
+                    .checked_mul(1 << i_model_bits)
+                    .ok_or(WmpError::Fail)?
+                    | get_bit16(&mut *p_io, i_model_bits as u32) as i32;
             }
             if i_qdcy != 0 && get_bool16(&mut *p_io) != 0 {
                 i_qdcy = -i_qdcy;
@@ -1300,7 +1276,10 @@ pub unsafe fn decode_macroblock_dc(
             *p_lm += 1;
         }
         if i_model_bits != 0 {
-            i_qdcy = (i_qdcy << i_model_bits) | get_bit16(&mut *p_io, i_model_bits as u32) as i32;
+            i_qdcy = i_qdcy
+                .checked_mul(1 << i_model_bits)
+                .ok_or(WmpError::Fail)?
+                | get_bit16(&mut *p_io, i_model_bits as u32) as i32;
         }
         if i_qdcy != 0 && get_bool16(&mut *p_io) != 0 {
             i_qdcy = -i_qdcy;
@@ -1318,7 +1297,10 @@ pub unsafe fn decode_macroblock_dc(
             *p_lm += 1;
         }
         if i_model_bits != 0 {
-            i_qdcu = (i_qdcu << i_model_bits) | get_bit16(&mut *p_io, i_model_bits as u32) as i32;
+            i_qdcu = i_qdcu
+                .checked_mul(1 << i_model_bits)
+                .ok_or(WmpError::Fail)?
+                | get_bit16(&mut *p_io, i_model_bits as u32) as i32;
         }
         if i_qdcu != 0 && get_bool16(&mut *p_io) != 0 {
             i_qdcu = -i_qdcu;
@@ -1333,7 +1315,10 @@ pub unsafe fn decode_macroblock_dc(
             *p_lm += 1;
         }
         if i_model_bits != 0 {
-            i_qdcv = (i_qdcv << i_model_bits) | get_bit16(&mut *p_io, i_model_bits as u32) as i32;
+            i_qdcv = i_qdcv
+                .checked_mul(1 << i_model_bits)
+                .ok_or(WmpError::Fail)?
+                | get_bit16(&mut *p_io, i_model_bits as u32) as i32;
         }
         if i_qdcv != 0 && get_bool16(&mut *p_io) != 0 {
             i_qdcv = -i_qdcv;
@@ -1428,8 +1413,7 @@ pub unsafe fn decode_macroblock_highpass(
     }
 
     if (*p_sc).m_bResetContext != 0 {
-        // C discards this return (faithful to DecodeMacroblockHighpass)
-        let _ = adapt_highpass_dec(&mut *p_context);
+        adapt_highpass_dec(&mut *p_context)?;
     }
 
     Ok(())

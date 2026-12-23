@@ -1577,9 +1577,7 @@ pub unsafe fn pk_codec_factory_create_decoder_from_file(
         return Err(crate::WmpError::UnsupportedFormat);
     }
 
-    let Ok(mut stream) = create_ws_file_owned(filename, WsFileMode::Read) else {
-        return Err(crate::WmpError::InvalidParameter);
-    };
+    let mut stream = create_ws_file_owned(filename, WsFileMode::Read)?;
     let mut codec: Option<PKCodec> = None;
     pk_codec_factory_create_codec(iid_ptr, &mut codec)?;
     let decoder = match codec {
@@ -1620,8 +1618,8 @@ pub unsafe fn pk_image_encode_initialize(
     _param: Option<&tagWmpStrCodecParam>,
     _cbParam: usize,
 ) -> Result<(), crate::WmpError> {
-    encoder.pStream = Some(NonNull::from(&mut *pStream));
     let mut stream = NonNull::from(pStream);
+    encoder.pStream = Some(stream);
     encoder.guidPixFormat = GUID_PKPixelFormatDontCare;
     encoder.fResX = 96.0;
     encoder.fResY = 96.0;
@@ -2019,8 +2017,8 @@ pub unsafe fn pk_image_decode_initialize(
 ) -> Result<(), crate::WmpError> {
     let decoder = &mut *pID;
 
-    decoder.pStream = Some(NonNull::from(&mut *pStream));
     let mut stream = NonNull::from(pStream);
+    decoder.pStream = Some(stream);
     decoder.guidPixFormat = GUID_PKPixelFormatDontCare;
     decoder.fResX = 96.0;
     decoder.fResY = 96.0;
@@ -2029,10 +2027,7 @@ pub unsafe fn pk_image_decode_initialize(
     let Some(get_pos) = (*stream.as_ptr()).GetPos else {
         return Err(crate::WmpError::AbstractMethod);
     };
-    let err = get_pos(stream.as_mut(), &mut decoder.offStart);
-    if err.is_err() {
-        return Ok(());
-    }
+    get_pos(stream.as_mut(), &mut decoder.offStart)?;
 
     decoder.WMP.wmiDEMisc = tagWmpDEMisc::default();
 

@@ -2,7 +2,7 @@
 // Keep one Rust item per original C item; replace stubs bottom-up.
 
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::ptr::NonNull;
 
 use super::windowsmediaphoto::{
@@ -393,8 +393,6 @@ pub struct CWMImageStrCodec {
     pub(crate) ppWStreamFileMemory: Option<Vec<Option<Box<WMPStream>>>>,
     pub(crate) ppWStreamListMemory: Option<Vec<Option<Box<WMPListStream>>>>,
     pub cWStreamMemory: usize,
-    pub ppTempFileNameMemory: Option<Vec<PathBuf>>,
-    pub cTempFileMemory: usize,
     pub m_pNextSC: Option<NonNull<CWMImageStrCodec>>,
     pub pNextSCMemory: Option<Box<CWMImageStrCodec>>,
     pub m_bSecondary: i32,
@@ -701,6 +699,10 @@ pub unsafe fn create_ws_file_owned(
         return Err(WmpError::FileIO);
     };
 
+    Ok(ws_from_file(file))
+}
+
+pub(crate) fn ws_from_file(file: std::fs::File) -> Box<WMPStream> {
     let mut stream = Box::new(WMPStream::default());
     stream.state.file.file = Some(file);
     stream.state.file.eos = 0;
@@ -710,7 +712,7 @@ pub unsafe fn create_ws_file_owned(
     stream.SetPos = Some(set_pos_ws_file);
     stream.GetPos = Some(get_pos_ws_file);
 
-    Ok(stream)
+    stream
 }
 
 /// Original function: `EOSWS_File` at `original/jxrlib/image/sys/strcodec.c:307`.
@@ -721,18 +723,24 @@ pub unsafe fn eos_ws_file(pWS: &WMPStream) -> i32 {
 
 /// Original function: `ReadWS_File` at `original/jxrlib/image/sys/strcodec.c:312`.
 pub unsafe fn read_ws_file(pWS: &mut WMPStream, buffer: &mut [u8]) -> Result<(), crate::WmpError> {
-    let Some(file) = pWS.state.file.file.as_mut() else {
-        return Err(crate::WmpError::FileIO);
-    };
-    if buffer.is_empty() {
-        pWS.state.file.eos = 0;
-        return Ok(());
-    }
-    if file.read_exact(buffer).is_err() {
-        pWS.state.file.eos = 1;
-        return Err(crate::WmpError::FileIO);
-    }
     pWS.state.file.eos = 0;
+    let Some(file) = pWS.state.file.file.as_mut() else {
+        return Err(WmpError::FileIO);
+    };
+    // Packet readers pad the last short read. Preserve the prefix and only
+    // signal EOF when the file actually returns zero bytes.
+    let mut remaining = buffer;
+    while !remaining.is_empty() {
+        match file.read(remaining) {
+            Ok(0) => {
+                pWS.state.file.eos = 1;
+                return Err(WmpError::FileIO);
+            }
+            Ok(n) => remaining = &mut remaining[n..],
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return Err(WmpError::FileIO),
+        }
+    }
     Ok(())
 }
 
@@ -772,7 +780,7 @@ pub unsafe fn get_pos_ws_file(
     };
     match file.stream_position() {
         Ok(position) => {
-            *poffPos = position as usize;
+            *poffPos = usize::try_from(position).map_err(|_| WmpError::BufferOverflow)?;
             Ok(())
         }
         Err(_) => Err(crate::WmpError::FileIO),
@@ -1695,11 +1703,18 @@ pub unsafe fn get_size_write(pIO: *mut tagBitIOInfo) -> u32 {
 }
 
 /// Original function: `getPosRead` at `original/jxrlib/image/sys/strcodec.c:1055`.
-pub unsafe fn get_pos_read(pIO: *mut tagBitIOInfo) -> u32 {
+pub unsafe fn get_pos_read(pIO: *mut tagBitIOInfo) -> Result<usize, WmpError> {
     let io = &*pIO;
-    let cb_cached =
-        (io.pbStart.addr() + PACKETLENGTH * 2 - io.pbCurrent.addr()) - (io.cBitsUsed / 8) as usize;
-    (io.offRef - cb_cached) as u32
+    let cached = io
+        .pbStart
+        .addr()
+        .checked_add(PACKETLENGTH * 2)
+        .and_then(|end| end.checked_sub(io.pbCurrent.addr()))
+        .and_then(|bytes| bytes.checked_sub((io.cBitsUsed / 8) as usize))
+        .ok_or(WmpError::BufferOverflow)?;
+    io.offRef
+        .checked_sub(cached)
+        .ok_or(WmpError::BufferOverflow)
 }
 
 /// Original function: `attachISRead` at `original/jxrlib/image/sys/strcodec.c:1065`.
@@ -1739,19 +1754,18 @@ pub unsafe fn attach_is_read(
         if !is_eos {
             return Err(err);
         }
-        let bytes_read = if let Some(get_pos) = stream.as_ref().GetPos {
-            let mut position = io.offRef;
-            if get_pos(stream.as_mut(), &mut position).is_ok() && position >= io.offRef {
-                (position - io.offRef).min(PACKETLENGTH * 2)
-            } else {
-                0
-            }
-        } else {
-            0
-        };
+        let mut position = io.offRef;
+        get_pos(stream.as_mut(), &mut position)?;
+        let bytes_read = position
+            .checked_sub(io.offRef)
+            .filter(|&len| len <= PACKETLENGTH * 2)
+            .ok_or(WmpError::FileIO)?;
         packets[bytes_read..].fill(0);
     }
-    io.offRef += PACKETLENGTH * 2;
+    io.offRef = io
+        .offRef
+        .checked_add(PACKETLENGTH * 2)
+        .ok_or(WmpError::BufferOverflow)?;
 
     io.uiAccumulator = load4_be(std::slice::from_raw_parts(io.pbStart, 4));
 
@@ -1790,19 +1804,19 @@ pub unsafe fn read_is(pIO: *mut tagBitIOInfo) -> Result<(), crate::WmpError> {
             if !is_eos {
                 return Err(err);
             }
-            let bytes_read = if let Some(get_pos) = pWS.as_ref().GetPos {
-                let mut position = io.offRef;
-                if get_pos(pWS.as_mut(), &mut position).is_ok() && position >= io.offRef {
-                    (position - io.offRef).min(PACKETLENGTH)
-                } else {
-                    0
-                }
-            } else {
-                0
-            };
+            let get_pos = pWS.as_ref().GetPos.ok_or(WmpError::FileIO)?;
+            let mut position = io.offRef;
+            get_pos(pWS.as_mut(), &mut position)?;
+            let bytes_read = position
+                .checked_sub(io.offRef)
+                .filter(|&len| len <= PACKETLENGTH)
+                .ok_or(WmpError::FileIO)?;
             packet[bytes_read..].fill(0);
         }
-        io.offRef += PACKETLENGTH;
+        io.offRef = io
+            .offRef
+            .checked_add(PACKETLENGTH)
+            .ok_or(WmpError::BufferOverflow)?;
 
         let Some(shadow_end) = io.pbStart.addr().checked_add(4) else {
             return Err(crate::WmpError::BufferOverflow);
@@ -1835,9 +1849,8 @@ pub unsafe fn detach_is_read(pIO: *mut tagBitIOInfo) -> Result<(), crate::WmpErr
     debug_assert_eq!(0, (*pIO).cBitsUsed % 8);
     read_is(pIO)?;
 
+    let position = get_pos_read(pIO)?;
     let io = &mut *pIO;
-    let cb_remain = (io.pbStart.addr() + PACKETLENGTH * 2)
-        .wrapping_sub(io.pbCurrent.addr() + (io.cBitsUsed / 8) as usize);
     let Some(pWS) = pWS else {
         return Err(crate::WmpError::FileIO);
     };
@@ -1845,7 +1858,7 @@ pub unsafe fn detach_is_read(pIO: *mut tagBitIOInfo) -> Result<(), crate::WmpErr
     let Some(set_pos) = pWS.as_ref().SetPos else {
         return Err(crate::WmpError::FileIO);
     };
-    set_pos(pWS.as_mut(), io.offRef.wrapping_sub(cb_remain))?;
+    set_pos(pWS.as_mut(), position)?;
 
     io.pWS = None;
     Ok(())
@@ -2389,8 +2402,15 @@ mod tests {
             assert_eq!(get_size_read(&mut read_io), (PACKETLENGTH * 2 - 12) as u32);
             assert_eq!(
                 get_pos_read(&mut read_io),
-                10_000 - (PACKETLENGTH * 2 - 12) as u32
+                Ok(10_000 - (PACKETLENGTH * 2 - 12))
             );
+            read_io.offRef = usize::MAX;
+            assert_eq!(
+                get_pos_read(&mut read_io),
+                Ok(usize::MAX - (PACKETLENGTH * 2 - 12))
+            );
+            read_io.offRef = 0;
+            assert_eq!(get_pos_read(&mut read_io), Err(WmpError::BufferOverflow));
             assert_eq!(get_size_write(&mut write_io), 7);
             assert_eq!(
                 get_size_write(&mut wrapped_write_io),
@@ -2509,10 +2529,9 @@ mod tests {
 
     #[test]
     fn attach_read_and_read_is_fill_original_pre_object_packet_buffer() {
-        let alloc_size = PACKETLENGTH * 2 + std::mem::size_of::<tagBitIOInfo>();
-        let mut backing = vec![0usize; alloc_size.div_ceil(std::mem::size_of::<usize>())];
-        let base = backing.as_mut_ptr().cast::<u8>();
-        let pio = unsafe { base.add(PACKETLENGTH * 2).cast::<tagBitIOInfo>() };
+        let mut block = Box::<BitIoBlock>::default();
+        let base = block.packet.as_mut_ptr();
+        let pio = std::ptr::addr_of_mut!(block.io);
         let mut input = vec![0_u8; PACKETLENGTH * 3];
 
         for (idx, byte) in input.iter_mut().enumerate() {
@@ -2520,19 +2539,7 @@ mod tests {
         }
 
         unsafe {
-            std::ptr::write(
-                pio,
-                tagBitIOInfo {
-                    uiShadow: 0,
-                    uiAccumulator: 0,
-                    cBitsUsed: 99,
-                    iMask: 0,
-                    pbStart: std::ptr::null_mut(),
-                    pbCurrent: std::ptr::null_mut(),
-                    pWS: None,
-                    offRef: 0,
-                },
-            );
+            (*pio).cBitsUsed = 99;
             let mut stream = create_ws_memory_owned(Some(&mut input));
             let stream_ptr: *mut WMPStream = &mut *stream;
             assert!(attach_is_read(pio, stream_ptr).is_ok());
@@ -2567,6 +2574,21 @@ mod tests {
     }
 
     #[test]
+    fn packet_reader_propagates_file_errors_instead_of_padding() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = std::fs::File::create(dir.path().join("write-only")).unwrap();
+        let mut stream = ws_from_file(file);
+        let mut block = Box::<BitIoBlock>::default();
+        unsafe {
+            assert_eq!(
+                attach_is_read(std::ptr::addr_of_mut!(block.io), &mut *stream),
+                Err(WmpError::FileIO)
+            );
+            assert_eq!(eos_ws_file(&stream), 0);
+        }
+    }
+
+    #[test]
     fn read_is_zero_pads_file_eof_without_discarding_partial_packet() {
         let path = std::env::temp_dir().join(format!(
             "jpegxr-pure-rs-read-is-eof-{}-{}.bin",
@@ -2574,10 +2596,9 @@ mod tests {
             1
         ));
         let mut input = vec![0_u8; PACKETLENGTH * 2 + 3];
-        let alloc_size = PACKETLENGTH * 2 + std::mem::size_of::<tagBitIOInfo>();
-        let mut backing = vec![0usize; alloc_size.div_ceil(std::mem::size_of::<usize>())];
-        let base = backing.as_mut_ptr().cast::<u8>();
-        let pio = unsafe { base.add(PACKETLENGTH * 2).cast::<tagBitIOInfo>() };
+        let mut block = Box::<BitIoBlock>::default();
+        let base = block.packet.as_mut_ptr();
+        let pio = std::ptr::addr_of_mut!(block.io);
 
         for (idx, byte) in input.iter_mut().enumerate() {
             *byte = (idx & 0xff) as u8;
@@ -2585,19 +2606,6 @@ mod tests {
         std::fs::write(&path, &input).expect("temporary packet input should be written");
 
         unsafe {
-            std::ptr::write(
-                pio,
-                tagBitIOInfo {
-                    uiShadow: 0,
-                    uiAccumulator: 0,
-                    cBitsUsed: 0,
-                    iMask: 0,
-                    pbStart: std::ptr::null_mut(),
-                    pbCurrent: std::ptr::null_mut(),
-                    pWS: None,
-                    offRef: 0,
-                },
-            );
             let mut stream = create_ws_file_owned(path.as_path(), WsFileMode::Read)
                 .expect("file stream creation should succeed");
             assert!(attach_is_read(pio, &mut *stream).is_ok());
@@ -2617,10 +2625,8 @@ mod tests {
 
     #[test]
     fn detach_is_read_flushes_to_byte_restores_stream_position_and_clears_stream() {
-        let alloc_size = PACKETLENGTH * 2 + std::mem::size_of::<tagBitIOInfo>();
-        let mut backing = vec![0usize; alloc_size.div_ceil(std::mem::size_of::<usize>())];
-        let base = backing.as_mut_ptr().cast::<u8>();
-        let pio = unsafe { base.add(PACKETLENGTH * 2).cast::<tagBitIOInfo>() };
+        let mut block = Box::<BitIoBlock>::default();
+        let pio = std::ptr::addr_of_mut!(block.io);
         let mut input = vec![0_u8; PACKETLENGTH * 2];
         let mut pos = usize::MAX;
 
@@ -2629,28 +2635,13 @@ mod tests {
         }
 
         unsafe {
-            std::ptr::write(
-                pio,
-                tagBitIOInfo {
-                    uiShadow: 0,
-                    uiAccumulator: 0,
-                    cBitsUsed: 0,
-                    iMask: 0,
-                    pbStart: std::ptr::null_mut(),
-                    pbCurrent: std::ptr::null_mut(),
-                    pWS: None,
-                    offRef: 0,
-                },
-            );
             let mut stream = create_ws_memory_owned(Some(&mut input));
             let stream_ptr: *mut WMPStream = &mut *stream;
             assert!(attach_is_read(pio, stream_ptr).is_ok());
             assert!(detach_is_read(pio).is_ok());
             assert!((*pio).pWS.is_none());
             assert!(get_pos_ws_memory(&mut *stream, &mut pos).is_ok());
-            let cb_remain = ((*pio).pbStart as usize + PACKETLENGTH * 2)
-                .wrapping_sub((*pio).pbCurrent as usize + ((*pio).cBitsUsed / 8) as usize);
-            assert_eq!(pos, (*pio).offRef.wrapping_sub(cb_remain));
+            assert_eq!(pos, 0);
         }
     }
 

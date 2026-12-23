@@ -8,8 +8,8 @@ use crate::image::decode::strdec::{
 use crate::image::encode::strenc::{image_str_enc_encode, image_str_enc_init, image_str_enc_term};
 use crate::image::sys::strcodec::CWMImageStrCodec;
 use crate::image::sys::windowsmediaphoto::{
-    tagCWMImageBufferInfo, tagCWMTranscodingParam, AlphaMode, BitDepthLayout, Orientation,
-    WMPStream,
+    tagCWMIStrCodecParam, tagCWMImageBufferInfo, tagCWMImageInfo, tagCWMTranscodingParam,
+    AlphaMode, Orientation, WMPStream,
 };
 use crate::jxrgluelib::jxrglue::{
     pixel_format_lookup, pk_image_decode_create_owned, pk_image_decode_initialize,
@@ -46,27 +46,34 @@ pub unsafe fn calc_metadata_size_lpstr(
     inactive_metadata: &mut u16,
     offset_size: &mut u32,
     count: Option<&mut u32>,
-) {
-    if DpkVarType::Empty != var.vt {
-        let DpkPropVariantValue::Bytes(data) = &var.value else {
-            return;
-        };
-        let Some(first_null) = data.iter().position(|&byte| byte == 0) else {
-            return;
-        };
-        let uiLenWithNull = (first_null + 1) as u32;
-        debug_assert_eq!(DpkVarType::LpStr, var.vt);
-
-        if uiLenWithNull > 4 {
-            *offset_size = (*offset_size).wrapping_add(uiLenWithNull);
-        }
-
-        if let Some(count) = count {
-            *count = uiLenWithNull;
-        }
-    } else {
-        *inactive_metadata = (*inactive_metadata).wrapping_add(1);
+) -> Result<(), crate::WmpError> {
+    use crate::WmpError::{BufferOverflow, InvalidParameter};
+    if var.vt == DpkVarType::Empty {
+        *inactive_metadata = inactive_metadata.checked_add(1).ok_or(BufferOverflow)?;
+        return Ok(());
     }
+    let (DpkVarType::LpStr, DpkPropVariantValue::Bytes(data)) = (&var.vt, &var.value) else {
+        return Err(InvalidParameter);
+    };
+    // UTF8 fields may contain several null-terminated strings. Strip
+    // only the trailing zero padding added by read_binary_data.
+    if data.last() != Some(&0) {
+        return Err(InvalidParameter);
+    }
+    let len = data.iter().rposition(|&b| b != 0).map_or(1, |i| i + 2);
+    if data[..len].windows(2).any(|pair| pair == [0, 0])
+        || std::str::from_utf8(&data[..len]).is_err()
+    {
+        return Err(InvalidParameter);
+    }
+    let len = u32::try_from(len).map_err(|_| BufferOverflow)?;
+    if len > 4 {
+        checked_advance_metadata_offset(offset_size, len)?;
+    }
+    if let Some(count) = count {
+        *count = len;
+    }
+    Ok(())
 }
 
 /// Original function: `CalcMetadataSizeLPWSTR` at `original/jxrlib/jxrgluelib/JXRGlueJxr.c:60`.
@@ -75,28 +82,28 @@ pub unsafe fn calc_metadata_size_lpwstr(
     inactive_metadata: &mut u16,
     offset_size: &mut u32,
     count: Option<&mut u32>,
-) {
-    if DpkVarType::Empty != var.vt {
-        let DpkPropVariantValue::Wide(data) = &var.value else {
-            return;
-        };
-        let Some(first_null) = data.iter().position(|&unit| unit == 0) else {
-            return;
-        };
-        let cch = first_null as u32;
-        let uiCBWithNull = std::mem::size_of::<u16>() as u32 * cch.wrapping_add(1);
-        debug_assert_eq!(DpkVarType::LpWStr, var.vt);
-
-        if uiCBWithNull > 4 {
-            *offset_size = (*offset_size).wrapping_add(uiCBWithNull);
-        }
-
-        if let Some(count) = count {
-            *count = uiCBWithNull;
-        }
-    } else {
-        *inactive_metadata = (*inactive_metadata).wrapping_add(1);
+) -> Result<(), crate::WmpError> {
+    use crate::WmpError::{BufferOverflow, InvalidParameter};
+    if var.vt == DpkVarType::Empty {
+        *inactive_metadata = inactive_metadata.checked_add(1).ok_or(BufferOverflow)?;
+        return Ok(());
     }
+    let (DpkVarType::LpWStr, DpkPropVariantValue::Wide(data)) = (&var.vt, &var.value) else {
+        return Err(InvalidParameter);
+    };
+    let end = data
+        .iter()
+        .position(|&unit| unit == 0)
+        .ok_or(InvalidParameter)?;
+    let len = (end + 1).checked_mul(2).ok_or(BufferOverflow)?;
+    let len = u32::try_from(len).map_err(|_| BufferOverflow)?;
+    if len > 4 {
+        checked_advance_metadata_offset(offset_size, len)?;
+    }
+    if let Some(count) = count {
+        *count = len;
+    }
+    Ok(())
 }
 
 /// Original function: `CalcMetadataSizeUI2` at `original/jxrlib/jxrgluelib/JXRGlueJxr.c:81`.
@@ -131,91 +138,27 @@ pub unsafe fn calc_metadata_offset_size(
     inactive_metadata: &mut u16,
     metadata_size: &mut u32,
 ) -> Result<(), crate::WmpError> {
-    let err = Ok(());
-
-    calc_metadata_size_lpstr(
-        &(*p_ie).sDescMetadata.pvarImageDescription,
-        inactive_metadata,
-        metadata_size,
-        None,
-    );
-    calc_metadata_size_lpstr(
-        &(*p_ie).sDescMetadata.pvarCameraMake,
-        inactive_metadata,
-        metadata_size,
-        None,
-    );
-    calc_metadata_size_lpstr(
-        &(*p_ie).sDescMetadata.pvarCameraModel,
-        inactive_metadata,
-        metadata_size,
-        None,
-    );
-    calc_metadata_size_lpstr(
-        &(*p_ie).sDescMetadata.pvarSoftware,
-        inactive_metadata,
-        metadata_size,
-        None,
-    );
-    calc_metadata_size_lpstr(
-        &(*p_ie).sDescMetadata.pvarDateTime,
-        inactive_metadata,
-        metadata_size,
-        None,
-    );
-    calc_metadata_size_lpstr(
-        &(*p_ie).sDescMetadata.pvarArtist,
-        inactive_metadata,
-        metadata_size,
-        None,
-    );
-    calc_metadata_size_lpstr(
-        &(*p_ie).sDescMetadata.pvarCopyright,
-        inactive_metadata,
-        metadata_size,
-        None,
-    );
-    calc_metadata_size_ui2(
-        &(*p_ie).sDescMetadata.pvarRatingStars,
-        inactive_metadata,
-        metadata_size,
-    );
-    calc_metadata_size_ui2(
-        &(*p_ie).sDescMetadata.pvarRatingValue,
-        inactive_metadata,
-        metadata_size,
-    );
-    calc_metadata_size_lpwstr(
-        &(*p_ie).sDescMetadata.pvarCaption,
-        inactive_metadata,
-        metadata_size,
-        None,
-    );
-    calc_metadata_size_lpstr(
-        &(*p_ie).sDescMetadata.pvarDocumentName,
-        inactive_metadata,
-        metadata_size,
-        None,
-    );
-    calc_metadata_size_lpstr(
-        &(*p_ie).sDescMetadata.pvarPageName,
-        inactive_metadata,
-        metadata_size,
-        None,
-    );
-    calc_metadata_size_ui4(
-        &(*p_ie).sDescMetadata.pvarPageNumber,
-        inactive_metadata,
-        metadata_size,
-    );
-    calc_metadata_size_lpstr(
-        &(*p_ie).sDescMetadata.pvarHostComputer,
-        inactive_metadata,
-        metadata_size,
-        None,
-    );
-
-    err
+    let desc = &(*p_ie).sDescMetadata;
+    // Alignment depends on the order used by write_container_pre.
+    for field in [
+        &desc.pvarDocumentName,
+        &desc.pvarImageDescription,
+        &desc.pvarCameraMake,
+        &desc.pvarCameraModel,
+        &desc.pvarPageName,
+        &desc.pvarSoftware,
+        &desc.pvarDateTime,
+        &desc.pvarArtist,
+        &desc.pvarHostComputer,
+        &desc.pvarCopyright,
+    ] {
+        calc_metadata_size_lpstr(field, inactive_metadata, metadata_size, None)?;
+    }
+    calc_metadata_size_lpwstr(&desc.pvarCaption, inactive_metadata, metadata_size, None)?;
+    calc_metadata_size_ui2(&desc.pvarRatingStars, inactive_metadata, metadata_size);
+    calc_metadata_size_ui2(&desc.pvarRatingValue, inactive_metadata, metadata_size);
+    calc_metadata_size_ui4(&desc.pvarPageNumber, inactive_metadata, metadata_size);
+    Ok(())
 }
 
 /// Original function: `CopyDescMetadata` at `original/jxrlib/jxrgluelib/JXRGlueJxr.c:134`.
@@ -293,127 +236,65 @@ pub unsafe fn write_desc_metadata(
     };
     let p_ws = &mut *p_ws.as_ptr();
     let p_de_misc = &mut image_encode.WMP.wmiDEMisc;
-    let mut ui_metadata_offset_size = 0;
-    let mut ui_count = 0;
-    let mut ui_data_written_to_offset = 0;
-    let mut ui_temp = 0;
+    use crate::WmpError::{BufferOverflow, InvalidParameter};
 
-    if p_de_misc.uDescMetadataOffset == 0 || p_de_misc.uDescMetadataByteCount == 0 {
-        return Ok(());
-    }
-
-    if *curr_desc_metadata_offset > p_de_misc.uDescMetadataByteCount {
-        return Err(crate::WmpError::BufferOverflow);
-    }
-
-    match var.vt {
-        DpkVarType::Empty => {}
-        DpkVarType::LpStr => {
-            let DpkPropVariantValue::Bytes(data) = &var.value else {
-                return Err(crate::WmpError::InvalidParameter);
-            };
-            if !data.iter().any(|&byte| byte == 0) {
-                return Err(crate::WmpError::InvalidParameter);
-            }
-            calc_metadata_size_lpstr(
-                var,
-                &mut ui_temp,
-                &mut ui_metadata_offset_size,
-                Some(&mut ui_count),
-            );
-            wmp_de.uCount = ui_count;
-            let Some(value_or_offset) = p_de_misc
-                .uDescMetadataOffset
-                .checked_add(*curr_desc_metadata_offset)
-            else {
-                return Err(crate::WmpError::BufferOverflow);
-            };
-            wmp_de.uValueOrOffset = value_or_offset;
-            let err = write_wmp_de(
-                p_ws,
-                off_pos,
-                wmp_de,
-                Some(data.as_slice()),
-                Some(&mut ui_data_written_to_offset),
-            );
-            if err.is_err() {
-                return err;
-            }
+    // Inline entries still occupy a directory slot when the entire metadata
+    // payload fits in the directory.
+    let mut wide_bytes = Vec::new();
+    let data = match (&var.vt, &var.value) {
+        (DpkVarType::Empty, _) => return Ok(()),
+        (DpkVarType::LpStr, DpkPropVariantValue::Bytes(bytes)) => {
+            let mut len = 0;
+            calc_metadata_size_lpstr(var, &mut 0, &mut 0, Some(&mut len))?;
+            Some(&bytes[..len as usize])
         }
-        DpkVarType::LpWStr => {
-            let DpkPropVariantValue::Wide(data) = &var.value else {
-                return Err(crate::WmpError::InvalidParameter);
-            };
-            if !data.iter().any(|&unit| unit == 0) {
-                return Err(crate::WmpError::InvalidParameter);
+        (DpkVarType::LpWStr, DpkPropVariantValue::Wide(units)) => {
+            let end = units.iter().position(|&u| u == 0).ok_or(InvalidParameter)?;
+            let len = (end + 1).checked_mul(2).ok_or(BufferOverflow)?;
+            wide_bytes
+                .try_reserve_exact(len)
+                .map_err(|_| crate::WmpError::OutOfMemory)?;
+            for unit in &units[..=end] {
+                wide_bytes.extend_from_slice(&unit.to_le_bytes());
             }
-            calc_metadata_size_lpwstr(
-                var,
-                &mut ui_temp,
-                &mut ui_metadata_offset_size,
-                Some(&mut ui_count),
-            );
-            wmp_de.uCount = ui_count;
-            let Some(value_or_offset) = p_de_misc
-                .uDescMetadataOffset
-                .checked_add(*curr_desc_metadata_offset)
-            else {
-                return Err(crate::WmpError::BufferOverflow);
-            };
-            wmp_de.uValueOrOffset = value_or_offset;
-            let Some(byte_count) = data.len().checked_mul(std::mem::size_of::<u16>()) else {
-                return Err(crate::WmpError::BufferOverflow);
-            };
-            let data_bytes = std::slice::from_raw_parts(data.as_ptr().cast::<u8>(), byte_count);
-            let err = write_wmp_de(
-                p_ws,
-                off_pos,
-                wmp_de,
-                Some(data_bytes),
-                Some(&mut ui_data_written_to_offset),
-            );
-            if err.is_err() {
-                return err;
-            }
+            Some(wide_bytes.as_slice())
         }
-        DpkVarType::Ui2 => {
-            calc_metadata_size_ui2(var, &mut ui_temp, &mut ui_metadata_offset_size);
-            wmp_de.uCount = 1;
-            let DpkPropVariantValue::Ui2(value) = &var.value else {
-                return Err(crate::WmpError::InvalidParameter);
-            };
-            wmp_de.uValueOrOffset = *value as u32;
-            let err = write_wmp_de(p_ws, off_pos, wmp_de, None, None);
-            if err.is_err() {
-                return err;
-            }
+        (DpkVarType::Ui2, DpkPropVariantValue::Ui2(value)) => {
+            wmp_de.uValueOrOffset = u32::from(*value);
+            None
         }
-        DpkVarType::Ui4 => {
-            calc_metadata_size_ui4(var, &mut ui_temp, &mut ui_metadata_offset_size);
-            wmp_de.uCount = 1;
-            let DpkPropVariantValue::Ui4(value) = &var.value else {
-                return Err(crate::WmpError::InvalidParameter);
-            };
+        (DpkVarType::Ui4, DpkPropVariantValue::Ui4(value)) => {
             wmp_de.uValueOrOffset = *value;
-            let err = write_wmp_de(p_ws, off_pos, wmp_de, None, None);
-            if err.is_err() {
-                return err;
-            }
+            None
         }
-        _ => {
-            debug_assert!(false);
-            return Err(crate::WmpError::NotYetImplemented);
-        }
-    }
-
-    let Some(next_offset) = curr_desc_metadata_offset.checked_add(ui_data_written_to_offset) else {
-        return Err(crate::WmpError::BufferOverflow);
+        _ => return Err(InvalidParameter),
     };
-    if next_offset > p_de_misc.uDescMetadataByteCount {
-        return Err(crate::WmpError::BufferOverflow);
-    }
-    *curr_desc_metadata_offset = next_offset;
 
+    wmp_de.uCount = if let Some(bytes) = data {
+        u32::try_from(bytes.len()).map_err(|_| BufferOverflow)?
+    } else if wmp_de.uTag == WMP_tagPageNumber {
+        // T.832 Table A.4 stores the page and total as a pair of USHORTs.
+        wmp_de.uType = WMP_typSHORT;
+        2
+    } else {
+        1
+    };
+    let mut next = *curr_desc_metadata_offset;
+    if wmp_de.uCount > 4 {
+        if p_de_misc.uDescMetadataOffset == 0 {
+            return Err(BufferOverflow);
+        }
+        let relative = checked_advance_metadata_offset(&mut next, wmp_de.uCount)?;
+        wmp_de.uValueOrOffset = p_de_misc
+            .uDescMetadataOffset
+            .checked_add(relative)
+            .ok_or(BufferOverflow)?;
+    }
+    if next > p_de_misc.uDescMetadataByteCount {
+        return Err(BufferOverflow);
+    }
+    write_wmp_de(p_ws, off_pos, wmp_de, data, None)?;
+    *curr_desc_metadata_offset = next;
     Ok(())
 }
 
@@ -421,18 +302,15 @@ fn checked_advance_metadata_offset(
     image_offset: &mut u32,
     byte_count: u32,
 ) -> Result<u32, crate::WmpError> {
-    let offset = *image_offset;
-    *image_offset = image_offset
+    // T.832 A.7.5 requires even offsets for out-of-line values. Padding
+    // separates payloads and is excluded from their element counts.
+    let offset = image_offset
+        .checked_add(*image_offset & 1)
+        .ok_or(crate::WmpError::BufferOverflow)?;
+    *image_offset = offset
         .checked_add(byte_count)
         .ok_or(crate::WmpError::BufferOverflow)?;
     Ok(offset)
-}
-
-fn checked_align_metadata_offset(image_offset: &mut u32) -> Result<(), crate::WmpError> {
-    *image_offset = image_offset
-        .checked_add(*image_offset & 1)
-        .ok_or(crate::WmpError::BufferOverflow)?;
-    Ok(())
 }
 
 /// Original function: `WriteContainerPre` at `original/jxrlib/jxrgluelib/JXRGlueJxr.c:279`.
@@ -493,8 +371,8 @@ pub unsafe fn write_container_pre(pIE: *mut tagPKImageEncode) -> Result<(), crat
         },
         tagWmpDE {
             uTag: WMP_tagPageNumber,
-            uType: WMP_typLONG,
-            uCount: 1,
+            uType: WMP_typSHORT,
+            uCount: 2,
             uValueOrOffset: u32::MAX,
         },
         tagWmpDE {
@@ -767,7 +645,8 @@ pub unsafe fn write_container_pre(pIE: *mut tagPKImageEncode) -> Result<(), crat
                 }
             }
         }
-        if (*pIE).cbXMPMetadataByteCount > 0 {
+        // Byte payloads of up to four bytes fit in the directory value field.
+        if (*pIE).cbXMPMetadataByteCount > 4 {
             match checked_advance_metadata_offset(
                 &mut (*pDEMisc).uImageOffset,
                 (*pIE).cbXMPMetadataByteCount,
@@ -779,7 +658,7 @@ pub unsafe fn write_container_pre(pIE: *mut tagPKImageEncode) -> Result<(), crat
                 }
             }
         }
-        if (*pIE).cbIPTCNAAMetadataByteCount > 0 {
+        if (*pIE).cbIPTCNAAMetadataByteCount > 4 {
             match checked_advance_metadata_offset(
                 &mut (*pDEMisc).uImageOffset,
                 (*pIE).cbIPTCNAAMetadataByteCount,
@@ -791,7 +670,7 @@ pub unsafe fn write_container_pre(pIE: *mut tagPKImageEncode) -> Result<(), crat
                 }
             }
         }
-        if (*pIE).cbPhotoshopMetadataByteCount > 0 {
+        if (*pIE).cbPhotoshopMetadataByteCount > 4 {
             match checked_advance_metadata_offset(
                 &mut (*pDEMisc).uImageOffset,
                 (*pIE).cbPhotoshopMetadataByteCount,
@@ -804,20 +683,12 @@ pub unsafe fn write_container_pre(pIE: *mut tagPKImageEncode) -> Result<(), crat
             }
         }
         if (*pIE).cbEXIFMetadataByteCount > 0 {
-            (*pDEMisc).uEXIFMetadataOffset = (*pDEMisc).uImageOffset;
-            if let Err(e) = checked_align_metadata_offset(&mut (*pDEMisc).uImageOffset) {
-                err = Err(e);
-                break 'cleanup;
-            }
-            if let Err(e) = checked_advance_metadata_offset(
+            (*pDEMisc).uEXIFMetadataOffset = checked_advance_metadata_offset(
                 &mut (*pDEMisc).uImageOffset,
                 (*pIE).cbEXIFMetadataByteCount,
-            ) {
-                err = Err(e);
-                break 'cleanup;
-            }
+            )?;
         }
-        if (*pIE).cbColorContext > 0 {
+        if (*pIE).cbColorContext > 4 {
             match checked_advance_metadata_offset(
                 &mut (*pDEMisc).uImageOffset,
                 (*pIE).cbColorContext,
@@ -830,18 +701,10 @@ pub unsafe fn write_container_pre(pIE: *mut tagPKImageEncode) -> Result<(), crat
             }
         }
         if (*pIE).cbGPSInfoMetadataByteCount > 0 {
-            (*pDEMisc).uGPSInfoMetadataOffset = (*pDEMisc).uImageOffset;
-            if let Err(e) = checked_align_metadata_offset(&mut (*pDEMisc).uImageOffset) {
-                err = Err(e);
-                break 'cleanup;
-            }
-            if let Err(e) = checked_advance_metadata_offset(
+            (*pDEMisc).uGPSInfoMetadataOffset = checked_advance_metadata_offset(
                 &mut (*pDEMisc).uImageOffset,
                 (*pIE).cbGPSInfoMetadataByteCount,
-            ) {
-                err = Err(e);
-                break 'cleanup;
-            }
+            )?;
         }
 
         err = put_u_short(&mut *pWS, offPos, cWmpDEs);
@@ -982,19 +845,6 @@ pub unsafe fn write_container_pre(pIE: *mut tagPKImageEncode) -> Result<(), crat
                 break 'cleanup;
             };
             let mut uiTemp: u32;
-            if ((*pDEMisc).uEXIFMetadataOffset & 1) != 0 {
-                err = set_pos(&mut *pWS, (*pDEMisc).uEXIFMetadataOffset as usize);
-                if err.is_err() {
-                    break 'cleanup;
-                }
-                err = write(&mut *pWS, &zero[..1]);
-                if err.is_err() {
-                    break 'cleanup;
-                }
-            }
-            (*pDEMisc).uEXIFMetadataOffset = (*pDEMisc)
-                .uEXIFMetadataOffset
-                .wrapping_add((*pDEMisc).uEXIFMetadataOffset & 1);
             wmpDE.uValueOrOffset = (*pDEMisc).uEXIFMetadataOffset;
             err = write_wmp_de(&mut *pWS, &mut offPos, &wmpDE, None, None);
             if err.is_err() {
@@ -1078,19 +928,6 @@ pub unsafe fn write_container_pre(pIE: *mut tagPKImageEncode) -> Result<(), crat
                 break 'cleanup;
             };
             let mut uiTemp: u32;
-            if ((*pDEMisc).uGPSInfoMetadataOffset & 1) != 0 {
-                err = set_pos(&mut *pWS, (*pDEMisc).uGPSInfoMetadataOffset as usize);
-                if err.is_err() {
-                    break 'cleanup;
-                }
-                err = write(&mut *pWS, &zero[..1]);
-                if err.is_err() {
-                    break 'cleanup;
-                }
-            }
-            (*pDEMisc).uGPSInfoMetadataOffset = (*pDEMisc)
-                .uGPSInfoMetadataOffset
-                .wrapping_add((*pDEMisc).uGPSInfoMetadataOffset & 1);
             wmpDE.uValueOrOffset = (*pDEMisc).uGPSInfoMetadataOffset;
             err = write_wmp_de(&mut *pWS, &mut offPos, &wmpDE, None, None);
             if err.is_err() {
@@ -1321,12 +1158,9 @@ pub unsafe fn write_container_post(pIE: *mut tagPKImageEncode) -> Result<(), cra
             return err;
         }
 
-        deAlphaByteCount.uValueOrOffset = (*pIE)
-            .WMP
-            .nCbAlpha
-            .checked_add((*pIE).WMP.nOffAlpha)
-            .and_then(|v| u32::try_from(v).ok())
-            .ok_or(crate::WmpError::BufferOverflow)?;
+        // T.832 A.7.30 counts only the bytes of the alpha codestream.
+        deAlphaByteCount.uValueOrOffset =
+            u32::try_from((*pIE).WMP.nCbAlpha).map_err(|_| crate::WmpError::BufferOverflow)?;
         offPos = (*pDEMisc).uOffAlphaByteCount as usize;
         err = write_wmp_de(&mut *pWS, &mut offPos, &deAlphaByteCount, None, None);
         if err.is_err() {
@@ -1354,10 +1188,10 @@ pub unsafe fn pk_image_encode_initialize_wmp(
 
     (*pIE).WMP.wmiSCP = *param;
     (*pIE).WMP.wmiSCP_Alpha = *param;
-    (*pIE).pStream = Some(NonNull::from(&mut *pStream));
-
-    (*pIE).WMP.wmiSCP.pWStream = Some(NonNull::from(&mut *pStream));
-    (*pIE).WMP.wmiSCP_Alpha.pWStream = Some(NonNull::from(pStream));
+    let stream = Some(NonNull::from(pStream));
+    (*pIE).pStream = stream;
+    (*pIE).WMP.wmiSCP.pWStream = stream;
+    (*pIE).WMP.wmiSCP_Alpha.pWStream = stream;
 
     Ok(())
 }
@@ -1450,9 +1284,7 @@ pub unsafe fn pk_image_encode_encode_content_encode(
         let Some(ctx_sc) = (*pIE).WMP.ctxSC.as_mut() else {
             return Err(crate::WmpError::Fail);
         };
-        if image_str_enc_encode(ctx_sc.as_mut(), std::ptr::addr_of!(wmiBI)).is_err() {
-            return Err(crate::WmpError::Fail);
-        }
+        image_str_enc_encode(ctx_sc.as_mut(), std::ptr::addr_of!(wmiBI))?;
         i += 16;
     }
     (*pIE).idxCurrentLine = (*pIE).idxCurrentLine.wrapping_add(cLine);
@@ -1594,9 +1426,7 @@ pub unsafe fn pk_image_encode_encode_alpha_encode(
         let Some(ctx_sc_alpha) = (*pIE).WMP.ctxSC_Alpha.as_mut() else {
             return Err(crate::WmpError::Fail);
         };
-        if image_str_enc_encode(ctx_sc_alpha.as_mut(), std::ptr::addr_of!(wmiBI)).is_err() {
-            return Err(crate::WmpError::Fail);
-        }
+        image_str_enc_encode(ctx_sc_alpha.as_mut(), std::ptr::addr_of!(wmiBI))?;
         i += 16;
     }
     (*pIE).idxCurrentLine = (*pIE).idxCurrentLine.wrapping_add(cLine);
@@ -2340,9 +2170,7 @@ pub unsafe fn pk_image_encode_transcode_wmp(
         return Err(crate::WmpError::InvalidParameter);
     };
 
-    if wm_photo_transcode(pWSDec, pWSEnc, pParam).is_err() {
-        return Err(crate::WmpError::Fail);
-    }
+    wm_photo_transcode(pWSDec, pWSEnc, pParam)?;
     err = enc_get_pos(&mut *pWSEnc, &mut offPos);
     if err.is_err() {
         return err;
@@ -2358,9 +2186,7 @@ pub unsafe fn pk_image_encode_transcode_wmp(
             return err;
         }
 
-        if wm_photo_transcode(pWSDec, pWSEnc, std::ptr::addr_of_mut!(tcParamAlpha)).is_err() {
-            return Err(crate::WmpError::Fail);
-        }
+        wm_photo_transcode(pWSDec, pWSEnc, std::ptr::addr_of_mut!(tcParamAlpha))?;
         err = enc_get_pos(&mut *pWSEnc, &mut offPos);
         if err.is_err() {
             return err;
@@ -2423,6 +2249,9 @@ pub unsafe fn parse_pfd_entry(
             let Some(read) = (*p_ws).Read else {
                 return Err(crate::WmpError::InvalidParameter);
             };
+            (uValue as usize)
+                .checked_add(16)
+                .ok_or(crate::WmpError::BufferOverflow)?;
             let guid = &mut id.guidPixFormat;
             err_tmp = get_u_long(&mut *p_ws, uValue as usize, Some(&mut guid.data1));
             if err_tmp.is_err() {
@@ -2462,7 +2291,8 @@ pub unsafe fn parse_pfd_entry(
                 5 => Orientation::RotateCwFlipV,
                 6 => Orientation::RotateCwFlipH,
                 7 => Orientation::RotateCwFlipVH,
-                _ => return Err(crate::WmpError::UnsupportedFormat),
+                // T.832 A.7.19 recommends identity for reserved values.
+                _ => Orientation::None,
             };
             id.WMP.fOrientationFromContainer = true;
             id.WMP.oOrientationFromContainer = o_orientation;
@@ -2555,141 +2385,38 @@ pub unsafe fn parse_pfd_entry(
         | WMP_tagImageType
         | WMP_tagImageDataDiscard
         | WMP_tagAlphaDataDiscard => {}
-        WMP_tagImageDescription => {
-            err_tmp = read_propvar(
-                p_ws,
-                uType,
-                uCount,
-                uValue,
-                &mut id.WMP.sDescMetadata.pvarImageDescription,
-            );
-            // C uses CallIgnoreError here: a metadata sizing/read failure is deliberately
-            // ignored so it does not abort parsing of the remaining descriptive fields.
-            let _ = err_tmp;
-            debug_assert_eq!(
-                id.WMP.sDescMetadata.pvarImageDescription.vt,
-                DpkVarType::LpStr
-            );
-        }
-        WMP_tagCameraMake => {
-            err_tmp = read_propvar(
-                p_ws,
-                uType,
-                uCount,
-                uValue,
-                &mut id.WMP.sDescMetadata.pvarCameraMake,
-            );
-            // C uses CallIgnoreError here: a metadata sizing/read failure is deliberately
-            // ignored so it does not abort parsing of the remaining descriptive fields.
-            let _ = err_tmp;
-            debug_assert_eq!(id.WMP.sDescMetadata.pvarCameraMake.vt, DpkVarType::LpStr);
-        }
-        WMP_tagCameraModel => {
-            err_tmp = read_propvar(
-                p_ws,
-                uType,
-                uCount,
-                uValue,
-                &mut id.WMP.sDescMetadata.pvarCameraModel,
-            );
-            // C uses CallIgnoreError here: a metadata sizing/read failure is deliberately
-            // ignored so it does not abort parsing of the remaining descriptive fields.
-            let _ = err_tmp;
-            debug_assert_eq!(id.WMP.sDescMetadata.pvarCameraModel.vt, DpkVarType::LpStr);
-        }
-        WMP_tagSoftware => {
-            err_tmp = read_propvar(
-                p_ws,
-                uType,
-                uCount,
-                uValue,
-                &mut id.WMP.sDescMetadata.pvarSoftware,
-            );
-            // C uses CallIgnoreError here: a metadata sizing/read failure is deliberately
-            // ignored so it does not abort parsing of the remaining descriptive fields.
-            let _ = err_tmp;
-            debug_assert_eq!(id.WMP.sDescMetadata.pvarSoftware.vt, DpkVarType::LpStr);
-        }
-        WMP_tagDateTime => {
-            err_tmp = read_propvar(
-                p_ws,
-                uType,
-                uCount,
-                uValue,
-                &mut id.WMP.sDescMetadata.pvarDateTime,
-            );
-            // C uses CallIgnoreError here: a metadata sizing/read failure is deliberately
-            // ignored so it does not abort parsing of the remaining descriptive fields.
-            let _ = err_tmp;
-            debug_assert_eq!(id.WMP.sDescMetadata.pvarDateTime.vt, DpkVarType::LpStr);
-        }
-        WMP_tagArtist => {
-            err_tmp = read_propvar(
-                p_ws,
-                uType,
-                uCount,
-                uValue,
-                &mut id.WMP.sDescMetadata.pvarArtist,
-            );
-            // C uses CallIgnoreError here: a metadata sizing/read failure is deliberately
-            // ignored so it does not abort parsing of the remaining descriptive fields.
-            let _ = err_tmp;
-            debug_assert_eq!(id.WMP.sDescMetadata.pvarArtist.vt, DpkVarType::LpStr);
-        }
-        WMP_tagCopyright => {
-            err_tmp = read_propvar(
-                p_ws,
-                uType,
-                uCount,
-                uValue,
-                &mut id.WMP.sDescMetadata.pvarCopyright,
-            );
-            // C uses CallIgnoreError here: a metadata sizing/read failure is deliberately
-            // ignored so it does not abort parsing of the remaining descriptive fields.
-            let _ = err_tmp;
-            debug_assert_eq!(id.WMP.sDescMetadata.pvarCopyright.vt, DpkVarType::LpStr);
-        }
-        WMP_tagRatingStars => {
-            err_tmp = read_propvar(
-                p_ws,
-                uType,
-                uCount,
-                uValue,
-                &mut id.WMP.sDescMetadata.pvarRatingStars,
-            );
-            // C uses CallIgnoreError here: a metadata sizing/read failure is deliberately
-            // ignored so it does not abort parsing of the remaining descriptive fields.
-            let _ = err_tmp;
-            debug_assert_eq!(id.WMP.sDescMetadata.pvarRatingStars.vt, DpkVarType::Ui2);
-        }
-        WMP_tagRatingValue => {
-            err_tmp = read_propvar(
-                p_ws,
-                uType,
-                uCount,
-                uValue,
-                &mut id.WMP.sDescMetadata.pvarRatingValue,
-            );
-            // C uses CallIgnoreError here: a metadata sizing/read failure is deliberately
-            // ignored so it does not abort parsing of the remaining descriptive fields.
-            let _ = err_tmp;
-            debug_assert_eq!(id.WMP.sDescMetadata.pvarRatingValue.vt, DpkVarType::Ui2);
-        }
-        WMP_tagCaption => {
-            err_tmp = read_propvar(
-                p_ws,
-                uType,
-                uCount,
-                uValue,
-                &mut id.WMP.sDescMetadata.pvarCaption,
-            );
-            if err_tmp.is_err() {
+        _ => {
+            // Like CallIgnoreError, skip malformed optional fields. Keep an
+            // empty variant on failure so later access sees a consistent type.
+            let desc = &mut id.WMP.sDescMetadata;
+            let (field, expected) = match uTag {
+                WMP_tagImageDescription => (&mut desc.pvarImageDescription, DpkVarType::LpStr),
+                WMP_tagCameraMake => (&mut desc.pvarCameraMake, DpkVarType::LpStr),
+                WMP_tagCameraModel => (&mut desc.pvarCameraModel, DpkVarType::LpStr),
+                WMP_tagSoftware => (&mut desc.pvarSoftware, DpkVarType::LpStr),
+                WMP_tagDateTime => (&mut desc.pvarDateTime, DpkVarType::LpStr),
+                WMP_tagArtist => (&mut desc.pvarArtist, DpkVarType::LpStr),
+                WMP_tagCopyright => (&mut desc.pvarCopyright, DpkVarType::LpStr),
+                WMP_tagRatingStars => (&mut desc.pvarRatingStars, DpkVarType::Ui2),
+                WMP_tagRatingValue => (&mut desc.pvarRatingValue, DpkVarType::Ui2),
+                WMP_tagCaption => (&mut desc.pvarCaption, DpkVarType::ByRefUi1),
+                WMP_tagDocumentName => (&mut desc.pvarDocumentName, DpkVarType::LpStr),
+                WMP_tagPageName => (&mut desc.pvarPageName, DpkVarType::LpStr),
+                WMP_tagPageNumber => (&mut desc.pvarPageNumber, DpkVarType::Ui4),
+                WMP_tagHostComputer => (&mut desc.pvarHostComputer, DpkVarType::LpStr),
+                _ => return Ok(()),
+            };
+            let mut value = DPKPROPVARIANT::default();
+            if read_propvar(p_ws, uType, uCount, uValue, &mut value).is_err()
+                || value.vt != expected
+            {
                 return Ok(());
             }
-            let caption = &mut id.WMP.sDescMetadata.pvarCaption;
-            if caption.vt != DpkVarType::ByRefUi1 {
+            if uTag != WMP_tagCaption {
+                *field = value;
                 return Ok(());
             }
+            let caption = &mut value;
             let DpkPropVariantValue::Bytes(bytes) = &caption.value else {
                 return Ok(());
             };
@@ -2713,60 +2440,8 @@ pub unsafe fn parse_pfd_entry(
             wide.push(0);
             caption.vt = DpkVarType::LpWStr;
             caption.value = DpkPropVariantValue::Wide(wide);
+            *field = value;
         }
-        WMP_tagDocumentName => {
-            err_tmp = read_propvar(
-                p_ws,
-                uType,
-                uCount,
-                uValue,
-                &mut id.WMP.sDescMetadata.pvarDocumentName,
-            );
-            // C uses CallIgnoreError here: a metadata sizing/read failure is deliberately
-            // ignored so it does not abort parsing of the remaining descriptive fields.
-            let _ = err_tmp;
-            debug_assert_eq!(id.WMP.sDescMetadata.pvarDocumentName.vt, DpkVarType::LpStr);
-        }
-        WMP_tagPageName => {
-            err_tmp = read_propvar(
-                p_ws,
-                uType,
-                uCount,
-                uValue,
-                &mut id.WMP.sDescMetadata.pvarPageName,
-            );
-            // C uses CallIgnoreError here: a metadata sizing/read failure is deliberately
-            // ignored so it does not abort parsing of the remaining descriptive fields.
-            let _ = err_tmp;
-            debug_assert_eq!(id.WMP.sDescMetadata.pvarPageName.vt, DpkVarType::LpStr);
-        }
-        WMP_tagPageNumber => {
-            err_tmp = read_propvar(
-                p_ws,
-                uType,
-                uCount,
-                uValue,
-                &mut id.WMP.sDescMetadata.pvarPageNumber,
-            );
-            // C uses CallIgnoreError here: a metadata sizing/read failure is deliberately
-            // ignored so it does not abort parsing of the remaining descriptive fields.
-            let _ = err_tmp;
-            debug_assert_eq!(id.WMP.sDescMetadata.pvarPageNumber.vt, DpkVarType::Ui4);
-        }
-        WMP_tagHostComputer => {
-            err_tmp = read_propvar(
-                p_ws,
-                uType,
-                uCount,
-                uValue,
-                &mut id.WMP.sDescMetadata.pvarHostComputer,
-            );
-            // C uses CallIgnoreError here: a metadata sizing/read failure is deliberately
-            // ignored so it does not abort parsing of the remaining descriptive fields.
-            let _ = err_tmp;
-            debug_assert_eq!(id.WMP.sDescMetadata.pvarHostComputer.vt, DpkVarType::LpStr);
-        }
-        _ => {}
     }
 
     err
@@ -2820,7 +2495,31 @@ pub unsafe fn parse_pfd(
         let Some(next_off) = offPos.checked_add(4) else {
             return Err(crate::WmpError::BufferOverflow);
         };
+        let value_pos = offPos;
         offPos = next_off;
+
+        // The metadata getters take byte ranges. Directory counts are in
+        // elements (IPTC in particular may be stored as LONGs). For inline
+        // entries the value field itself is the range to read.
+        if matches!(
+            u_tag,
+            WMP_tagIccProfile
+                | WMP_tagXMPMetadata
+                | WMP_tagIPTCNAAMetadata
+                | WMP_tagPhotoshopMetadata
+        ) {
+            let Some(bytes) = crate::jxrgluelib::jxrmeta::IFD_ENTRY_TYPE_SIZES
+                .get(u_type as usize)
+                .and_then(|width| u_count.checked_mul(*width))
+                .filter(|&bytes| bytes != 0)
+            else {
+                continue;
+            };
+            u_count = bytes;
+            if bytes <= 4 {
+                u_value = u32::try_from(value_pos).map_err(|_| crate::WmpError::BufferOverflow)?;
+            }
+        }
 
         e = parse_pfd_entry(pID, u_tag, u_type, u_count, u_value);
         if e.is_err() {
@@ -2900,7 +2599,9 @@ pub unsafe fn read_container(pID: &mut tagPKImageDecode) -> Result<(), crate::Wm
     if err.is_err() {
         return err;
     }
-    off_pos += 2;
+    off_pos = off_pos
+        .checked_add(2)
+        .ok_or(crate::WmpError::BufferOverflow)?;
     if c_pfd_entry == 0 || c_pfd_entry == u16::MAX {
         return Err(crate::WmpError::UnsupportedFormat);
     }
@@ -2915,6 +2616,39 @@ pub unsafe fn read_container(pID: &mut tagPKImageDecode) -> Result<(), crate::Wm
     }
 
     err
+}
+
+// The container determines buffer allocation, but the codestream determines
+// the size and number of stores. Check both before exposing the decoder.
+unsafe fn validate_output_format(id: &tagPKImageDecode) -> Result<(), crate::WmpError> {
+    let mut format = tagPKPixelInfo::default();
+    format.pGUIDPixFmt = Some(id.guidPixFormat);
+    pixel_format_lookup(&mut format, LOOKUP_FORWARD)?;
+    let info = &id.WMP.wmiI;
+    let plane = &id.WMP.wmiSCP;
+    if info.bdBitDepth != format.bdBitDepth
+        || info.cfColorFormat != format.cfColorFormat
+        || info.cBitsPerUnit != format.cbitUnit as usize
+        || format.cChannel == 0
+    {
+        return Err(crate::WmpError::UnsupportedFormat);
+    }
+
+    use ColorFormat::*;
+    let compatible = match (info.cfColorFormat, plane.cfColorFormat) {
+        (YOnly, YOnly) | (Rgb, YOnly) | (Cmyk, Cmyk) => true,
+        (Rgb | Rgbe | Yuv444, Yuv420 | Yuv422 | Yuv444) => true,
+        (Yuv422, Yuv420 | Yuv422) | (Yuv420, Yuv420) => true,
+        (NComponent, NComponent) => {
+            let alpha = (format.grBit & PixelFormatFlags::HAS_ALPHA) != PixelFormatFlags::NONE;
+            plane.cChannel == format.cChannel - usize::from(alpha)
+        }
+        _ => false,
+    };
+    if !compatible {
+        return Err(crate::WmpError::UnsupportedFormat);
+    }
+    Ok(())
 }
 
 /// Original function: `PKImageDecode_Initialize_WMP` at `original/jxrlib/jxrgluelib/JXRGlueJxr.c:1838`.
@@ -2932,7 +2666,7 @@ pub unsafe fn pk_image_decode_initialize_wmp(
         return err;
     }
 
-    pID.WMP.wmiSCP.pWStream = Some(NonNull::from(pWS));
+    pID.WMP.wmiSCP.pWStream = pID.pStream;
     pID.WMP.DecoderCurrMBRow = 0;
     pID.WMP.cLinesDecoded = 0;
     pID.WMP.cLinesCropped = 0;
@@ -2946,12 +2680,11 @@ pub unsafe fn pk_image_decode_initialize_wmp(
     {
         return Err(crate::WmpError::Fail);
     }
-    debug_assert!(ColorFormat::YOnly <= pID.WMP.wmiSCP.cfColorFormat);
-    debug_assert!(pID.WMP.wmiSCP.cfColorFormat < ColorFormat::Max);
-    debug_assert!(
-        pID.WMP.wmiSCP.bdBitDepth == BitDepthLayout::Short
-            || pID.WMP.wmiSCP.bdBitDepth == BitDepthLayout::Long
-    );
+    validate_output_format(pID)?;
+    // The primary codestream header cannot signal a separate alpha plane.
+    if pID.WMP.bHasAlpha {
+        pID.WMP.wmiSCP.uAlphaMode = AlphaMode::Planar as u8;
+    }
 
     if pID.WMP.fOrientationFromContainer {
         pID.WMP.wmiI.oOrientation = pID.WMP.oOrientationFromContainer;
@@ -3006,6 +2739,44 @@ pub unsafe fn pk_image_decode_get_raw_stream_wmp(
     Ok(p_ws)
 }
 
+// Initialization rereads the header and adjusts ROI offsets. Keep those
+// changes local so a second decode starts with the original geometry.
+unsafe fn decode_plane(
+    expected: &tagCWMImageInfo,
+    mut params: tagCWMIStrCodecParam,
+    output: &tagCWMImageBufferInfo,
+) -> Result<(), crate::WmpError> {
+    let mut info = *expected;
+    let channels = params.cChannel;
+    let color = params.cfColorFormat;
+    let mut context = None;
+    image_str_dec_init(&mut info, &mut params, &mut context)?;
+    let mut context = context.ok_or(crate::WmpError::Fail)?;
+    // A file-backed stream could have changed since initialization.
+    // Initialization includes macroblock padding in the returned dimensions.
+    // Compare the visible area with the original header on every decode.
+    let padding = &context.m_param;
+    let width = info
+        .cWidth
+        .checked_sub(padding.cExtraPixelsLeft + padding.cExtraPixelsRight);
+    let height = info
+        .cHeight
+        .checked_sub(padding.cExtraPixelsTop + padding.cExtraPixelsBottom);
+    let result = if width != Some(expected.cWidth)
+        || height != Some(expected.cHeight)
+        || info.bdBitDepth != expected.bdBitDepth
+        || info.cfColorFormat != expected.cfColorFormat
+        || params.cChannel != channels
+        || params.cfColorFormat != color
+    {
+        Err(crate::WmpError::UnsupportedFormat)
+    } else {
+        image_str_dec_decode(context.as_mut(), output)
+    };
+    let cleanup = image_str_dec_term(context);
+    result.and(cleanup)
+}
+
 /// Original function: `PKImageDecode_Copy_WMP` at `original/jxrlib/jxrgluelib/JXRGlueJxr.c:1919`.
 pub unsafe fn pk_image_decode_copy_wmp(
     pID: &mut tagPKImageDecode,
@@ -3013,14 +2784,10 @@ pub unsafe fn pk_image_decode_copy_wmp(
     pb: &mut [u8],
     cbStride: u32,
 ) -> Result<(), crate::WmpError> {
-    let mut err = Ok(());
-    let mut c_thumbnail_scale: u32;
-    let _lines_per_mb_row: u32;
     let mut wmi_bi = tagCWMImageBufferInfo::default();
     let Some(p_ws) = pID.pStream.map(NonNull::as_ptr) else {
         return Err(crate::WmpError::InvalidParameter);
     };
-    let temp_alpha_mode: u8;
     let Some(set_pos) = (*p_ws).SetPos else {
         return Err(crate::WmpError::InvalidParameter);
     };
@@ -3030,13 +2797,17 @@ pub unsafe fn pk_image_decode_copy_wmp(
     if rect.Width <= 0 || rect.Height <= 0 || cbStride == 0 {
         return Err(crate::WmpError::InvalidParameter);
     }
-    let bytes_per_pixel = pID.WMP.wmiI.cBitsPerUnit.div_ceil(8);
-    if bytes_per_pixel == 0 {
+    let bits_per_pixel = pID.WMP.wmiI.cBitsPerUnit;
+    if bits_per_pixel == 0 {
         return Err(crate::WmpError::UnsupportedFormat);
     }
-    let row_bytes = (rect.Width as usize)
-        .checked_mul(bytes_per_pixel)
-        .ok_or(crate::WmpError::BufferOverflow)?;
+    let row_bytes = if pID.WMP.wmiI.bdBitDepth == BitDepth::One {
+        (rect.Width as usize).div_ceil(8)
+    } else {
+        (rect.Width as usize)
+            .checked_mul(bits_per_pixel.div_ceil(8))
+            .ok_or(crate::WmpError::BufferOverflow)?
+    };
     if (cbStride as usize) < row_bytes {
         return Err(crate::WmpError::BufferOverflow);
     }
@@ -3058,124 +2829,48 @@ pub unsafe fn pk_image_decode_copy_wmp(
         return Err(crate::WmpError::InvalidParameter);
     }
 
-    c_thumbnail_scale = 1;
-    if pID.WMP.wmiI.cThumbnailWidth > 0 {
-        while (c_thumbnail_scale as usize) * pID.WMP.wmiI.cThumbnailWidth < pID.uWidth as usize {
-            c_thumbnail_scale <<= 1;
-        }
-    }
-    _lines_per_mb_row = 16 / c_thumbnail_scale;
-
-    if 0 == ((pb.as_ptr() as usize) % 128)
-        && 0 == (rect.Height % 16)
-        && 0 == (rect.Width % 16)
-        && 0 == (cbStride % 128)
-    {
-        pID.WMP.wmiI.fPaddedUserBuffer = 1;
-    }
+    let mut info = pID.WMP.wmiI;
+    info.fPaddedUserBuffer = i32::from(
+        0 == ((pb.as_ptr() as usize) % 128)
+            && 0 == (rect.Height % 16)
+            && 0 == (rect.Width % 16)
+            && 0 == (cbStride % 128),
+    );
 
     if !pID.WMP.bHasAlpha
         || AlphaMode::from_u8(pID.WMP.wmiSCP.uAlphaMode) != Some(AlphaMode::Interleaved)
     {
+        let mut params = pID.WMP.wmiSCP;
         if pID.WMP.bHasAlpha {
-            temp_alpha_mode = pID.WMP.wmiSCP.uAlphaMode;
-            pID.WMP.wmiSCP.uAlphaMode = AlphaMode::None as u8;
-        } else {
-            temp_alpha_mode = AlphaMode::None as u8;
+            params.uAlphaMode = AlphaMode::None as u8;
         }
-        pID.WMP.wmiSCP.fMeasurePerf = 0;
-
-        let mut ctx_sc = None;
-        if image_str_dec_init(
-            std::ptr::addr_of_mut!(pID.WMP.wmiI),
-            std::ptr::addr_of_mut!(pID.WMP.wmiSCP),
-            &mut ctx_sc,
-        )
-        .is_err()
-        {
-            return Err(crate::WmpError::Fail);
-        }
-        let Some(ctx_sc) = ctx_sc else {
-            return Err(crate::WmpError::Fail);
-        };
-        pID.WMP.ctxSC = Some(ctx_sc);
-        let Some(ctx_sc) = pID.WMP.ctxSC.as_mut() else {
-            return Err(crate::WmpError::Fail);
-        };
-        if image_str_dec_decode(ctx_sc.as_mut(), std::ptr::addr_of!(wmi_bi)).is_err() {
-            return Err(crate::WmpError::Fail);
-        }
-        let Some(ctx_sc) = pID.WMP.ctxSC.take() else {
-            return Err(crate::WmpError::Fail);
-        };
-        if image_str_dec_term(ctx_sc).is_err() {
-            return Err(crate::WmpError::Fail);
-        }
-
-        if pID.WMP.bHasAlpha {
-            pID.WMP.wmiSCP.uAlphaMode = temp_alpha_mode;
-        }
+        params.fMeasurePerf = 0;
+        set_pos(&mut *p_ws, pID.WMP.wmiDEMisc.uImageOffset as usize)?;
+        decode_plane(&info, params, &wmi_bi)?;
     }
 
     if pID.WMP.bHasAlpha && AlphaMode::from_u8(pID.WMP.wmiSCP.uAlphaMode) != Some(AlphaMode::None) {
-        pID.WMP.wmiI_Alpha = pID.WMP.wmiI;
-        pID.WMP.wmiSCP_Alpha = pID.WMP.wmiSCP;
-
-        pID.WMP.wmiI_Alpha.cfColorFormat = ColorFormat::YOnly;
-
-        match pID.WMP.wmiI.bdBitDepth {
-            BitDepth::Eight => {
-                pID.WMP.wmiI_Alpha.cLeadingPadding += (pID.WMP.wmiI.cBitsPerUnit >> 3) - 1;
-            }
-            BitDepth::Sixteen | BitDepth::SixteenS | BitDepth::SixteenF => {
-                pID.WMP.wmiI_Alpha.cLeadingPadding +=
-                    (pID.WMP.wmiI.cBitsPerUnit >> 3) / std::mem::size_of::<u16>() - 1;
-            }
-            BitDepth::ThirtyTwo | BitDepth::ThirtyTwoS | BitDepth::ThirtyTwoF => {
-                pID.WMP.wmiI_Alpha.cLeadingPadding +=
-                    (pID.WMP.wmiI.cBitsPerUnit >> 3) / std::mem::size_of::<f32>() - 1;
-            }
-            BitDepth::Five | BitDepth::Ten | BitDepth::FiveSixFive => {}
-            _ => {}
-        }
-
-        pID.WMP.wmiSCP_Alpha.fMeasurePerf = 0;
-        err = set_pos(&mut *p_ws, pID.WMP.wmiDEMisc.uAlphaOffset as usize);
-        if err.is_err() {
-            return err;
-        }
-
-        let mut ctx_sc_alpha = None;
-        if image_str_dec_init(
-            std::ptr::addr_of_mut!(pID.WMP.wmiI_Alpha),
-            std::ptr::addr_of_mut!(pID.WMP.wmiSCP_Alpha),
-            &mut ctx_sc_alpha,
-        )
-        .is_err()
-        {
-            return Err(crate::WmpError::Fail);
-        }
-        let Some(ctx_sc_alpha) = ctx_sc_alpha else {
-            return Err(crate::WmpError::Fail);
+        let mut params = pID.WMP.wmiSCP;
+        params.fMeasurePerf = 0;
+        params.cfColorFormat = ColorFormat::YOnly;
+        params.cChannel = 1;
+        info.cfColorFormat = ColorFormat::YOnly;
+        let sample_bits = match info.bdBitDepth {
+            BitDepth::Eight => 8,
+            BitDepth::Sixteen | BitDepth::SixteenS | BitDepth::SixteenF => 16,
+            BitDepth::ThirtyTwo | BitDepth::ThirtyTwoS | BitDepth::ThirtyTwoF => 32,
+            _ => return Err(crate::WmpError::UnsupportedFormat),
         };
-        pID.WMP.ctxSC_Alpha = Some(ctx_sc_alpha);
-        let Some(ctx_sc_alpha) = pID.WMP.ctxSC_Alpha.as_mut() else {
-            return Err(crate::WmpError::Fail);
-        };
-        if image_str_dec_decode(ctx_sc_alpha.as_mut(), std::ptr::addr_of!(wmi_bi)).is_err() {
-            return Err(crate::WmpError::Fail);
-        }
-        let Some(ctx_sc_alpha) = pID.WMP.ctxSC_Alpha.take() else {
-            return Err(crate::WmpError::Fail);
-        };
-        if image_str_dec_term(ctx_sc_alpha).is_err() {
-            return Err(crate::WmpError::Fail);
-        }
+        info.cLeadingPadding = (info.cBitsPerUnit / sample_bits)
+            .checked_sub(1)
+            .ok_or(crate::WmpError::UnsupportedFormat)?;
+        set_pos(&mut *p_ws, pID.WMP.wmiDEMisc.uAlphaOffset as usize)?;
+        decode_plane(&info, params, &wmi_bi)?;
     }
 
     pID.idxCurrentLine = pID.idxCurrentLine.wrapping_add(rect.Height as u32);
 
-    err
+    Ok(())
 }
 
 /// Original function: `PKImageDecode_GetMetadata_WMP` at `original/jxrlib/jxrgluelib/JXRGlueJxr.c:2153`.
@@ -3358,6 +3053,48 @@ mod tests {
     use crate::jxrgluelib::jxrmeta::{DpkPropVariantValue, DpkVarType};
 
     #[test]
+    fn repeated_decode_restarts_at_image_offset() {
+        let mut decoder = crate::Decoder::open("fixtures/data/red.jxr").unwrap();
+        let image = decoder.decode().unwrap();
+        assert_eq!(decoder.decode().unwrap().pixels(), image.pixels());
+    }
+
+    #[test]
+    fn rejects_pixel_format_with_smaller_storage_than_codestream() {
+        let mut bytes = std::fs::read("fixtures/data/red.jxr").unwrap();
+        bytes[23] ^= 4; // Change BGRA to a 16-bit pixel format without changing the stream.
+        unsafe {
+            let mut stream = create_ws_memory_owned(Some(&mut bytes));
+            let mut decoder = tagPKImageDecode::default();
+            assert_eq!(
+                pk_image_decode_initialize_wmp(&mut decoder, &mut stream),
+                Err(crate::WmpError::UnsupportedFormat)
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_optional_metadata_is_ignored() {
+        let mut stream = WMPStream::default();
+        let mut decoder = tagPKImageDecode::default();
+        decoder.pStream = Some(NonNull::from(&mut stream));
+        unsafe {
+            for (typ, count) in [
+                (WMP_typLONG, 1),
+                (WMP_typSHORT, 3),
+                (WMP_typASCII, 0),
+                (WMP_typBYTE, 1),
+            ] {
+                assert_eq!(
+                    parse_pfd_entry(&mut decoder, WMP_tagArtist, typ, count, 0),
+                    Ok(())
+                );
+                assert_eq!(decoder.WMP.sDescMetadata.pvarArtist.vt, DpkVarType::Empty);
+            }
+        }
+    }
+
+    #[test]
     fn metadata_size_string_helpers_match_original_offset_thresholds() {
         let short_ascii = b"abc\0";
         let long_ascii = b"abcd\0";
@@ -3376,7 +3113,8 @@ mod tests {
                 &mut inactive,
                 &mut offset,
                 Some(&mut count),
-            );
+            )
+            .unwrap();
             assert_eq!(inactive, 7);
             assert_eq!(offset, 100);
             assert_eq!(count, 4);
@@ -3389,7 +3127,8 @@ mod tests {
                 &mut inactive,
                 &mut offset,
                 None,
-            );
+            )
+            .unwrap();
             assert_eq!(offset, 105);
 
             calc_metadata_size_lpwstr(
@@ -3400,7 +3139,8 @@ mod tests {
                 &mut inactive,
                 &mut offset,
                 Some(&mut count),
-            );
+            )
+            .unwrap();
             assert_eq!(offset, 105);
             assert_eq!(count, 4);
 
@@ -3412,9 +3152,58 @@ mod tests {
                 &mut inactive,
                 &mut offset,
                 Some(&mut count),
-            );
-            assert_eq!(offset, 111);
+            )
+            .unwrap();
+            assert_eq!(offset, 112);
             assert_eq!(count, 6);
+        }
+    }
+
+    #[test]
+    fn descriptive_metadata_retains_multiple_utf8_strings() {
+        let mut backing = [0; 512];
+        let names = "Ada\0René\0".as_bytes();
+        unsafe {
+            let mut stream = create_ws_memory_owned(Some(&mut backing));
+            let mut encoder = tagPKImageEncode {
+                pStream: Some(NonNull::from(&mut *stream)),
+                guidPixFormat: GUID_PKPixelFormat8bppGray,
+                uWidth: 1,
+                uHeight: 1,
+                ..Default::default()
+            };
+            encoder.sDescMetadata.pvarDocumentName = DPKPROPVARIANT {
+                vt: DpkVarType::LpStr,
+                value: DpkPropVariantValue::Bytes(b"test\0".to_vec()),
+            };
+            encoder.sDescMetadata.pvarArtist = DPKPROPVARIANT {
+                vt: DpkVarType::LpStr,
+                value: DpkPropVariantValue::Bytes(names.to_vec()),
+            };
+            write_container_pre(&mut encoder).unwrap();
+            assert_eq!(
+                encoder.WMP.wmiDEMisc.uDescMetadataByteCount as usize,
+                6 + names.len()
+            );
+            set_pos_ws_memory(&mut stream, 0).unwrap();
+            let mut decoder = tagPKImageDecode {
+                pStream: Some(NonNull::from(&mut *stream)),
+                ..Default::default()
+            };
+            read_container(&mut decoder).unwrap();
+            let artist = &decoder.WMP.sDescMetadata.pvarArtist;
+            let DpkPropVariantValue::Bytes(bytes) = &artist.value else {
+                panic!("missing artist metadata");
+            };
+            assert_eq!(&bytes[..names.len()], names);
+            let mut size = 0;
+            calc_metadata_size_lpstr(artist, &mut 0, &mut size, None).unwrap();
+            assert_eq!(size as usize, names.len());
+            size = u32::MAX;
+            assert_eq!(
+                calc_metadata_size_lpstr(artist, &mut 0, &mut size, None),
+                Err(crate::WmpError::BufferOverflow)
+            );
         }
     }
 
@@ -3451,7 +3240,8 @@ mod tests {
                 &mut inactive,
                 &mut metadata_size,
                 None,
-            );
+            )
+            .unwrap();
             calc_metadata_size_lpwstr(
                 &DPKPROPVARIANT {
                     vt: DpkVarType::Empty,
@@ -3460,7 +3250,8 @@ mod tests {
                 &mut inactive,
                 &mut metadata_size,
                 None,
-            );
+            )
+            .unwrap();
             calc_metadata_size_ui2(
                 &DPKPROPVARIANT {
                     vt: DpkVarType::Empty,
@@ -3483,7 +3274,39 @@ mod tests {
     }
 
     #[test]
-    fn write_desc_metadata_writes_page_number_as_ui4_long_entry() {
+    fn inline_strings_need_no_payload_and_long_strings_require_space() {
+        let mut backing = [0xa5; 24];
+        let mut entry = tagWmpDE {
+            uTag: WMP_tagArtist,
+            uType: WMP_typASCII,
+            uCount: 0,
+            uValueOrOffset: 0,
+        };
+        let mut var = DPKPROPVARIANT {
+            vt: DpkVarType::LpStr,
+            value: DpkPropVariantValue::Bytes(b"abc\0".to_vec()),
+        };
+        let (mut payload, mut pos) = (0, 0);
+        unsafe {
+            let mut stream = create_ws_memory_owned(Some(&mut backing));
+            let mut encoder = tagPKImageEncode {
+                pStream: Some(NonNull::from(&mut *stream)),
+                ..Default::default()
+            };
+            write_desc_metadata(&mut encoder, &var, &mut entry, &mut payload, &mut pos).unwrap();
+            var.value = DpkPropVariantValue::Bytes(b"abcd\0".to_vec());
+            assert_eq!(
+                write_desc_metadata(&mut encoder, &var, &mut entry, &mut payload, &mut pos),
+                Err(crate::WmpError::BufferOverflow)
+            );
+        }
+        assert_eq!((payload, pos), (0, 12));
+        assert_eq!(&backing[8..12], b"abc\0");
+        assert_eq!(&backing[12..], &[0xa5; 12]);
+    }
+
+    #[test]
+    fn write_desc_metadata_writes_page_number_as_two_shorts() {
         let mut backing = [0_u8; 32];
         let mut wmp_de = tagWmpDE {
             uTag: WMP_tagPageNumber,
@@ -3504,8 +3327,6 @@ mod tests {
                 pStream: Some(NonNull::from(&mut *stream)),
                 ..Default::default()
             };
-            encoder.WMP.wmiDEMisc.uDescMetadataOffset = 16;
-            encoder.WMP.wmiDEMisc.uDescMetadataByteCount = 4;
 
             assert_eq!(
                 write_desc_metadata(
@@ -3517,16 +3338,29 @@ mod tests {
                 ),
                 Ok(())
             );
+            let mut decoded = DPKPROPVARIANT::default();
+            read_propvar(
+                &mut *stream,
+                wmp_de.uType,
+                wmp_de.uCount,
+                wmp_de.uValueOrOffset,
+                &mut decoded,
+            )
+            .unwrap();
+            assert!(matches!(
+                decoded.value,
+                DpkPropVariantValue::Ui4(0x0102_0304)
+            ));
             drop(stream);
         }
 
-        assert_eq!(wmp_de.uType, WMP_typLONG);
-        assert_eq!(wmp_de.uCount, 1);
+        assert_eq!(wmp_de.uType, WMP_typSHORT);
+        assert_eq!(wmp_de.uCount, 2);
         assert_eq!(curr_offset, 0);
         assert_eq!(off_pos, 12);
         assert_eq!(
             &backing[..12],
-            &[0x29, 0x01, 0x04, 0x00, 1, 0, 0, 0, 4, 3, 2, 1]
+            &[0x29, 0x01, 0x03, 0x00, 2, 0, 0, 0, 4, 3, 2, 1]
         );
     }
 
@@ -3614,6 +3448,100 @@ mod tests {
             );
             assert_eq!(dst.vt, DpkVarType::Empty);
             assert_eq!(dst.value, DpkPropVariantValue::Empty);
+        }
+    }
+
+    #[test]
+    fn binary_metadata_round_trips_inline_and_external_values() {
+        let mut backing = [0u8; 512];
+        unsafe {
+            let mut stream = create_ws_memory_owned(Some(&mut backing));
+            let mut encoder = tagPKImageEncode {
+                pStream: Some(NonNull::from(&mut *stream)),
+                guidPixFormat: GUID_PKPixelFormat8bppGray,
+                uWidth: 1,
+                uHeight: 1,
+                ..Default::default()
+            };
+            pk_image_encode_set_color_context_wmp(&mut encoder, Some(b"12345")).unwrap();
+            pk_image_encode_set_xmpmetadata_wmp(&mut encoder, Some(b"<x/>")).unwrap();
+            pk_image_encode_set_iptcna_metadata_wmp(&mut encoder, Some(&[0])).unwrap();
+            pk_image_encode_set_photoshop_metadata_wmp(&mut encoder, Some(b"12345")).unwrap();
+            write_container_pre(&mut encoder).unwrap();
+            let image_pos = stream.state.buf.cbCur;
+            let mut directory = 0;
+            get_u_long(&mut stream, 4, Some(&mut directory)).unwrap();
+            let mut entries = 0;
+            get_u_short(&mut stream, directory as usize, Some(&mut entries)).unwrap();
+            // The two five-byte payloads are separated by a padding byte.
+            assert_eq!(encoder.WMP.wmiDEMisc.uColorProfileOffset % 2, 0);
+            assert_eq!(
+                image_pos,
+                directory as usize + 6 + entries as usize * 12 + 11
+            );
+
+            set_pos_ws_memory(&mut stream, 0).unwrap();
+            let mut decoder = tagPKImageDecode {
+                pStream: Some(NonNull::from(&mut *stream)),
+                ..Default::default()
+            };
+            read_container(&mut decoder).unwrap();
+            let mut data = [0xff; 5];
+            let mut len = 5;
+            pk_image_decode_get_color_context_wmp(&mut decoder, Some(&mut data), Some(&mut len))
+                .unwrap();
+            assert_eq!(&data[..len as usize], b"12345");
+            len = 5;
+            pk_image_decode_get_xmpmetadata_wmp(&mut decoder, Some(&mut data), Some(&mut len))
+                .unwrap();
+            assert_eq!(&data[..len as usize], b"<x/>");
+            len = 5;
+            pk_image_decode_get_iptcna_metadata_wmp(&mut decoder, Some(&mut data), Some(&mut len))
+                .unwrap();
+            assert_eq!(&data[..len as usize], &[0]);
+            len = 5;
+            pk_image_decode_get_photoshop_metadata_wmp(
+                &mut decoder,
+                Some(&mut data),
+                Some(&mut len),
+            )
+            .unwrap();
+            assert_eq!(&data[..len as usize], b"12345");
+            assert_eq!(stream.state.buf.cbCur, image_pos);
+        }
+    }
+
+    #[test]
+    fn iptc_long_counts_are_converted_to_bytes_before_resolving_offsets() {
+        for count in [1u32, 2] {
+            let mut backing = [0u8; 20];
+            backing[..2].copy_from_slice(&WMP_tagIPTCNAAMetadata.to_le_bytes());
+            backing[2..4].copy_from_slice(&WMP_typLONG.to_le_bytes());
+            backing[4..8].copy_from_slice(&count.to_le_bytes());
+            backing[8..12].copy_from_slice(&12u32.to_le_bytes());
+            backing[12..].copy_from_slice(b"external");
+            unsafe {
+                let mut stream = create_ws_memory_owned(Some(&mut backing));
+                let mut decoder = tagPKImageDecode {
+                    pStream: Some(NonNull::from(&mut *stream)),
+                    ..Default::default()
+                };
+                parse_pfd(&mut decoder, 0, 1).unwrap();
+                let mut data = [0; 8];
+                let mut len = 8;
+                pk_image_decode_get_iptcna_metadata_wmp(
+                    &mut decoder,
+                    Some(&mut data),
+                    Some(&mut len),
+                )
+                .unwrap();
+                assert_eq!(len, count * 4);
+                if count == 1 {
+                    assert_eq!(&data[..4], &12u32.to_le_bytes());
+                } else {
+                    assert_eq!(&data, b"external");
+                }
+            }
         }
     }
 
@@ -3768,6 +3696,40 @@ mod tests {
                 Err(crate::WmpError::InvalidParameter)
             );
         }
+    }
+
+    #[test]
+    fn color_and_alpha_rows_preserve_encoder_io_errors() {
+        unsafe fn load(_: &mut CWMImageStrCodec) -> Result<(), crate::WmpError> {
+            Ok(())
+        }
+        unsafe fn fail_row(_: &mut CWMImageStrCodec) -> Result<(), crate::WmpError> {
+            Err(crate::WmpError::FileIO)
+        }
+
+        let mut codec = Box::<CWMImageStrCodec>::default();
+        codec.cbStruct = std::mem::size_of::<CWMImageStrCodec>();
+        codec.cmbWidth = 1;
+        codec.Load = Some(load);
+        codec.ProcessTopLeft = Some(fail_row);
+        codec.ProcessTop = Some(fail_row);
+        codec.ProcessTopRight = Some(fail_row);
+
+        let mut encoder = tagPKImageEncode::default();
+        encoder.WMP.ctxSC = Some(codec);
+        let mut pixel = 0u8;
+        unsafe {
+            assert_eq!(
+                pk_image_encode_encode_content_encode(&mut encoder, 1, &mut pixel, 1),
+                Err(crate::WmpError::FileIO)
+            );
+            encoder.WMP.ctxSC_Alpha = encoder.WMP.ctxSC.take();
+            assert_eq!(
+                pk_image_encode_encode_alpha_encode(&mut encoder, 1, &mut pixel, 1),
+                Err(crate::WmpError::FileIO)
+            );
+        }
+        assert_eq!(encoder.idxCurrentLine, 0);
     }
 
     #[test]

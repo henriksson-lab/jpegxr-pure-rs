@@ -129,15 +129,8 @@ fn czi_extracted_real_fixtures_match_upstream_jxrlib_decode_bytes() {
 #[test]
 fn translated_transcode_output_decodes_like_source_with_upstream_jxrlib() {
     let source = fixture_root().join("sample.jxr");
-    let output = std::env::temp_dir().join(format!(
-        "jpegxr-pure-rs-transcode-{}-{}.jxr",
-        std::process::id(),
-        source
-            .file_stem()
-            .expect("fixture path has a file stem")
-            .to_string_lossy()
-    ));
-    let _ = fs::remove_file(&output);
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("transcode.jxr");
 
     transcode_file_to_path(&source, &output)
         .unwrap_or_else(|err| panic!("transcode failed for {}: {err}", source.display()));
@@ -154,21 +147,15 @@ fn translated_transcode_output_decodes_like_source_with_upstream_jxrlib() {
         "transcoded output pixels differ from source"
     );
 
-    let _ = fs::remove_file(output);
+    let bytes = jpegxr::transcode_bytes_to_vec(&fs::read(&source).unwrap()).unwrap();
+    assert_eq!(bytes, fs::read(&output).unwrap());
 }
 
 #[test]
 fn translated_encode_output_decodes_with_upstream_jxrlib() {
     let source = fixture_root().join("red.jxr");
-    let output = std::env::temp_dir().join(format!(
-        "jpegxr-pure-rs-encode-{}-{}.jxr",
-        std::process::id(),
-        source
-            .file_stem()
-            .expect("fixture path has a file stem")
-            .to_string_lossy()
-    ));
-    let _ = fs::remove_file(&output);
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("encode.jxr");
 
     let (source_size, source_bits, source_pixels) = decode_with_upstream(&source);
     let (width, height) = source_size;
@@ -191,7 +178,8 @@ fn translated_encode_output_decodes_with_upstream_jxrlib() {
         "encoded output decoded to all-zero pixels"
     );
 
-    let _ = fs::remove_file(output);
+    let bytes = jpegxr::encode_to_vec(&source_image).unwrap();
+    assert_eq!(bytes, fs::read(&output).unwrap());
 }
 
 fn assert_decode_matches_upstream(path: &Path) {
@@ -211,7 +199,16 @@ fn assert_decode_matches_upstream(path: &Path) {
         "{}",
         path.display()
     );
-    assert_eq!(image.pixels(), oracle_pixels, "{}", path.display());
+    let mut expected = oracle_pixels;
+    if image.pixel_format().has_alpha() && oracle_bits == 32 {
+        let bytes = fs::read(path).unwrap();
+        if let Some(alpha) = decode_separate_alpha(&bytes, expected.len() / 4) {
+            for (pixel, a) in expected.chunks_exact_mut(4).zip(alpha) {
+                pixel[3] = a;
+            }
+        }
+    }
+    assert_eq!(image.pixels(), expected, "{}", path.display());
 }
 
 fn decode_with_upstream(path: &Path) -> ((i32, i32), usize, Vec<u8>) {
@@ -234,4 +231,143 @@ fn decode_with_upstream(path: &Path) -> ((i32, i32), usize, Vec<u8>) {
         .copy_all(&mut pixels, stride)
         .unwrap_or_else(|err| panic!("oracle Copy failed for {}: {err}", path.display()));
     ((width, height), bits_per_pixel, pixels)
+}
+
+// JXRLib's default Copy leaves the alpha channel untouched. Decode the
+// separate 8-bit plane as a grayscale image with the same dimensions.
+fn decode_separate_alpha(bytes: &[u8], pixels: usize) -> Option<Vec<u8>> {
+    let (offset, _) = alpha_location(bytes)?;
+    let mut gray = bytes.to_vec();
+    let guid = directory_value(bytes, 0xbc01).unwrap();
+    gray[guid + 15] = 0x08; // GUID_PKPixelFormat8bppGray
+    let size = bytes.len() - offset;
+    let range = directory_range(&gray);
+    for entry in gray[range].chunks_exact_mut(12) {
+        let value = match u16::from_le_bytes([entry[0], entry[1]]) {
+            0xbcc0 => offset,
+            0xbcc1 => size,
+            0xbcc2 | 0xbcc3 => 0,
+            _ => continue,
+        };
+        entry[8..].copy_from_slice(&(value as u32).to_le_bytes());
+    }
+    let mut file = tempfile::tempfile().unwrap();
+    std::io::Write::write_all(&mut file, &gray).unwrap();
+    std::io::Seek::rewind(&mut file).unwrap();
+    let mut oracle = original_jpegxr::ImageDecode::with_reader(file).unwrap();
+    let (width, height) = oracle.get_size().unwrap();
+    assert_eq!(width as usize * height as usize, pixels);
+    let mut alpha = vec![0; pixels];
+    oracle.copy_all(&mut alpha, width as usize).unwrap();
+    Some(alpha)
+}
+
+fn directory_range(bytes: &[u8]) -> std::ops::Range<usize> {
+    let start = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+    let count = u16::from_le_bytes(bytes[start..start + 2].try_into().unwrap()) as usize;
+    start + 2..start + 2 + count * 12
+}
+
+fn directory_value(bytes: &[u8], tag: u16) -> Option<usize> {
+    bytes[directory_range(bytes)]
+        .chunks_exact(12)
+        .find(|entry| entry[..2] == tag.to_le_bytes())
+        .map(|entry| u32::from_le_bytes(entry[8..].try_into().unwrap()) as usize)
+}
+
+fn alpha_location(bytes: &[u8]) -> Option<(usize, usize)> {
+    Some((
+        directory_value(bytes, 0xbcc2)?,
+        directory_value(bytes, 0xbcc3)?,
+    ))
+}
+
+#[test]
+fn planar_alpha_survives_encoding_and_transcoding() {
+    let source = fs::read(fixture_root().join("sample-with-alpha.jxr")).unwrap();
+    let image = decode_bytes(&source).unwrap();
+    let pixels = image.pixels().len() / 4;
+    let alpha = decode_separate_alpha(&source, pixels).unwrap();
+    assert!(alpha.windows(2).any(|p| p[0] != p[1]));
+    let transcoded = jpegxr::transcode_bytes_to_vec(&source).unwrap();
+    assert_eq!(decode_bytes(&transcoded).unwrap().pixels(), image.pixels());
+    for output in [transcoded, jpegxr::encode_to_vec(&image).unwrap()] {
+        let (offset, count) = alpha_location(&output).unwrap();
+        assert_eq!(offset + count, output.len());
+        assert_eq!(decode_separate_alpha(&output, pixels).unwrap(), alpha);
+        let decoded = decode_bytes(&output).unwrap();
+        assert!(decoded
+            .pixels()
+            .chunks_exact(4)
+            .map(|p| p[3])
+            .eq(alpha.iter().copied()));
+    }
+}
+
+#[test]
+fn rectangular_transcode_preserves_all_display_orientations() {
+    let source = decode_file(fixture_root().join("sample-with-alpha.jxr")).unwrap();
+    // Use a tall, non-macroblock-aligned crop with an independent alpha plane.
+    let (width, height) = (7usize, 19usize);
+    let mut encoded = Vec::new();
+    jpegxr::Encoder::new()
+        .encode_pixels_to_writer(
+            width as u32,
+            height as u32,
+            source.pixel_format(),
+            source.pixels(),
+            source.stride(),
+            &mut encoded,
+        )
+        .unwrap();
+    let original = decode_bytes(&encoded).unwrap();
+    let range = directory_range(&encoded);
+    let tag = encoded[range.clone()]
+        .chunks_exact(12)
+        .position(|entry| entry[..2] == 0xbc02u16.to_le_bytes())
+        .unwrap();
+    let pos = range.start + tag * 12 + 8;
+    for transform in 0u32..=8 {
+        encoded[pos..pos + 4].copy_from_slice(&transform.to_le_bytes());
+        // T.832 A.7.19 recommends treating reserved values as identity.
+        let orientation = if transform < 8 { transform } else { 0 };
+        let (w, h) = if orientation >= 4 {
+            (height, width)
+        } else {
+            (width, height)
+        };
+        let mut expected = vec![0; width * height * 4];
+        for y in 0..height {
+            for x in 0..width {
+                let (mut dx, mut dy) = if orientation >= 4 {
+                    (height - 1 - y, x)
+                } else {
+                    (x, y)
+                };
+                if orientation & 2 != 0 {
+                    dx = w - 1 - dx;
+                }
+                if orientation & 1 != 0 {
+                    dy = h - 1 - dy;
+                }
+                let from = (y * width + x) * 4;
+                let to = (dy * w + dx) * 4;
+                expected[to..to + 4].copy_from_slice(&original.pixels()[from..from + 4]);
+            }
+        }
+        let decoded = decode_bytes(&encoded).unwrap();
+        assert_eq!(decoded.dimensions(), (w as u32, h as u32));
+        assert_eq!(decoded.pixels(), expected, "orientation {transform}");
+        let output = jpegxr::transcode_bytes_to_vec(&encoded).unwrap();
+        assert_eq!(directory_value(&output, 0xbc80), Some(width));
+        assert_eq!(directory_value(&output, 0xbc81), Some(height));
+        assert_eq!(directory_value(&output, 0xbc02), Some(orientation as usize));
+        let result = decode_bytes(&output).unwrap();
+        assert_eq!(result.dimensions(), decoded.dimensions());
+        assert_eq!(
+            result.pixels(),
+            expected,
+            "transcoded orientation {transform}"
+        );
+    }
 }

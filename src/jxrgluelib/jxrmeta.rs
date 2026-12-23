@@ -393,6 +393,10 @@ pub unsafe fn set_bf_dw_big(
     Ok(())
 }
 
+// A normal tree contains EXIF, GPS and interoperability directories.
+// Bound total visits, including repeated links, to limit both stack and work.
+const MAX_IFD_NODES: usize = 16;
+
 /// Original function: `BufferCalcIFDSize` at `original/jxrlib/jxrgluelib/JXRMeta.c:186`.
 pub unsafe fn buffer_calc_ifd_size(
     pbdata: Option<&[u8]>,
@@ -400,6 +404,21 @@ pub unsafe fn buffer_calc_ifd_size(
     endian: u8,
     pcbifd: Option<&mut u32>,
 ) -> Result<(), crate::WmpError> {
+    let mut remaining = MAX_IFD_NODES;
+    buffer_calc_ifd_size_inner(&mut remaining, pbdata, ofsifd, endian, pcbifd)
+}
+
+unsafe fn buffer_calc_ifd_size_inner(
+    remaining: &mut usize,
+    pbdata: Option<&[u8]>,
+    ofsifd: u32,
+    endian: u8,
+    pcbifd: Option<&mut u32>,
+) -> Result<(), crate::WmpError> {
+    if *remaining == 0 {
+        return Err(crate::WmpError::UnsupportedFormat);
+    }
+    *remaining -= 1;
     let Some(pcbifd) = pcbifd else {
         return Err(crate::WmpError::InvalidParameter);
     };
@@ -481,17 +500,30 @@ pub unsafe fn buffer_calc_ifd_size(
         }
 
         if tag == WMP_tagEXIFMetadata {
-            err = buffer_calc_ifd_size(Some(src_buf), value, endian, Some(&mut cbEXIFIFD));
+            err = buffer_calc_ifd_size_inner(
+                remaining,
+                Some(src_buf),
+                value,
+                endian,
+                Some(&mut cbEXIFIFD),
+            );
             if err.is_err() {
                 return err;
             }
         } else if tag == WMP_tagGPSInfoMetadata {
-            err = buffer_calc_ifd_size(Some(src_buf), value, endian, Some(&mut cbGPSInfoIFD));
+            err = buffer_calc_ifd_size_inner(
+                remaining,
+                Some(src_buf),
+                value,
+                endian,
+                Some(&mut cbGPSInfoIFD),
+            );
             if err.is_err() {
                 return err;
             }
         } else if tag == WMP_tagInteroperabilityIFD {
-            err = buffer_calc_ifd_size(
+            err = buffer_calc_ifd_size_inner(
+                remaining,
                 Some(src_buf),
                 value,
                 endian,
@@ -567,6 +599,20 @@ pub unsafe fn stream_calc_ifd_size(
     uIFDOfs: u32,
     pcbifd: Option<&mut u32>,
 ) -> Result<(), crate::WmpError> {
+    let mut remaining = MAX_IFD_NODES;
+    stream_calc_ifd_size_inner(&mut remaining, pWS, uIFDOfs, pcbifd)
+}
+
+unsafe fn stream_calc_ifd_size_inner(
+    remaining: &mut usize,
+    pWS: *mut WMPStream,
+    uIFDOfs: u32,
+    pcbifd: Option<&mut u32>,
+) -> Result<(), crate::WmpError> {
+    if *remaining == 0 {
+        return Err(crate::WmpError::UnsupportedFormat);
+    }
+    *remaining -= 1;
     let Some(ws) = pWS.as_mut() else {
         return Err(crate::WmpError::InvalidParameter);
     };
@@ -693,17 +739,18 @@ pub unsafe fn stream_calc_ifd_size(
         }
 
         if tag == WMP_tagEXIFMetadata {
-            err = stream_calc_ifd_size(pWS, value, Some(&mut cbEXIFIFD));
+            err = stream_calc_ifd_size_inner(remaining, ws, value, Some(&mut cbEXIFIFD));
             if err.is_err() {
                 return restore_stream_pos_preserving_error(ws, set_pos, offCurPos, err);
             }
         } else if tag == WMP_tagGPSInfoMetadata {
-            err = stream_calc_ifd_size(pWS, value, Some(&mut cbGPSInfoIFD));
+            err = stream_calc_ifd_size_inner(remaining, ws, value, Some(&mut cbGPSInfoIFD));
             if err.is_err() {
                 return restore_stream_pos_preserving_error(ws, set_pos, offCurPos, err);
             }
         } else if tag == WMP_tagInteroperabilityIFD {
-            err = stream_calc_ifd_size(pWS, value, Some(&mut cbInteroperabilityIFD));
+            err =
+                stream_calc_ifd_size_inner(remaining, ws, value, Some(&mut cbInteroperabilityIFD));
             if err.is_err() {
                 return restore_stream_pos_preserving_error(ws, set_pos, offCurPos, err);
             }
@@ -793,6 +840,22 @@ pub unsafe fn buffer_copy_ifd(
     pbdst: Option<&mut [u8]>,
     pofsdst: Option<&mut u32>,
 ) -> Result<(), crate::WmpError> {
+    let mut remaining = MAX_IFD_NODES;
+    buffer_copy_ifd_inner(&mut remaining, pbsrc, ofssrc, endian, pbdst, pofsdst)
+}
+
+unsafe fn buffer_copy_ifd_inner(
+    remaining: &mut usize,
+    pbsrc: Option<&[u8]>,
+    ofssrc: u32,
+    endian: u8,
+    pbdst: Option<&mut [u8]>,
+    pofsdst: Option<&mut u32>,
+) -> Result<(), crate::WmpError> {
+    if *remaining == 0 {
+        return Err(crate::WmpError::UnsupportedFormat);
+    }
+    *remaining -= 1;
     let Some(src_buf) = pbsrc else {
         return Err(crate::WmpError::InvalidParameter);
     };
@@ -1060,7 +1123,8 @@ pub unsafe fn buffer_copy_ifd(
         if err.is_err() {
             return err;
         }
-        err = buffer_copy_ifd(
+        err = buffer_copy_ifd_inner(
+            remaining,
             Some(src_buf),
             ofsEXIFIFD,
             endian,
@@ -1090,7 +1154,8 @@ pub unsafe fn buffer_copy_ifd(
         if err.is_err() {
             return err;
         }
-        err = buffer_copy_ifd(
+        err = buffer_copy_ifd_inner(
+            remaining,
             Some(src_buf),
             ofsGPSInfoIFD,
             endian,
@@ -1120,7 +1185,8 @@ pub unsafe fn buffer_copy_ifd(
         if err.is_err() {
             return err;
         }
-        err = buffer_copy_ifd(
+        err = buffer_copy_ifd_inner(
+            remaining,
             Some(src_buf),
             ofsInteroperabilityIFD,
             endian,
@@ -1142,6 +1208,21 @@ pub unsafe fn stream_copy_ifd(
     pbdst: Option<&mut [u8]>,
     pofsdst: Option<&mut u32>,
 ) -> Result<(), crate::WmpError> {
+    let mut remaining = MAX_IFD_NODES;
+    stream_copy_ifd_inner(&mut remaining, pWS, ofssrc, pbdst, pofsdst)
+}
+
+unsafe fn stream_copy_ifd_inner(
+    remaining: &mut usize,
+    pWS: *mut WMPStream,
+    ofssrc: u32,
+    pbdst: Option<&mut [u8]>,
+    pofsdst: Option<&mut u32>,
+) -> Result<(), crate::WmpError> {
+    if *remaining == 0 {
+        return Err(crate::WmpError::UnsupportedFormat);
+    }
+    *remaining -= 1;
     let Some(ws) = pWS.as_mut() else {
         return Err(crate::WmpError::InvalidParameter);
     };
@@ -1424,8 +1505,9 @@ pub unsafe fn stream_copy_ifd(
             if err.is_err() {
                 break 'cleanup;
             }
-            err = stream_copy_ifd(
-                pWS,
+            err = stream_copy_ifd_inner(
+                remaining,
+                ws,
                 ofsEXIFIFD,
                 Some(&mut *dst_buf),
                 Some(&mut ofsdstnextdata),
@@ -1457,8 +1539,9 @@ pub unsafe fn stream_copy_ifd(
             if err.is_err() {
                 break 'cleanup;
             }
-            err = stream_copy_ifd(
-                pWS,
+            err = stream_copy_ifd_inner(
+                remaining,
+                ws,
                 ofsGPSInfoIFD,
                 Some(&mut *dst_buf),
                 Some(&mut ofsdstnextdata),
@@ -1490,8 +1573,9 @@ pub unsafe fn stream_copy_ifd(
             if err.is_err() {
                 break 'cleanup;
             }
-            err = stream_copy_ifd(
-                pWS,
+            err = stream_copy_ifd_inner(
+                remaining,
+                ws,
                 ofsInteroperabilityIFD,
                 Some(&mut *dst_buf),
                 Some(&mut ofsdstnextdata),
@@ -1629,23 +1713,17 @@ pub unsafe fn read_binary_data(
     };
 
     data.clear();
-    if data.try_reserve_exact(data_len).is_err() {
-        return Err(crate::WmpError::OutOfMemory);
-    }
-    data.resize(data_len, 0);
-
-    let mut err: Result<(), crate::WmpError> = Ok(());
-    loop {
-        if uCount <= 4 {
-            let value_bytes = uValue.to_le_bytes();
-            let Some(dst) = data.as_mut_slice().get_mut(..uCount as usize) else {
-                err = Err(crate::WmpError::BufferOverflow);
-                break;
-            };
-            dst.copy_from_slice(&value_bytes[..uCount as usize]);
-            break;
+    if uCount <= 4 {
+        if data.try_reserve_exact(data_len).is_err() {
+            return Err(crate::WmpError::OutOfMemory);
         }
+        data.extend_from_slice(&uValue.to_le_bytes()[..uCount as usize]);
+        data.resize(data_len, 0);
+        return Ok(());
+    }
 
+    let mut err: Result<(), crate::WmpError>;
+    loop {
         let mut offPosPrev: usize = 0;
         let Some(ws) = pWS.as_mut() else {
             err = Err(crate::WmpError::InvalidParameter);
@@ -1672,10 +1750,25 @@ pub unsafe fn read_binary_data(
         if err.is_err() {
             break;
         }
-        err = match data.as_mut_slice().get_mut(..uCount as usize) {
-            Some(dst) => read(ws, dst),
-            None => Err(crate::WmpError::BufferOverflow),
-        };
+        // A tiny file can claim gigabytes of metadata. Grow only as reads succeed.
+        while data.len() < uCount as usize {
+            let start = data.len();
+            let chunk = (uCount as usize - start).min(16 * 1024);
+            if data.try_reserve(chunk + 2).is_err() {
+                err = Err(crate::WmpError::OutOfMemory);
+                break;
+            }
+            data.resize(start + chunk, 0);
+            err = read(ws, &mut data[start..]);
+            if err.is_err() {
+                break;
+            }
+        }
+        if err.is_ok() {
+            data.resize(data_len, 0);
+        } else {
+            data.clear();
+        }
         err = restore_stream_pos_preserving_error(ws, set_pos, offPosPrev, err);
         break;
     }
@@ -1732,6 +1825,11 @@ pub unsafe fn read_propvar(
             pvar.value = DpkPropVariantValue::Bytes(data);
             Ok(())
         }
+        WMP_typLONG if uCount == 1 => {
+            pvar.vt = DpkVarType::Ui4;
+            pvar.value = DpkPropVariantValue::Ui4(uValue);
+            Ok(())
+        }
         WMP_typSHORT => {
             if uCount == 1 {
                 pvar.vt = DpkVarType::Ui2;
@@ -1742,14 +1840,10 @@ pub unsafe fn read_propvar(
                 pvar.value = DpkPropVariantValue::Ui4(uValue);
                 Ok(())
             } else {
-                debug_assert!(false);
                 Err(crate::WmpError::NotYetImplemented)
             }
         }
-        _ => {
-            debug_assert!(false);
-            Err(crate::WmpError::NotYetImplemented)
-        }
+        _ => Err(crate::WmpError::NotYetImplemented),
     }
 }
 
@@ -1761,266 +1855,76 @@ pub unsafe fn write_wmp_de(
     pb_data: Option<&[u8]>,
     pcbDataWrittenToOffset: Option<&mut u32>,
 ) -> Result<(), crate::WmpError> {
-    let mut err: Result<(), crate::WmpError>;
-    let mut offPos = *off_pos_out;
-    let mut data_written_to_offset = pcbDataWrittenToOffset;
-    let Some(set_pos) = ws.SetPos else {
-        return Err(crate::WmpError::InvalidParameter);
-    };
-    let Some(write) = ws.Write else {
-        return Err(crate::WmpError::InvalidParameter);
-    };
+    use crate::WmpError::{BufferOverflow, InvalidParameter};
 
-    debug_assert_ne!(de.uCount, u32::MAX);
-    debug_assert_ne!(de.uValueOrOffset, u32::MAX);
+    let mut written = pcbDataWrittenToOffset;
+    if let Some(count) = written.as_deref_mut() {
+        *count = 0;
+    }
+    let set_pos = ws.SetPos.ok_or(InvalidParameter)?;
+    let write = ws.Write.ok_or(InvalidParameter)?;
+    let width = match de.uType {
+        WMP_typASCII | WMP_typUNDEFINED | WMP_typBYTE => 1,
+        WMP_typSHORT => 2,
+        WMP_typLONG | WMP_typFLOAT => 4,
+        _ => return Err(InvalidParameter),
+    };
+    let len = de.uCount.checked_mul(width).ok_or(BufferOverflow)?;
+    let data = pb_data
+        .map(|bytes| bytes.get(..len as usize).ok_or(BufferOverflow))
+        .transpose()?;
+    let start = *off_pos_out;
+    let next = start
+        .checked_add(SIZEOF_IFD_ENTRY as usize)
+        .ok_or(BufferOverflow)?;
 
-    if let Some(written) = data_written_to_offset.as_deref_mut() {
-        debug_assert!(pb_data.is_some());
-        *written = 0;
+    put_u_short(ws, start, de.uTag)?;
+    put_u_short(ws, start + 2, de.uType)?;
+    put_u_long(ws, start + 4, de.uCount)?;
+
+    // Inline numeric buffers contain native-endian elements. A packed value
+    // supplied directly in the entry already has its low-order element first.
+    if len <= 4 {
+        let mut inline = [0u8; 4];
+        if let Some(data) = data {
+            inline[..data.len()].copy_from_slice(data);
+            if cfg!(target_endian = "big") && width > 1 {
+                for element in inline[..data.len()].chunks_exact_mut(width as usize) {
+                    element.reverse();
+                }
+            }
+        } else {
+            inline[..len as usize]
+                .copy_from_slice(&de.uValueOrOffset.to_le_bytes()[..len as usize]);
+        }
+        put_u_long(ws, start + 8, u32::from_le_bytes(inline))?;
+    } else {
+        put_u_long(ws, start + 8, de.uValueOrOffset)?;
+        // Some entries point to data written separately by the container.
+        if let Some(data) = data {
+            let result = (|| {
+                set_pos(ws, de.uValueOrOffset as usize)?;
+                if cfg!(target_endian = "little") || width == 1 {
+                    return write(ws, data);
+                }
+                for element in data.chunks_exact(width as usize) {
+                    let mut bytes = [0u8; 4];
+                    let bytes = &mut bytes[..element.len()];
+                    bytes.copy_from_slice(element);
+                    bytes.reverse();
+                    write(ws, bytes)?;
+                }
+                Ok(())
+            })();
+            restore_stream_pos_preserving_error(ws, set_pos, next, result)?;
+            if let Some(count) = written {
+                *count = len;
+            }
+        }
     }
 
-    'cleanup: loop {
-        err = put_u_short(ws, offPos, de.uTag);
-        if err.is_err() {
-            break 'cleanup;
-        }
-        offPos += 2;
-        err = put_u_short(ws, offPos, de.uType);
-        if err.is_err() {
-            break 'cleanup;
-        }
-        offPos += 2;
-        err = put_u_long(ws, offPos, de.uCount);
-        if err.is_err() {
-            break 'cleanup;
-        }
-        offPos += 4;
-
-        match de.uType {
-            WMP_typASCII | WMP_typUNDEFINED | WMP_typBYTE => {
-                if de.uCount <= 4 {
-                    let pad = [0_u8; 4];
-                    err = set_pos(ws, offPos);
-                    if err.is_err() {
-                        break 'cleanup;
-                    }
-
-                    let inline_value = de.uValueOrOffset.to_ne_bytes();
-                    let data = pb_data.unwrap_or(inline_value.as_slice());
-                    let Some(data) = data.get(..de.uCount as usize) else {
-                        err = Err(crate::WmpError::BufferOverflow);
-                        break 'cleanup;
-                    };
-
-                    err = write(ws, data);
-                    if err.is_err() {
-                        break 'cleanup;
-                    }
-                    err = write(ws, &pad[..(4 - de.uCount) as usize]);
-                    if err.is_err() {
-                        break 'cleanup;
-                    }
-                    offPos += 4;
-                } else {
-                    err = put_u_long(ws, offPos, de.uValueOrOffset);
-                    if err.is_err() {
-                        break 'cleanup;
-                    }
-                    offPos += 4;
-
-                    if let Some(pb_data) = pb_data {
-                        err = set_pos(ws, de.uValueOrOffset as usize);
-                        if err.is_err() {
-                            break 'cleanup;
-                        }
-                        let Some(data) = pb_data.get(..de.uCount as usize) else {
-                            err = Err(crate::WmpError::BufferOverflow);
-                            break 'cleanup;
-                        };
-                        err = write(ws, data);
-                        if err.is_err() {
-                            break 'cleanup;
-                        }
-                        err = set_pos(ws, offPos);
-                        if err.is_err() {
-                            break 'cleanup;
-                        }
-                        if let Some(written) = data_written_to_offset.as_deref_mut() {
-                            *written = de.uCount;
-                        }
-                    }
-                }
-            }
-            WMP_typSHORT => {
-                if de.uCount <= 2 {
-                    let mut uiShrt1 = 0;
-                    let mut uiShrt2 = 0;
-                    let value_bytes;
-                    let data = if let Some(data) = pb_data {
-                        data
-                    } else {
-                        value_bytes = de.uValueOrOffset.to_ne_bytes();
-                        value_bytes.as_slice()
-                    };
-
-                    if de.uCount > 0 {
-                        let Some(bytes) = data.get(..2) else {
-                            err = Err(crate::WmpError::BufferOverflow);
-                            break 'cleanup;
-                        };
-                        let Ok(bytes) = bytes.try_into() else {
-                            err = Err(crate::WmpError::BufferOverflow);
-                            break 'cleanup;
-                        };
-                        uiShrt1 = u16::from_ne_bytes(bytes);
-                    }
-
-                    if de.uCount > 1 {
-                        debug_assert!(false);
-                        let Some(bytes) = data.get(2..4) else {
-                            err = Err(crate::WmpError::BufferOverflow);
-                            break 'cleanup;
-                        };
-                        let Ok(bytes) = bytes.try_into() else {
-                            err = Err(crate::WmpError::BufferOverflow);
-                            break 'cleanup;
-                        };
-                        uiShrt2 = u16::from_ne_bytes(bytes);
-                    }
-
-                    err = put_u_short(ws, offPos, uiShrt1);
-                    if err.is_err() {
-                        break 'cleanup;
-                    }
-                    offPos += 2;
-                    err = put_u_short(ws, offPos, uiShrt2);
-                    if err.is_err() {
-                        break 'cleanup;
-                    }
-                    offPos += 2;
-                } else {
-                    debug_assert!(false);
-                    err = put_u_long(ws, offPos, de.uValueOrOffset);
-                    if err.is_err() {
-                        break 'cleanup;
-                    }
-                    offPos += 4;
-
-                    if let Some(pb_data) = pb_data {
-                        let Some(byte_count) =
-                            (de.uCount as usize).checked_mul(std::mem::size_of::<u16>())
-                        else {
-                            err = Err(crate::WmpError::BufferOverflow);
-                            break 'cleanup;
-                        };
-                        let Some(data) = pb_data.get(..byte_count) else {
-                            err = Err(crate::WmpError::BufferOverflow);
-                            break 'cleanup;
-                        };
-                        err = set_pos(ws, de.uValueOrOffset as usize);
-                        if err.is_err() {
-                            break 'cleanup;
-                        }
-                        for bytes in data.chunks_exact(std::mem::size_of::<u16>()) {
-                            let Ok(bytes) = bytes.try_into() else {
-                                err = Err(crate::WmpError::BufferOverflow);
-                                break 'cleanup;
-                            };
-                            let uiShort = u16::from_ne_bytes(bytes);
-                            err = put_u_short(ws, offPos, uiShort);
-                            if err.is_err() {
-                                break 'cleanup;
-                            }
-                        }
-                        err = set_pos(ws, offPos);
-                        if err.is_err() {
-                            break 'cleanup;
-                        }
-                        if let Some(written) = data_written_to_offset.as_deref_mut() {
-                            *written = de.uCount * std::mem::size_of::<u16>() as u32;
-                        }
-                    }
-                }
-            }
-            WMP_typFLOAT | WMP_typLONG => {
-                if de.uCount <= 1 {
-                    let value_bytes;
-                    let data = if let Some(pb_data) = pb_data {
-                        let Some(data) = pb_data.get(..std::mem::size_of::<u32>()) else {
-                            err = Err(crate::WmpError::BufferOverflow);
-                            break 'cleanup;
-                        };
-                        data
-                    } else {
-                        value_bytes = de.uValueOrOffset.to_ne_bytes();
-                        value_bytes.as_slice()
-                    };
-
-                    let Ok(value) = data.try_into() else {
-                        err = Err(crate::WmpError::BufferOverflow);
-                        break 'cleanup;
-                    };
-                    err = put_u_long(ws, offPos, u32::from_ne_bytes(value));
-                    if err.is_err() {
-                        break 'cleanup;
-                    }
-                    offPos += 4;
-                } else {
-                    debug_assert!(false);
-                    err = put_u_long(ws, offPos, de.uValueOrOffset);
-                    if err.is_err() {
-                        break 'cleanup;
-                    }
-                    offPos += 4;
-
-                    if let Some(pb_data) = pb_data {
-                        let Some(byte_count) =
-                            (de.uCount as usize).checked_mul(std::mem::size_of::<u32>())
-                        else {
-                            err = Err(crate::WmpError::BufferOverflow);
-                            break 'cleanup;
-                        };
-                        let Some(data) = pb_data.get(..byte_count) else {
-                            err = Err(crate::WmpError::BufferOverflow);
-                            break 'cleanup;
-                        };
-                        err = set_pos(ws, de.uValueOrOffset as usize);
-                        if err.is_err() {
-                            break 'cleanup;
-                        }
-                        for bytes in data.chunks_exact(std::mem::size_of::<u32>()) {
-                            let Ok(bytes) = bytes.try_into() else {
-                                err = Err(crate::WmpError::BufferOverflow);
-                                break 'cleanup;
-                            };
-                            let uLong = u32::from_ne_bytes(bytes);
-                            err = put_u_long(ws, offPos, uLong);
-                            if err.is_err() {
-                                break 'cleanup;
-                            }
-                        }
-                        err = set_pos(ws, offPos);
-                        if err.is_err() {
-                            break 'cleanup;
-                        }
-                        if let Some(written) = data_written_to_offset.as_deref_mut() {
-                            *written = de.uCount * std::mem::size_of::<u32>() as u32;
-                        }
-                    }
-                }
-            }
-            _ => {
-                debug_assert!(false);
-                err = Err(crate::WmpError::InvalidParameter);
-                break 'cleanup;
-            }
-        }
-
-        break 'cleanup;
-    }
-
-    *off_pos_out = offPos;
-    err
+    *off_pos_out = next;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -2042,6 +1946,142 @@ mod tests {
 
     unsafe fn get_le_u32(buf: &[u8], offset: usize) -> u32 {
         u32::from_le_bytes(buf[offset..offset + 4].try_into().unwrap())
+    }
+
+    #[test]
+    fn numeric_arrays_preserve_the_next_directory_entry() {
+        for typ in [WMP_typSHORT, WMP_typLONG, WMP_typFLOAT] {
+            let mut backing = [0xa5; 32];
+            let mut offset = 0;
+            let mut written = 0;
+            let de = tagWmpDE {
+                uTag: 1,
+                uType: typ,
+                uCount: if typ == WMP_typSHORT { 3 } else { 2 },
+                uValueOrOffset: 24,
+            };
+            let data: Vec<u8> = if typ == WMP_typSHORT {
+                [0x0201u16, 0x0403, 0x0605]
+                    .into_iter()
+                    .flat_map(u16::to_ne_bytes)
+                    .collect()
+            } else {
+                [0x04030201u32, 0x08070605]
+                    .into_iter()
+                    .flat_map(u32::to_ne_bytes)
+                    .collect()
+            };
+            unsafe {
+                let mut ws = create_ws_memory_owned(Some(&mut backing));
+                write_wmp_de(&mut ws, &mut offset, &de, Some(&data), Some(&mut written)).unwrap();
+                assert_eq!(ws.state.buf.cbCur, 12);
+            }
+            assert_eq!(offset, 12);
+            assert_eq!(written as usize, data.len());
+            assert_eq!(&backing[8..12], &24u32.to_le_bytes());
+            assert_eq!(&backing[12..24], &[0xa5; 12]);
+            assert_eq!(
+                &backing[24..24 + data.len()],
+                &[1, 2, 3, 4, 5, 6, 7, 8][..data.len()]
+            );
+        }
+    }
+
+    #[test]
+    fn failed_payload_write_restores_directory_position() {
+        let mut backing = [0; 18];
+        let mut offset = 0;
+        let mut written = 99;
+        let de = tagWmpDE {
+            uTag: 1,
+            uType: WMP_typLONG,
+            uCount: 2,
+            uValueOrOffset: 16,
+        };
+        unsafe {
+            let mut ws = create_ws_memory_owned(Some(&mut backing));
+            assert_eq!(
+                write_wmp_de(&mut ws, &mut offset, &de, Some(&[1; 8]), Some(&mut written)),
+                Err(crate::WmpError::BufferOverflow)
+            );
+            assert_eq!(ws.state.buf.cbCur, 12);
+        }
+        assert_eq!(written, 0);
+        assert_eq!(offset, 0);
+    }
+
+    #[test]
+    fn inline_short_pair_and_long_round_trip() {
+        let shorts: Vec<_> = [0x5678u16, 0x1234]
+            .into_iter()
+            .flat_map(u16::to_ne_bytes)
+            .collect();
+        for (typ, count, value, data) in [
+            (WMP_typSHORT, 2, 0x12345678, Some(shorts.as_slice())),
+            (WMP_typSHORT, 2, 0x12345678, None),
+            (WMP_typLONG, 1, u32::MAX, None),
+        ] {
+            let mut backing = [0; 12];
+            let mut offset = 0;
+            let de = tagWmpDE {
+                uTag: 1,
+                uType: typ,
+                uCount: count,
+                uValueOrOffset: if data.is_some() { 0 } else { value },
+            };
+            unsafe {
+                let mut ws = create_ws_memory_owned(Some(&mut backing));
+                write_wmp_de(&mut ws, &mut offset, &de, data, None).unwrap();
+                drop(ws);
+                let mut var = DPKPROPVARIANT::default();
+                read_propvar(
+                    std::ptr::null_mut(),
+                    typ,
+                    count,
+                    get_le_u32(&backing, 8),
+                    &mut var,
+                )
+                .unwrap();
+                assert_eq!(var.value, DpkPropVariantValue::Ui4(value));
+            }
+        }
+    }
+
+    #[test]
+    fn cyclic_ifd_is_bounded_and_restores_position() {
+        let mut data = [0u8; 20];
+        let mut size = 0;
+        unsafe {
+            set_bf_w(Some(&mut data), 2, 1).unwrap();
+            set_bf_w(Some(&mut data), 4, WMP_tagEXIFMetadata).unwrap();
+            set_bf_w(Some(&mut data), 6, WMP_typLONG).unwrap();
+            set_bf_dw(Some(&mut data), 8, 1).unwrap();
+            set_bf_dw(Some(&mut data), 12, 2).unwrap();
+            assert_eq!(
+                buffer_calc_ifd_size(Some(&data), 2, WMP_INTEL_ENDIAN, Some(&mut size)),
+                Err(crate::WmpError::UnsupportedFormat)
+            );
+            let mut stream = create_ws_memory_owned(Some(&mut data));
+            assert_eq!(
+                stream_calc_ifd_size(&mut *stream, 2, Some(&mut size)),
+                Err(crate::WmpError::UnsupportedFormat)
+            );
+            assert_eq!(stream.state.buf.cbCur, 0);
+        }
+    }
+
+    #[test]
+    fn truncated_binary_data_does_not_allocate_declared_size() {
+        let mut bytes = [0u8; 8];
+        let mut data = Vec::new();
+        unsafe {
+            let mut stream = create_ws_memory_owned(Some(&mut bytes));
+            assert_eq!(
+                read_binary_data(&mut *stream, 16 * 1024 * 1024, 0, &mut data),
+                Err(crate::WmpError::BufferOverflow)
+            );
+            assert!(data.capacity() < 64 * 1024);
+        }
     }
 
     #[test]

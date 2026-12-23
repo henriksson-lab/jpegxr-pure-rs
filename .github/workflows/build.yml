@@ -17,7 +17,8 @@ jobs:
       fail-fast: false
       matrix:
         os:
-          - ubuntu-latest
+          # jpegxr 0.3.1 generates incomplete decoder bindings on Ubuntu 26.04.
+          - ubuntu-24.04
           - macos-latest
           - windows-latest
 

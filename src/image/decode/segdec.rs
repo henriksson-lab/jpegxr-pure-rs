@@ -36,21 +36,13 @@ pub unsafe fn load4(pv: *const u8) -> u32 {
 /// Original function: `_peekBit16` at `original/jxrlib/image/decode/segdec.c:71`.
 /// Rust identifier adjusted from original name `_peekBit16`.
 pub unsafe fn peek_bit16(io: &tagBitIOInfo, cBits: u32) -> u32 {
-    debug_assert!(cBits <= 16);
-    io.uiAccumulator.wrapping_shr(32_u32.wrapping_sub(cBits))
+    sys_peek_bit16(io, cBits)
 }
 
 /// Original function: `_flushBit16` at `original/jxrlib/image/decode/segdec.c:78`.
 /// Rust identifier adjusted from original name `_flushBit16`.
 pub unsafe fn flush_bit16(io: &mut tagBitIOInfo, cBits: u32) -> u32 {
-    debug_assert!(cBits <= 16);
-    debug_assert_eq!(io.iMask & 1, 0);
-    io.cBitsUsed = io.cBitsUsed.wrapping_add(cBits);
-    io.pbCurrent = ((io.pbCurrent.add((io.cBitsUsed >> 3) as usize) as isize) & (io.iMask as isize))
-        as *mut u8;
-    io.cBitsUsed &= 16 - 1;
-    io.uiAccumulator = load4(io.pbCurrent).wrapping_shl(io.cBitsUsed);
-    0
+    crate::image::sys::strcodec::flush_bit16(io, cBits)
 }
 
 /// Original function: `_getBit16` at `original/jxrlib/image/decode/segdec.c:83`.
@@ -96,33 +88,20 @@ pub unsafe fn get_huff(decode_table: &[i16], pIO: *mut tagBitIOInfo) -> i32 {
 /// Original function: `_getBool16` at `original/jxrlib/image/decode/segdec.c:111`.
 /// Rust identifier adjusted from original name `_getBool16`.
 pub unsafe fn get_bool16(io: &mut tagBitIOInfo) -> u32 {
-    let uiRet = io.uiAccumulator >> 31;
-    io.cBitsUsed += 1;
-    if io.cBitsUsed < 16 {
+    let bit = io.uiAccumulator >> 31;
+    if io.cBitsUsed < 15 {
+        io.cBitsUsed += 1;
         io.uiAccumulator <<= 1;
     } else {
-        io.pbCurrent = ((io.pbCurrent.add((io.cBitsUsed >> 3) as usize) as isize)
-            & (io.iMask as isize)) as *mut u8;
-        io.cBitsUsed &= 16 - 1;
-        io.uiAccumulator = load4(io.pbCurrent).wrapping_shl(io.cBitsUsed);
+        flush_bit16(io, 1);
     }
-    uiRet
+    bit
 }
 
 /// Original function: `_getSign` at `original/jxrlib/image/decode/segdec.c:128`.
 /// Rust identifier adjusted from original name `_getSign`.
 pub unsafe fn get_sign(io: &mut tagBitIOInfo) -> i32 {
-    let uiRet = (io.uiAccumulator as i32) >> 31;
-    io.cBitsUsed += 1;
-    if io.cBitsUsed < 16 {
-        io.uiAccumulator <<= 1;
-    } else {
-        io.pbCurrent = ((io.pbCurrent.add((io.cBitsUsed >> 3) as usize) as isize)
-            & (io.iMask as isize)) as *mut u8;
-        io.cBitsUsed &= 16 - 1;
-        io.uiAccumulator = load4(io.pbCurrent).wrapping_shl(io.cBitsUsed);
-    }
-    uiRet
+    -(get_bool16(io) as i32)
 }
 
 /// Original function: `_getBit16s` at `original/jxrlib/image/decode/segdec.c:150`.

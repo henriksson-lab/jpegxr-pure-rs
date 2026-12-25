@@ -16,6 +16,7 @@ use crate::jxrgluelib::jxrglue::{
     pk_image_encode_create_owned, tagPKImageDecode, tagPKImageEncode, tagPKPixelInfo, tagPKRect,
     BandedEncodeState, BitDepth, ColorFormat, PKPixelFormatGUID, PixelFormatFlags, LOOKUP_FORWARD,
 };
+use crate::jxrgluelib::jxrglue_pfc::format_row_bytes;
 use crate::jxrgluelib::jxrmeta::{
     buffer_copy_ifd, get_u_long, get_u_short, put_u_long, put_u_short, read_propvar,
     stream_calc_ifd_size, tagWmpDE, write_wmp_de, DpkPropVariantValue, DpkVarType,
@@ -225,7 +226,7 @@ pub unsafe fn copy_desc_metadata(
 
 /// Original function: `WriteDescMetadata` at `original/jxrlib/jxrgluelib/JXRGlueJxr.c:206`.
 pub unsafe fn write_desc_metadata(
-    image_encode: &mut tagPKImageEncode,
+    image_encode: &tagPKImageEncode,
     var: &DPKPROPVARIANT,
     wmp_de: &mut tagWmpDE,
     curr_desc_metadata_offset: &mut u32,
@@ -235,7 +236,7 @@ pub unsafe fn write_desc_metadata(
         return Err(crate::WmpError::InvalidParameter);
     };
     let p_ws = &mut *p_ws.as_ptr();
-    let p_de_misc = &mut image_encode.WMP.wmiDEMisc;
+    let p_de_misc = &image_encode.WMP.wmiDEMisc;
     use crate::WmpError::{BufferOverflow, InvalidParameter};
 
     // Inline entries still occupy a directory slot when the entire metadata
@@ -756,7 +757,7 @@ pub unsafe fn write_container_pre(pIE: *mut tagPKImageEncode) -> Result<(), crat
             i += 1;
             debug_assert_eq!(desc_tag, wmpDE.uTag);
             err = write_desc_metadata(
-                &mut *pIE,
+                &*pIE,
                 desc_var,
                 &mut wmpDE,
                 &mut uiCurrDescMetadataOffset,
@@ -1386,7 +1387,6 @@ pub unsafe fn pk_image_encode_encode_alpha_init(
 
     (*pIE).WMP.wmiSCP_Alpha.cfColorFormat = ColorFormat::YOnly;
 
-    (*pIE).idxCurrentLine = 0;
     (*pIE).WMP.wmiSCP_Alpha.fMeasurePerf = 0;
     let mut ctx_sc_alpha = None;
     image_str_enc_init(
@@ -1429,8 +1429,7 @@ pub unsafe fn pk_image_encode_encode_alpha_encode(
         image_str_enc_encode(ctx_sc_alpha.as_mut(), std::ptr::addr_of!(wmiBI))?;
         i += 16;
     }
-    (*pIE).idxCurrentLine = (*pIE).idxCurrentLine.wrapping_add(cLine);
-
+    // The primary plane already counted these rows.
     Ok(())
 }
 
@@ -1508,15 +1507,12 @@ pub unsafe fn pk_image_encode_encode_alpha(
 }
 
 /// Original function: `SetMetadata` at `original/jxrlib/jxrgluelib/JXRGlueJxr.c:1012`.
-pub unsafe fn set_metadata(
-    pIE: *mut tagPKImageEncode,
+fn set_metadata(
+    header_done: bool,
     metadata: Option<&[u8]>,
     pcb_set: &mut u32,
     owner: &mut Option<Box<[u8]>>,
 ) -> Result<(), crate::WmpError> {
-    let Some(image_encode) = pIE.as_mut() else {
-        return Err(crate::WmpError::InvalidParameter);
-    };
     let Some(metadata) = metadata else {
         return Err(crate::WmpError::InvalidParameter);
     };
@@ -1524,12 +1520,9 @@ pub unsafe fn set_metadata(
         return Err(crate::WmpError::BufferOverflow);
     };
 
-    if image_encode.fHeaderDone {
+    if header_done {
         return Err(crate::WmpError::OutOfSequence);
     }
-
-    *owner = None;
-    *pcb_set = 0;
 
     let mut owned = Vec::new();
     if owned.try_reserve_exact(metadata.len()).is_err() {
@@ -1548,15 +1541,10 @@ pub unsafe fn pk_image_encode_set_color_context_wmp(
     pIE: &mut tagPKImageEncode,
     colorContext: Option<&[u8]>,
 ) -> Result<(), crate::WmpError> {
-    let Some(color_context) = colorContext else {
-        return Err(crate::WmpError::InvalidParameter);
-    };
-    let pIE = pIE as *mut tagPKImageEncode;
-    let image_encode = &mut *pIE;
-
+    let image_encode = pIE;
     set_metadata(
-        pIE,
-        Some(color_context),
+        image_encode.fHeaderDone,
+        colorContext,
         &mut image_encode.cbColorContext,
         &mut image_encode.colorContextMemory,
     )
@@ -1691,7 +1679,7 @@ pub unsafe fn pk_image_encode_set_exifmetadata_wmp(
     };
 
     set_metadata(
-        pIE,
+        image_encode.fHeaderDone,
         exif_metadata,
         &mut image_encode.cbEXIFMetadataByteCount,
         &mut image_encode.exifMetadataMemory,
@@ -1708,7 +1696,7 @@ pub unsafe fn pk_image_encode_set_gpsinfo_metadata_wmp(
     };
 
     set_metadata(
-        pIE,
+        image_encode.fHeaderDone,
         gps_info_metadata,
         &mut image_encode.cbGPSInfoMetadataByteCount,
         &mut image_encode.gpsInfoMetadataMemory,
@@ -1725,7 +1713,7 @@ pub unsafe fn pk_image_encode_set_iptcna_metadata_wmp(
     };
 
     set_metadata(
-        pIE,
+        image_encode.fHeaderDone,
         iptc_naa_metadata,
         &mut image_encode.cbIPTCNAAMetadataByteCount,
         &mut image_encode.iptcNAAMetadataMemory,
@@ -1742,7 +1730,7 @@ pub unsafe fn pk_image_encode_set_photoshop_metadata_wmp(
     };
 
     set_metadata(
-        pIE,
+        image_encode.fHeaderDone,
         photoshop_metadata,
         &mut image_encode.cbPhotoshopMetadataByteCount,
         &mut image_encode.photoshopMetadataMemory,
@@ -1802,20 +1790,33 @@ pub unsafe fn pk_image_encode_write_pixels_wmp(
     let pIE = pIE as *mut tagPKImageEncode;
     let mut PI = tagPKPixelInfo::default();
 
-    debug_assert!(BandedEncodeState::Uninitialized == (*pIE).WMP.eBandedEncState);
-    (*pIE).WMP.eBandedEncState = BandedEncodeState::NonBandedEncode;
+    if (*pIE).WMP.eBandedEncState != BandedEncodeState::Uninitialized {
+        return Err(crate::WmpError::OutOfSequence);
+    }
 
     PI.pGUIDPixFmt = Some((*pIE).guidPixFormat);
     let mut err: Result<(), crate::WmpError> = pixel_format_lookup(&mut PI, LOOKUP_FORWARD);
     if err.is_err() {
         return err;
     }
+    let min_stride = format_row_bytes(&PI, (*pIE).uWidth).ok_or(crate::WmpError::BufferOverflow)?;
+    let rows = if PI.cfColorFormat == ColorFormat::Yuv420 {
+        cLine.div_ceil(2)
+    } else {
+        cLine
+    };
     let required_len = (cbStride as usize)
-        .checked_mul(cLine as usize)
+        .checked_mul(rows as usize)
         .ok_or(crate::WmpError::InvalidParameter)?;
-    if pbPixels.len() < required_len {
+    if min_stride == 0
+        || cbStride < min_stride
+        || cLine == 0
+        || cLine != (*pIE).uHeight
+        || pbPixels.len() < required_len
+    {
         return Err(crate::WmpError::InvalidParameter);
     }
+    (*pIE).WMP.eBandedEncState = BandedEncodeState::NonBandedEncode;
     (*pIE).WMP.bHasAlpha = (PI.grBit & PixelFormatFlags::HAS_ALPHA) != PixelFormatFlags::NONE;
 
     if !(*pIE).fHeaderDone {
@@ -1849,7 +1850,9 @@ pub unsafe fn pk_image_encode_write_pixels_banded_begin_wmp(
     pPATempFile: Option<&mut WMPStream>,
 ) -> Result<(), crate::WmpError> {
     let pIE = pIE as *mut tagPKImageEncode;
-    debug_assert!(BandedEncodeState::Uninitialized == (*pIE).WMP.eBandedEncState);
+    if (*pIE).WMP.eBandedEncState != BandedEncodeState::Uninitialized {
+        return Err(crate::WmpError::OutOfSequence);
+    }
     (*pIE).WMP.eBandedEncState = BandedEncodeState::Init;
     (*pIE).WMP.pPATempFile = pPATempFile.map(NonNull::from);
 
@@ -1873,6 +1876,16 @@ pub unsafe fn pk_image_encode_write_pixels_banded_wmp(
     let mut fPI = 0;
     let eEncStateOrig = (*pIE).WMP.eBandedEncState;
     let pPATempFile = (*pIE).WMP.pPATempFile;
+    if !matches!(
+        eEncStateOrig,
+        BandedEncodeState::Init | BandedEncodeState::Encoding
+    ) {
+        return Err(crate::WmpError::OutOfSequence);
+    }
+    let remaining = (*pIE).uHeight.saturating_sub((*pIE).idxCurrentLine);
+    if cLine == 0 || cLine > remaining || (fLastCall != 0 && cLine != remaining) {
+        return Err(crate::WmpError::InvalidParameter);
+    }
 
     if fLastCall == 0 && 0 != cLine % 16 {
         return Err(crate::WmpError::MustBeMultipleOf16LinesUntilLastCall);
@@ -1982,7 +1995,11 @@ pub unsafe fn pk_image_encode_write_pixels_banded_end_wmp(
         return Err(crate::WmpError::InvalidParameter);
     };
 
-    debug_assert!(BandedEncodeState::Encoding == (*pIE).WMP.eBandedEncState);
+    if (*pIE).WMP.eBandedEncState != BandedEncodeState::Encoding
+        || (*pIE).idxCurrentLine != (*pIE).uHeight
+    {
+        return Err(crate::WmpError::OutOfSequence);
+    }
 
     let mut err = pk_image_encode_encode_content_term(pIE);
     if err.is_err() {
@@ -2024,6 +2041,13 @@ pub unsafe fn pk_image_encode_write_pixels_banded_end_wmp(
             return err;
         }
 
+        // Match the word-aligned alpha offset used by non-banded encoding.
+        if offAlpha & 1 != 0 {
+            main_write(&mut *pMainStream, &[0])?;
+            offAlpha = offAlpha
+                .checked_add(1)
+                .ok_or(crate::WmpError::BufferOverflow)?;
+        }
         cbBytesCopied = 0;
         err = alpha_set_pos(&mut *pAlphaStream, 0);
         if err.is_err() {
@@ -2050,7 +2074,9 @@ pub unsafe fn pk_image_encode_write_pixels_banded_end_wmp(
         (*pIE).WMP.nCbAlpha = cbAlpha as _;
     }
 
-    write_container_post(pIE)
+    write_container_post(pIE)?;
+    (*pIE).WMP.eBandedEncState = BandedEncodeState::Terminated;
+    Ok(())
 }
 
 /// Original function: `PKImageEncode_Transcode_WMP` at `original/jxrlib/jxrgluelib/JXRGlueJxr.c:1360`.
@@ -2152,10 +2178,108 @@ pub unsafe fn pk_image_encode_transcode_wmp(
 
     fPlanarAlpha = ((*pIE).WMP.bHasAlpha && alpha_mode == AlphaMode::Planar) as i32;
 
-    err = write_container_pre(pIE);
-    if err.is_err() {
-        return err;
+    // Copy opaque payloads verbatim unless the encoder already has a value.
+    // In particular, setting XMP through the editing API rewrites dc:format.
+    let src = (*pID).WMP.wmiDEMisc;
+    let dst = &mut *pIE;
+    for (offset, count, dst_count, owner) in [
+        (
+            src.uColorProfileOffset,
+            src.uColorProfileByteCount,
+            &mut dst.cbColorContext,
+            &mut dst.colorContextMemory,
+        ),
+        (
+            src.uXMPMetadataOffset,
+            src.uXMPMetadataByteCount,
+            &mut dst.cbXMPMetadataByteCount,
+            &mut dst.xmpMetadataMemory,
+        ),
+        (
+            src.uIPTCNAAMetadataOffset,
+            src.uIPTCNAAMetadataByteCount,
+            &mut dst.cbIPTCNAAMetadataByteCount,
+            &mut dst.iptcNAAMetadataMemory,
+        ),
+        (
+            src.uPhotoshopMetadataOffset,
+            src.uPhotoshopMetadataByteCount,
+            &mut dst.cbPhotoshopMetadataByteCount,
+            &mut dst.photoshopMetadataMemory,
+        ),
+    ] {
+        if *dst_count != 0 || count == 0 {
+            continue;
+        }
+        let mut data = Vec::new();
+        if count <= 4 {
+            // parse_pfd points at the directory field for inline values.
+            let mut inline = [0; 4];
+            let mut len = 4;
+            pk_image_decode_get_metadata_wmp(
+                &mut *pID,
+                offset,
+                count,
+                Some(&mut inline),
+                Some(&mut len),
+            )?;
+            data.extend_from_slice(&inline[..len as usize]);
+        } else {
+            // Grow incrementally as reads succeed and discard the helper's padding.
+            let stream = (*pID).pStream.ok_or(crate::WmpError::InvalidParameter)?;
+            crate::jxrgluelib::jxrmeta::read_binary_data(
+                stream.as_ptr(),
+                count,
+                offset,
+                &mut data,
+            )?;
+            data.truncate(count as usize);
+        }
+        *owner = Some(data.into_boxed_slice());
+        *dst_count = count;
     }
+
+    // EXIF and GPS contain absolute offsets. Compact each directory at
+    // offset zero so write_container_pre can relocate it in the new file.
+    for (offset, count, dst_count, owner) in [
+        (
+            src.uEXIFMetadataOffset,
+            src.uEXIFMetadataByteCount,
+            &mut dst.cbEXIFMetadataByteCount,
+            &mut dst.exifMetadataMemory,
+        ),
+        (
+            src.uGPSInfoMetadataOffset,
+            src.uGPSInfoMetadataByteCount,
+            &mut dst.cbGPSInfoMetadataByteCount,
+            &mut dst.gpsInfoMetadataMemory,
+        ),
+    ] {
+        if *dst_count != 0 || count == 0 || offset == 0 {
+            continue;
+        }
+        let stream = (*pID).pStream.ok_or(crate::WmpError::InvalidParameter)?;
+        let state = &stream.as_ref().state;
+        let available = match &state.file.file {
+            Some(file) => file.metadata().map_err(|_| crate::WmpError::FileIO)?.len(),
+            None => state.buf.cbBuf as u64,
+        };
+        if u64::from(count) > available {
+            return Err(crate::WmpError::BufferOverflow);
+        }
+        let mut data = crate::image::sys::strcodec::wmp_alloc(count as usize)?;
+        crate::jxrgluelib::jxrmeta::stream_copy_ifd(
+            stream.as_ptr(),
+            offset,
+            Some(&mut data),
+            Some(&mut 0),
+        )?;
+        *owner = Some(data);
+        *dst_count = count;
+    }
+
+    write_container_pre(pIE)?;
+    (*pIE).WMP.nOffImage = i64::from((*pIE).WMP.wmiDEMisc.uImageOffset);
 
     if fPlanarAlpha != 0 {
         tcParamAlpha = (*pParam).clone();
@@ -2274,6 +2398,15 @@ pub unsafe fn parse_pfd_entry(
             pixel_format_lookup(&mut pi, LOOKUP_FORWARD)?;
 
             id.WMP.bHasAlpha = (pi.grBit & PixelFormatFlags::HAS_ALPHA) != PixelFormatFlags::NONE;
+            // Request alpha only for layouts with space for it. Reading the
+            // image header clears this when the plane is stored separately.
+            id.WMP.wmiSCP.uAlphaMode = if id.WMP.bHasAlpha
+                && matches!(pi.cfColorFormat, ColorFormat::Rgb | ColorFormat::Cmyk)
+            {
+                AlphaMode::Interleaved as u8
+            } else {
+                AlphaMode::None as u8
+            };
             id.WMP.wmiI.cBitsPerUnit = pi.cbitUnit as usize;
             id.WMP.wmiI.bRGB =
                 ((pi.grBit & PixelFormatFlags::BGR) == PixelFormatFlags::NONE) as i32;
@@ -2801,25 +2934,30 @@ pub unsafe fn pk_image_decode_copy_wmp(
     if bits_per_pixel == 0 {
         return Err(crate::WmpError::UnsupportedFormat);
     }
-    let row_bytes = if pID.WMP.wmiI.bdBitDepth == BitDepth::One {
-        (rect.Width as usize).div_ceil(8)
-    } else {
-        (rect.Width as usize)
-            .checked_mul(bits_per_pixel.div_ceil(8))
-            .ok_or(crate::WmpError::BufferOverflow)?
+    let format = tagPKPixelInfo {
+        cfColorFormat: pID.WMP.wmiI.cfColorFormat,
+        cbitUnit: u32::try_from(bits_per_pixel).map_err(|_| crate::WmpError::BufferOverflow)?,
+        ..Default::default()
     };
-    if (cbStride as usize) < row_bytes {
+    let row_bytes =
+        format_row_bytes(&format, rect.Width as u32).ok_or(crate::WmpError::BufferOverflow)?;
+    if cbStride < row_bytes {
         return Err(crate::WmpError::BufferOverflow);
     }
+    let rows = if format.cfColorFormat == ColorFormat::Yuv420 {
+        (rect.Height as usize).div_ceil(2)
+    } else {
+        rect.Height as usize
+    };
     let required_len = (cbStride as usize)
-        .checked_mul(rect.Height as usize)
+        .checked_mul(rows)
         .ok_or(crate::WmpError::BufferOverflow)?;
     if pb.len() < required_len {
         return Err(crate::WmpError::BufferOverflow);
     }
 
     wmi_bi.pv = NonNull::new(pb.as_mut_ptr());
-    wmi_bi.cLine = rect.Height as usize;
+    wmi_bi.cLine = rows;
     wmi_bi.cbStride = cbStride as usize;
 
     if rect.X != 0 {
@@ -2846,7 +2984,45 @@ pub unsafe fn pk_image_decode_copy_wmp(
         }
         params.fMeasurePerf = 0;
         set_pos(&mut *p_ws, pID.WMP.wmiDEMisc.uImageOffset as usize)?;
-        decode_plane(&info, params, &wmi_bi)?;
+        if info.cfColorFormat == ColorFormat::Yuv422 && info.oOrientation >= Orientation::RotateCw {
+            // Rotation makes the decoder's UYVY pairs vertical. Repack them
+            // horizontally, sharing chroma between adjacent displayed pixels.
+            let width = rect.Width as usize;
+            let height = rect.Height as usize;
+            let stride = width
+                .checked_mul(4)
+                .ok_or(crate::WmpError::BufferOverflow)?;
+            let len = stride
+                .checked_mul(height.div_ceil(2))
+                .ok_or(crate::WmpError::BufferOverflow)?;
+            let mut vertical = crate::image::sys::strcodec::wmp_alloc(len)?;
+            let scratch = tagCWMImageBufferInfo {
+                pv: NonNull::new(vertical.as_mut_ptr()),
+                cbStride: stride,
+                cLine: height.div_ceil(2),
+            };
+            info.fPaddedUserBuffer = 0;
+            decode_plane(&info, params, &scratch)?;
+            for (y, row) in pb
+                .chunks_exact_mut(cbStride as usize)
+                .take(height)
+                .enumerate()
+            {
+                let src = &vertical[(y / 2) * stride..][..stride];
+                let luma = 1 + 2 * (y % 2);
+                for (pair, dst) in src.chunks(8).zip(row.chunks_exact_mut(4)) {
+                    let right = if pair.len() == 8 { 4 } else { 0 };
+                    for c in [0, 2] {
+                        dst[c] =
+                            (u16::from(pair[c]) + u16::from(pair[right + c])).div_ceil(2) as u8;
+                    }
+                    dst[1] = pair[luma];
+                    dst[3] = pair[right + luma];
+                }
+            }
+        } else {
+            decode_plane(&info, params, &wmi_bi)?;
+        }
     }
 
     if pID.WMP.bHasAlpha && AlphaMode::from_u8(pID.WMP.wmiSCP.uAlphaMode) != Some(AlphaMode::None) {
@@ -3452,6 +3628,22 @@ mod tests {
     }
 
     #[test]
+    fn metadata_replacement_respects_header_state() {
+        unsafe {
+            let mut encoder = pk_image_encode_create_wmp_owned();
+            pk_image_encode_set_color_context_wmp(&mut encoder, Some(b"old")).unwrap();
+            pk_image_encode_set_color_context_wmp(&mut encoder, Some(b"updated")).unwrap();
+            encoder.fHeaderDone = true;
+            assert_eq!(
+                pk_image_encode_set_color_context_wmp(&mut encoder, Some(b"late")),
+                Err(crate::WmpError::OutOfSequence)
+            );
+            assert_eq!(encoder.cbColorContext, 7);
+            assert_eq!(encoder.colorContextMemory.as_deref(), Some(&b"updated"[..]));
+        }
+    }
+
+    #[test]
     fn binary_metadata_round_trips_inline_and_external_values() {
         let mut backing = [0u8; 512];
         unsafe {
@@ -3668,6 +3860,8 @@ mod tests {
     fn pk_image_encode_write_pixels_wmp_rejects_short_pixel_slice() {
         let mut encoder = tagPKImageEncode {
             guidPixFormat: GUID_PKPixelFormat8bppGray,
+            uWidth: 8,
+            uHeight: 4,
             ..Default::default()
         };
         let pixels = [0_u8; 31];
@@ -3677,7 +3871,65 @@ mod tests {
                 pk_image_encode_write_pixels_wmp(&mut encoder, 4, &pixels, 8),
                 Err(crate::WmpError::InvalidParameter)
             );
+            assert_eq!(
+                pk_image_encode_write_pixels_wmp(&mut encoder, 4, &pixels, 7),
+                Err(crate::WmpError::InvalidParameter)
+            );
+            assert_eq!(
+                encoder.WMP.eBandedEncState,
+                BandedEncodeState::Uninitialized
+            );
         }
+    }
+
+    #[test]
+    fn banded_planar_alpha_counts_rows_once_and_finishes() {
+        use crate::jxrgluelib::jxrglue::GUID_PKPixelFormat32bppBGRA;
+        let mut bytes = vec![0; 16384];
+        let mut alpha = vec![0; 8192];
+        let mut pixels: Vec<u8> = (0..17 * 19 * 4).map(|i| (i * 37 + i / 3) as u8).collect();
+        unsafe {
+            let mut output = create_ws_memory_owned(Some(&mut bytes));
+            let mut temp = create_ws_memory_owned(Some(&mut alpha));
+            let mut encoder = pk_image_encode_create_wmp_owned();
+            let params = tagCWMIStrCodecParam {
+                cfColorFormat: ColorFormat::Yuv444,
+                uAlphaMode: AlphaMode::Planar as u8,
+                ..Default::default()
+            };
+            encoder.Initialize.unwrap()(
+                &mut encoder,
+                &mut output,
+                Some(&params),
+                std::mem::size_of_val(&params),
+            )
+            .unwrap();
+            encoder.SetSize.unwrap()(&mut encoder, 17, 19).unwrap();
+            encoder.SetPixelFormat.unwrap()(&mut encoder, GUID_PKPixelFormat32bppBGRA).unwrap();
+            encoder.WritePixelsBandedBegin.unwrap()(&mut encoder, Some(&mut temp)).unwrap();
+            let write = encoder.WritePixelsBanded.unwrap();
+            write(&mut encoder, 16, pixels.as_mut_ptr(), 68, 0).unwrap();
+            assert_eq!(encoder.idxCurrentLine, 16);
+            assert_eq!(
+                encoder.WritePixelsBandedEnd.unwrap()(&mut encoder),
+                Err(crate::WmpError::OutOfSequence)
+            );
+            assert_eq!(
+                write(&mut encoder, 4, pixels.as_mut_ptr(), 68, 1),
+                Err(crate::WmpError::InvalidParameter)
+            );
+            write(&mut encoder, 3, pixels[16 * 68..].as_mut_ptr(), 68, 1).unwrap();
+            assert_eq!(encoder.idxCurrentLine, 19);
+            encoder.WritePixelsBandedEnd.unwrap()(&mut encoder).unwrap();
+            assert_eq!(encoder.WMP.eBandedEncState, BandedEncodeState::Terminated);
+            assert_eq!(
+                encoder.WritePixelsBandedEnd.unwrap()(&mut encoder),
+                Err(crate::WmpError::OutOfSequence)
+            );
+            assert_eq!(encoder.WMP.nOffAlpha % 2, 0);
+            bytes.truncate((encoder.WMP.nOffAlpha + encoder.WMP.nCbAlpha) as usize);
+        }
+        assert_eq!(crate::decode_bytes(&bytes).unwrap().pixels(), pixels);
     }
 
     #[test]

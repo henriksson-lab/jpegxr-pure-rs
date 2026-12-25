@@ -12,33 +12,13 @@ use crate::WmpError;
 
 /// Original function: `strIDCT4x4Stage1` at `original/jxrlib/image/decode/strInvTransform.c:58`.
 pub unsafe fn str_idct4x4_stage1(p: &mut [i32]) {
-    str_dct2x2up(
-        &mut *p.as_mut_ptr().add(0),
-        &mut *p.as_mut_ptr().add(1),
-        &mut *p.as_mut_ptr().add(2),
-        &mut *p.as_mut_ptr().add(3),
-    );
-
-    inv_odd(
-        &mut *p.as_mut_ptr().add(5),
-        &mut *p.as_mut_ptr().add(4),
-        &mut *p.as_mut_ptr().add(7),
-        &mut *p.as_mut_ptr().add(6),
-    );
-
-    inv_odd(
-        &mut *p.as_mut_ptr().add(10),
-        &mut *p.as_mut_ptr().add(8),
-        &mut *p.as_mut_ptr().add(11),
-        &mut *p.as_mut_ptr().add(9),
-    );
-
-    inv_odd_odd(
-        &mut *p.as_mut_ptr().add(15),
-        &mut *p.as_mut_ptr().add(14),
-        &mut *p.as_mut_ptr().add(13),
-        &mut *p.as_mut_ptr().add(12),
-    );
+    let [x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, ..] = p else {
+        panic!("inverse transform requires a 4x4 block");
+    };
+    str_dct2x2up(x0, x1, x2, x3);
+    inv_odd(x5, x4, x7, x6);
+    inv_odd(x10, x8, x11, x9);
+    inv_odd_odd(x15, x14, x13, x12);
 
     fourbutterfly_hardcoded1(&mut p[..16]);
 }

@@ -54,6 +54,12 @@ println!("{}x{}", image.width(), image.height());
 let pixels = image.pixels();
 ```
 
+Use `image.stride()` to step between packed rows. YUV 4:2:0 stores a 2×2
+group as four luma bytes in row order followed by U and V. Its buffer has
+`height.div_ceil(2)` packed rows. YUV 4:2:2 stores horizontal pairs as UYVY.
+Both formats keep a complete group at odd edges. For quarter-turn rotations
+of 4:2:2, decoding averages adjacent chroma samples to restore horizontal pairs.
+
 Decode data that is already in memory:
 
 ```rust
@@ -73,6 +79,15 @@ Encode or transcode to any `Write` target:
 jpegxr::encode_to_writer(&image, writer)?;
 jpegxr::transcode_reader_to_writer(reader, writer)?;
 ```
+
+Transcoding retains supported descriptive fields, ICC profiles, XMP, IPTC,
+Photoshop, EXIF, and GPS metadata. This can include location and author
+information. Review the metadata before sharing a transcoded image.
+
+Legacy JPEG XR streams with subversion 0 use an older scaling transform.
+Transcoding writes the current header, which can change decoded pixels for
+these inputs. To preserve their original rendering, decode first and then
+encode the pixels in a lossless format.
 
 ## Command line interface
 

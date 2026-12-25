@@ -10,10 +10,10 @@ use crate::jxrgluelib::jxrglue_jxr::{
     pk_image_decode_create_wmp_owned, pk_image_encode_create_wmp_owned,
 };
 use crate::jxrgluelib::jxrglue_pfc::{
-    pk_format_converter_convert, pk_format_converter_copy, pk_format_converter_get_pixel_format,
-    pk_format_converter_get_resolution, pk_format_converter_get_size,
-    pk_format_converter_get_source_pixel_format, pk_format_converter_initialize,
-    pk_format_converter_initialize_convert,
+    format_row_bytes, pk_format_converter_convert, pk_format_converter_copy,
+    pk_format_converter_get_pixel_format, pk_format_converter_get_resolution,
+    pk_format_converter_get_size, pk_format_converter_get_source_pixel_format,
+    pk_format_converter_initialize, pk_format_converter_initialize_convert,
 };
 use crate::jxrgluelib::jxrmeta::{tagWmpDEMisc, DESCRIPTIVEMETADATA};
 use std::ffi::OsStr;
@@ -468,6 +468,16 @@ pub struct tagPKImageDecode {
     pub fResY: f32,
     pub cFrame: u32,
     pub WMP: tagPKImageDecodeWMP,
+}
+
+impl tagPKImageDecode {
+    pub(crate) fn retain_stream(&mut self, stream: Box<WMPStream>) {
+        // Moving the Box invalidates pointers cached during initialization.
+        // Derive both aliases from the stream in its final owner.
+        let owned = self.pStreamMemory.insert(stream);
+        self.pStream = Some(NonNull::from(owned.as_mut()));
+        self.WMP.wmiSCP.pWStream = self.pStream;
+    }
 }
 
 /// Original nested struct: `tagPKImageDecode::WMP` at `original/jxrlib/jxrgluelib/JXRGlue.h:532`.
@@ -1591,7 +1601,7 @@ pub unsafe fn pk_codec_factory_create_decoder_from_file(
         return Err(crate::WmpError::AbstractMethod);
     };
     initialize(&mut *decoder, stream.as_mut())?;
-    decoder.pStreamMemory = Some(stream);
+    decoder.retain_stream(stream);
 
     Ok(decoder)
 }
@@ -1724,9 +1734,9 @@ pub unsafe fn pk_image_encode_write_source(
         ..Default::default()
     };
 
-    let cbStrideTo: u32;
-    let cbStrideFrom: u32;
-    let cbStride: u32;
+    if rect.Width <= 0 || rect.Height <= 0 {
+        return Err(crate::WmpError::InvalidParameter);
+    }
 
     let Some(get_source_pixel_format) = converter.GetSourcePixelFormat else {
         return Err(crate::WmpError::AbstractMethod);
@@ -1759,28 +1769,11 @@ pub unsafe fn pk_image_encode_write_source(
     pixel_info_to.pGUIDPixFmt = Some(enPFTo);
     pixel_format_lookup(&mut pixel_info_to, LOOKUP_FORWARD)?;
 
-    let shift_from = u32::from(
-        pixel_info_from.pGUIDPixFmt == Some(GUID_PKPixelFormat12bppYUV420)
-            || pixel_info_from.pGUIDPixFmt == Some(GUID_PKPixelFormat16bppYUV422),
-    );
-    let shift_to = u32::from(
-        pixel_info_to.pGUIDPixFmt == Some(GUID_PKPixelFormat12bppYUV420)
-            || pixel_info_to.pGUIDPixFmt == Some(GUID_PKPixelFormat16bppYUV422),
-    );
-
-    cbStrideFrom = (if BitDepth::One == pixel_info_from.bdBitDepth {
-        (pixel_info_from.cbitUnit * rect.Width as u32 + 7) >> 3
-    } else {
-        ((pixel_info_from.cbitUnit + 7) >> 3) * rect.Width as u32
-    }) >> shift_from;
-
-    cbStrideTo = (if BitDepth::One == pixel_info_to.bdBitDepth {
-        (pixel_info_to.cbitUnit * encoder.uWidth + 7) >> 3
-    } else {
-        ((pixel_info_to.cbitUnit + 7) >> 3) * encoder.uWidth
-    }) >> shift_to;
-
-    cbStride = cbStrideFrom.max(cbStrideTo);
+    let source_stride = format_row_bytes(&pixel_info_from, rect.Width as u32)
+        .ok_or(crate::WmpError::BufferOverflow)?;
+    let target_stride =
+        format_row_bytes(&pixel_info_to, encoder.uWidth).ok_or(crate::WmpError::BufferOverflow)?;
+    let cbStride = source_stride.max(target_stride);
 
     #[repr(align(128))]
     #[derive(Clone, Copy)]
@@ -1865,9 +1858,9 @@ pub unsafe fn pk_image_encode_transcode(
         ..Default::default()
     };
 
-    let cbStrideTo: u32;
-    let cbStrideFrom: u32;
-    let cbStride: u32;
+    if rect.Width <= 0 || rect.Height <= 0 {
+        return Err(crate::WmpError::InvalidParameter);
+    }
     let mut cParam = tagCWMTranscodingParam::default();
 
     let Some(get_source_pixel_format) = converter.GetSourcePixelFormat else {
@@ -1901,28 +1894,11 @@ pub unsafe fn pk_image_encode_transcode(
     pixel_info_to.pGUIDPixFmt = Some(enPFTo);
     pixel_format_lookup(&mut pixel_info_to, LOOKUP_FORWARD)?;
 
-    let shift_from = u32::from(
-        pixel_info_from.pGUIDPixFmt == Some(GUID_PKPixelFormat12bppYUV420)
-            || pixel_info_from.pGUIDPixFmt == Some(GUID_PKPixelFormat16bppYUV422),
-    );
-    let shift_to = u32::from(
-        pixel_info_to.pGUIDPixFmt == Some(GUID_PKPixelFormat12bppYUV420)
-            || pixel_info_to.pGUIDPixFmt == Some(GUID_PKPixelFormat16bppYUV422),
-    );
-
-    cbStrideFrom = (if BitDepth::One == pixel_info_from.bdBitDepth {
-        (pixel_info_from.cbitUnit.wrapping_mul(rect.Width as u32) + 7) >> 3
-    } else {
-        ((pixel_info_from.cbitUnit + 7) >> 3).wrapping_mul(rect.Width as u32)
-    }) >> shift_from;
-
-    cbStrideTo = (if BitDepth::One == pixel_info_to.bdBitDepth {
-        (pixel_info_to.cbitUnit.wrapping_mul(encoder.uWidth) + 7) >> 3
-    } else {
-        ((pixel_info_to.cbitUnit + 7) >> 3).wrapping_mul(encoder.uWidth)
-    }) >> shift_to;
-
-    cbStride = cbStrideFrom.max(cbStrideTo);
+    let source_stride = format_row_bytes(&pixel_info_from, rect.Width as u32)
+        .ok_or(crate::WmpError::BufferOverflow)?;
+    let target_stride =
+        format_row_bytes(&pixel_info_to, encoder.uWidth).ok_or(crate::WmpError::BufferOverflow)?;
+    let cbStride = source_stride.max(target_stride);
 
     if encoder.bWMP {
         let Some(decoder) = converter.pDecoder else {

@@ -184,87 +184,61 @@ pub unsafe fn remap_qp(pQP: &mut tagCWMIQuantizer, iShift: i32, bScaledArith: i3
 pub fn allocate_pred_info(sc: &mut CWMImageStrCodec) -> Result<(), WmpError> {
     let mb_width = sc.cmbWidth;
     let i_channels = sc.m_param.cNumChannels;
-    let b32_bit = std::mem::size_of::<usize>() == 4;
-
-    if b32_bit
-        && (((mb_width >> 16)
-            .wrapping_mul(i_channels)
-            .wrapping_mul(2)
-            .wrapping_mul(std::mem::size_of::<tagCWMIPredInfo>()))
-            & 0xffff0000)
-            != 0
-    {
+    if mb_width == 0 || !(1..=MAX_CHANNELS).contains(&i_channels) {
         return Err(WmpError::Fail);
     }
-
-    let pred_info_count = mb_width.wrapping_mul(i_channels).wrapping_mul(2);
+    let pred_info_count = mb_width.checked_mul(i_channels * 2).ok_or(WmpError::Fail)?;
     let mut pred_info = Vec::new();
     if pred_info.try_reserve_exact(pred_info_count).is_err() {
         return Err(WmpError::Fail);
     }
     pred_info.resize(pred_info_count, tagCWMIPredInfo::default());
-    let mut pred_info = pred_info.into_boxed_slice();
+    let storage = sc.pPredInfoMemory.insert(pred_info.into_boxed_slice());
     sc.cPredInfoMemory = pred_info_count;
 
-    let mut chunks = pred_info.chunks_exact_mut(mb_width);
+    // Derive the row and coefficient pointers from the same allocation
+    // after ownership is settled. Reborrowing the rows would invalidate them.
+    let base = storage.as_mut_ptr();
     for i in 0..i_channels {
-        let Some(row) = chunks.next() else {
-            sc.PredInfo = [None; MAX_CHANNELS];
-            sc.PredInfoPrevRow = [None; MAX_CHANNELS];
-            sc.cPredInfoMemory = 0;
-            return Err(WmpError::Fail);
-        };
-        let Some(pred_info_row) = NonNull::new(row.as_mut_ptr()) else {
-            sc.PredInfo = [None; MAX_CHANNELS];
-            sc.PredInfoPrevRow = [None; MAX_CHANNELS];
-            sc.cPredInfoMemory = 0;
-            return Err(WmpError::Fail);
-        };
-        sc.PredInfo[i] = Some(pred_info_row);
-
-        let Some(prev_row) = chunks.next() else {
-            sc.PredInfo = [None; MAX_CHANNELS];
-            sc.PredInfoPrevRow = [None; MAX_CHANNELS];
-            sc.cPredInfoMemory = 0;
-            return Err(WmpError::Fail);
-        };
-        let Some(pred_info_prev_row) = NonNull::new(prev_row.as_mut_ptr()) else {
-            sc.PredInfo = [None; MAX_CHANNELS];
-            sc.PredInfoPrevRow = [None; MAX_CHANNELS];
-            sc.cPredInfoMemory = 0;
-            return Err(WmpError::Fail);
-        };
-        sc.PredInfoPrevRow[i] = Some(pred_info_prev_row);
-
-        for pred in row.iter_mut().chain(prev_row.iter_mut()) {
-            pred.piAD = NonNull::new(pred.iAD.as_mut_ptr());
+        let row = base.wrapping_add(2 * i * mb_width);
+        sc.PredInfo[i] = NonNull::new(row);
+        sc.PredInfoPrevRow[i] = NonNull::new(row.wrapping_add(mb_width));
+    }
+    for i in 0..pred_info_count {
+        // SAFETY: storage contains exactly pred_info_count initialized entries.
+        unsafe {
+            let pred = base.add(i);
+            (*pred).piAD = NonNull::new(std::ptr::addr_of_mut!((*pred).iAD).cast());
         }
     }
-
-    sc.pPredInfoMemory = Some(pred_info);
 
     Ok(())
 }
 
 /// Original function: `getACPredMode` at `original/jxrlib/image/sys/strPredQuant.c:166`.
 pub unsafe fn get_ac_pred_mode(mb_info: &tagCWMIMBInfo, cf: ColorFormat) -> i32 {
-    const ORIENT_WEIGHT: i32 = 4;
+    const ORIENT_WEIGHT: u64 = 4;
+    // Accumulate in a wider type before applying the orientation weight.
+    let magnitude = |x: i32| u64::from(x.unsigned_abs());
     let coeffs = &mb_info.iBlockDC[0];
-    let mut str_h = coeffs[1].abs() + coeffs[2].abs() + coeffs[3].abs();
-    let mut str_v = coeffs[4].abs() + coeffs[8].abs() + coeffs[12].abs();
+    let mut str_h = magnitude(coeffs[1]) + magnitude(coeffs[2]) + magnitude(coeffs[3]);
+    let mut str_v = magnitude(coeffs[4]) + magnitude(coeffs[8]) + magnitude(coeffs[12]);
 
     if cf != ColorFormat::YOnly && cf != ColorFormat::NComponent {
         let coeffs_u = &mb_info.iBlockDC[1];
         let coeffs_v = &mb_info.iBlockDC[2];
 
-        str_h += coeffs_u[1].abs() + coeffs_v[1].abs();
+        str_h += magnitude(coeffs_u[1]) + magnitude(coeffs_v[1]);
         if cf == ColorFormat::Yuv420 {
-            str_v += coeffs_u[2].abs() + coeffs_v[2].abs();
+            str_v += magnitude(coeffs_u[2]) + magnitude(coeffs_v[2]);
         } else if cf == ColorFormat::Yuv422 {
-            str_v += coeffs_u[2].abs() + coeffs_v[2].abs() + coeffs_u[6].abs() + coeffs_v[6].abs();
-            str_h += coeffs_u[5].abs() + coeffs_v[5].abs();
+            str_v += magnitude(coeffs_u[2])
+                + magnitude(coeffs_v[2])
+                + magnitude(coeffs_u[6])
+                + magnitude(coeffs_v[6]);
+            str_h += magnitude(coeffs_u[5]) + magnitude(coeffs_v[5]);
         } else {
-            str_v += coeffs_u[4].abs() + coeffs_v[4].abs();
+            str_v += magnitude(coeffs_u[4]) + magnitude(coeffs_v[4]);
         }
     }
 
@@ -279,7 +253,7 @@ pub unsafe fn get_ac_pred_mode(mb_info: &tagCWMIMBInfo, cf: ColorFormat) -> i32 
 
 /// Original function: `getDCACPredMode` at `original/jxrlib/image/sys/strPredQuant.c:194`.
 pub unsafe fn get_dcac_pred_mode(sc: &CWMImageStrCodec, mb_x: usize) -> i32 {
-    const ORIENT_WEIGHT: i32 = 4;
+    const ORIENT_WEIGHT: u64 = 4;
     let i_dc_mode;
     let mut i_ad_mode = 2;
 
@@ -302,12 +276,13 @@ pub unsafe fn get_dcac_pred_mode(sc: &CWMImageStrCodec, mb_x: usize) -> i32 {
         let i_l = (*pred_info.add(mb_x - 1)).iDC;
         let i_t = (*pred_info_prev_row.add(mb_x)).iDC;
         let i_tl = (*pred_info_prev_row.add(mb_x - 1)).iDC;
+        let distance = |a: i32, b: i32| u64::from(a.abs_diff(b));
         let str_h;
         let str_v;
 
         if cf == ColorFormat::YOnly || cf == ColorFormat::NComponent {
-            str_h = (i_tl - i_l).abs();
-            str_v = (i_tl - i_t).abs();
+            str_h = distance(i_tl, i_l);
+            str_v = distance(i_tl, i_t);
         } else {
             let Some(pred_info_prev_row_u) = sc.PredInfoPrevRow[1] else {
                 return 0;
@@ -335,12 +310,12 @@ pub unsafe fn get_dcac_pred_mode(sc: &CWMImageStrCodec, mb_x: usize) -> i32 {
                 2
             };
 
-            str_h = (i_tl - i_l).abs() * scale
-                + ((*p_tlu).iDC - (*p_lu).iDC).abs()
-                + ((*p_tlv).iDC - (*p_lv).iDC).abs();
-            str_v = (i_tl - i_t).abs() * scale
-                + ((*p_tlu).iDC - (*p_tu).iDC).abs()
-                + ((*p_tlv).iDC - (*p_tv).iDC).abs();
+            str_h = distance(i_tl, i_l) * scale
+                + distance((*p_tlu).iDC, (*p_lu).iDC)
+                + distance((*p_tlv).iDC, (*p_lv).iDC);
+            str_v = distance(i_tl, i_t) * scale
+                + distance((*p_tlu).iDC, (*p_tu).iDC)
+                + distance((*p_tlv).iDC, (*p_tv).iDC);
         }
         i_dc_mode = if str_h * ORIENT_WEIGHT < str_v {
             1
@@ -455,6 +430,43 @@ pub unsafe fn update_pred_info(
             *pi_ad.as_ptr().add(4) = *p.add(4);
 
             i += 1;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ac_orientation_handles_large_signed_coefficients() {
+        let mut mb = tagCWMIMBInfo::default();
+        mb.iBlockDC[0][1] = i32::MIN;
+        mb.iBlockDC[0][2] = i32::MAX;
+        mb.iBlockDC[0][4] = 100;
+        unsafe {
+            assert_eq!(get_ac_pred_mode(&mb, ColorFormat::YOnly), 0);
+            mb.iBlockDC[1][6] = i32::MIN;
+            assert_eq!(get_ac_pred_mode(&mb, ColorFormat::Yuv422), 2);
+        }
+    }
+
+    #[test]
+    fn dc_orientation_uses_full_range_weighted_differences() {
+        let mut sc = CWMImageStrCodec::default();
+        sc.cmbWidth = 2;
+        sc.m_param.cNumChannels = 3;
+        sc.m_param.cfColorFormat = ColorFormat::Yuv420;
+        allocate_pred_info(&mut sc).unwrap();
+        unsafe {
+            let prev = sc.PredInfoPrevRow[0].unwrap().as_ptr();
+            (*prev).iDC = i32::MIN;
+            (*prev.add(1)).iDC = i32::MAX;
+            (*sc.PredInfo[0].unwrap().as_ptr()).iDC = i32::MIN + 1;
+            // Top DC and top AD, with equal quantizer indices.
+            assert_eq!(get_dcac_pred_mode(&sc, 1), 1 | (1 << 2));
+            (*sc.PredInfo[0].unwrap().as_ptr()).iDC = i32::MAX;
+            assert_eq!(get_dcac_pred_mode(&sc, 1), 2 | (2 << 2));
         }
     }
 }

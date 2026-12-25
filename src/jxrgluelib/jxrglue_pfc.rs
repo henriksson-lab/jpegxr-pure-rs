@@ -4,12 +4,11 @@
 use crate::common::include::guiddef::is_equal_guid;
 use crate::jxrgluelib::jxrglue::{
     pixel_format_lookup, tagPKFormatConverter, tagPKImageDecode, tagPKImageDecodeWMP,
-    tagPKPixelInfo, tagPKRect, tagWmpStrCodecParam, BitDepth,
+    tagPKPixelInfo, tagPKRect, tagWmpStrCodecParam, BitDepth, ColorFormat,
     GUID_PKPixelFormat128bppRGBAFixedPoint, GUID_PKPixelFormat128bppRGBAFloat,
     GUID_PKPixelFormat128bppRGBFixedPoint, GUID_PKPixelFormat128bppRGBFloat,
-    GUID_PKPixelFormat12bppYUV420, GUID_PKPixelFormat16bppGray,
-    GUID_PKPixelFormat16bppGrayFixedPoint, GUID_PKPixelFormat16bppGrayHalf,
-    GUID_PKPixelFormat16bppRGB555, GUID_PKPixelFormat16bppRGB565, GUID_PKPixelFormat16bppYUV422,
+    GUID_PKPixelFormat16bppGray, GUID_PKPixelFormat16bppGrayFixedPoint,
+    GUID_PKPixelFormat16bppGrayHalf, GUID_PKPixelFormat16bppRGB555, GUID_PKPixelFormat16bppRGB565,
     GUID_PKPixelFormat24bppBGR, GUID_PKPixelFormat24bppRGB, GUID_PKPixelFormat32bppBGR,
     GUID_PKPixelFormat32bppBGRA, GUID_PKPixelFormat32bppGrayFixedPoint,
     GUID_PKPixelFormat32bppGrayFloat, GUID_PKPixelFormat32bppPBGRA, GUID_PKPixelFormat32bppPRGBA,
@@ -23,6 +22,8 @@ use crate::jxrgluelib::jxrglue::{
     PKPixelConverterFn, PKPixelFormatGUID, LOOKUP_FORWARD,
 };
 use std::ptr::NonNull;
+
+const FIXED_24_SCALE: f32 = (1 << 24) as f32;
 
 pub const HLF_MIN: f32 = 0.00006103515625;
 pub const HLF_MAX: f32 = 65504.0;
@@ -737,31 +738,25 @@ pub unsafe fn rgb48_gray16(
     pb: *mut u8,
     cbStride: u32,
 ) -> Result<(), crate::WmpError> {
-    let (Some(rect), Some(pb)) = (pRect.as_ref(), NonNull::new(pb)) else {
+    let (rect, pb, row_len) = validate_direct_raw_converter_args(pRect, pb, cbStride, 2)?;
+    // This converter counts 16-bit words, with three words per RGB pixel.
+    if rect.Width % 3 != 0 {
         return Err(crate::WmpError::InvalidParameter);
-    };
-    let Some(buffer_len) = (cbStride as usize).checked_mul(rect.Height as usize) else {
-        return Err(crate::WmpError::InvalidParameter);
-    };
+    }
+    let buffer_len = (cbStride as usize)
+        .checked_mul(rect.Height as usize)
+        .filter(|&len| len <= isize::MAX as usize)
+        .ok_or(crate::WmpError::BufferOverflow)?;
     let buffer = std::slice::from_raw_parts_mut(pb.as_ptr(), buffer_len);
+    pk_format_converter_copy(pFC, Some(rect), buffer, cbStride)?;
 
-    pk_format_converter_copy(&mut *pFC, Some(rect), &mut *buffer, cbStride)?;
-
-    let row_len = rect.Width as usize;
-    for y in 0..rect.Height {
-        let row = std::slice::from_raw_parts_mut(
-            buffer
-                .as_mut_ptr()
-                .add(cbStride as usize * y as usize)
-                .cast::<u16>(),
-            row_len,
-        );
-        for (k, j) in (0..row_len).step_by(3).enumerate() {
-            let r = row[j];
-            let g = row[j + 1];
-            let b = row[j + 2];
-
-            row[k] = r / 4 + g / 2 + b / 8 + 16;
+    for row in buffer.chunks_exact_mut(cbStride as usize) {
+        for (k, j) in (0..row_len).step_by(6).enumerate() {
+            let r = u16::from_ne_bytes([row[j], row[j + 1]]);
+            let g = u16::from_ne_bytes([row[j + 2], row[j + 3]]);
+            let b = u16::from_ne_bytes([row[j + 4], row[j + 5]]);
+            let gray = r / 4 + g / 2 + b / 8 + 16;
+            row[2 * k..2 * k + 2].copy_from_slice(&gray.to_ne_bytes());
         }
     }
 
@@ -775,24 +770,15 @@ pub unsafe fn rgba128_fixed_rgba128_float(
     pb: *mut u8,
     cbStride: u32,
 ) -> Result<(), crate::WmpError> {
-    let iHeight = (*pRect).Height;
-    let iWidthX4 = (4 * (*pRect).Width) as usize;
-    let fltCvtFactor: f32 = 1.0 / ((1_i32 << 24) as f32);
-    let Some(pb) = NonNull::new(pb) else {
-        return Err(crate::WmpError::InvalidParameter);
-    };
-
-    for y in 0..iHeight {
+    let (rect, pb, row_len) = validate_direct_raw_converter_args(pRect, pb, cbStride, 16)?;
+    for y in 0..rect.Height {
         let row = std::slice::from_raw_parts_mut(
-            pb.as_ptr()
-                .add((cbStride as i32 * y) as usize)
-                .cast::<u32>(),
-            iWidthX4,
+            pb.as_ptr().add(checked_row_offset(cbStride, y)?),
+            row_len,
         );
-
-        for value in row {
-            let fixed = *value as i32;
-            *value = ((fixed as f32) * fltCvtFactor).to_bits();
+        for sample in row.chunks_exact_mut(4) {
+            let fixed = i32::from_ne_bytes(sample.try_into().unwrap());
+            sample.copy_from_slice(&(fixed as f32 / FIXED_24_SCALE).to_ne_bytes());
         }
     }
 
@@ -806,24 +792,15 @@ pub unsafe fn rgba128_float_rgba128_fixed(
     pb: *mut u8,
     cbStride: u32,
 ) -> Result<(), crate::WmpError> {
-    let iHeight = (*pRect).Height;
-    let iWidthX4 = (4 * (*pRect).Width) as usize;
-    let fltCvtFactor: f32 = (1_i32 << 24) as f32;
-    let Some(pb) = NonNull::new(pb) else {
-        return Err(crate::WmpError::InvalidParameter);
-    };
-
-    for y in 0..iHeight {
+    let (rect, pb, row_len) = validate_direct_raw_converter_args(pRect, pb, cbStride, 16)?;
+    for y in 0..rect.Height {
         let row = std::slice::from_raw_parts_mut(
-            pb.as_ptr()
-                .add((cbStride as i32 * y) as usize)
-                .cast::<u32>(),
-            iWidthX4,
+            pb.as_ptr().add(checked_row_offset(cbStride, y)?),
+            row_len,
         );
-
-        for value in row {
-            let float = f32::from_bits(*value);
-            *value = (((float * fltCvtFactor) + 0.5) as i32) as u32;
+        for sample in row.chunks_exact_mut(4) {
+            let float = f32::from_ne_bytes(sample.try_into().unwrap());
+            sample.copy_from_slice(&((float * FIXED_24_SCALE + 0.5) as i32).to_ne_bytes());
         }
     }
 
@@ -837,24 +814,15 @@ pub unsafe fn rgb96_fixed_rgb96_float(
     pb: *mut u8,
     cbStride: u32,
 ) -> Result<(), crate::WmpError> {
-    let iHeight = (*pRect).Height;
-    let iWidthX3 = (3 * (*pRect).Width) as usize;
-    let fltCvtFactor: f32 = 1.0 / ((1_i32 << 24) as f32);
-    let Some(pb) = NonNull::new(pb) else {
-        return Err(crate::WmpError::InvalidParameter);
-    };
-
-    for y in 0..iHeight {
+    let (rect, pb, row_len) = validate_direct_raw_converter_args(pRect, pb, cbStride, 12)?;
+    for y in 0..rect.Height {
         let row = std::slice::from_raw_parts_mut(
-            pb.as_ptr()
-                .add((cbStride as i32 * y) as usize)
-                .cast::<u32>(),
-            iWidthX3,
+            pb.as_ptr().add(checked_row_offset(cbStride, y)?),
+            row_len,
         );
-
-        for value in row {
-            let fixed = *value as i32;
-            *value = ((fixed as f32) * fltCvtFactor).to_bits();
+        for sample in row.chunks_exact_mut(4) {
+            let fixed = i32::from_ne_bytes(sample.try_into().unwrap());
+            sample.copy_from_slice(&(fixed as f32 / FIXED_24_SCALE).to_ne_bytes());
         }
     }
 
@@ -868,28 +836,19 @@ pub unsafe fn rgb128_fixed_rgb96_float(
     pb: *mut u8,
     cbStride: u32,
 ) -> Result<(), crate::WmpError> {
-    let Some(rect) = pRect.as_ref() else {
-        return Err(crate::WmpError::InvalidParameter);
-    };
-    let Some(pb) = NonNull::new(pb) else {
-        return Err(crate::WmpError::InvalidParameter);
-    };
-    let iHeight = rect.Height;
-    let iWidth = rect.Width;
-    let fltCvtFactor: f32 = 1.0 / ((1_i32 << 24) as f32);
-
-    for y in 0..iHeight {
+    let (rect, pb, row_len) = validate_direct_raw_converter_args(pRect, pb, cbStride, 16)?;
+    for y in 0..rect.Height {
         let row = std::slice::from_raw_parts_mut(
-            pb.as_ptr()
-                .add((cbStride as i32 * y) as usize)
-                .cast::<u32>(),
-            (4 * iWidth) as usize,
+            pb.as_ptr().add(checked_row_offset(cbStride, y)?),
+            row_len,
         );
-
-        for x in 0..iWidth as usize {
-            row[3 * x] = ((row[4 * x] as i32 as f32) * fltCvtFactor).to_bits();
-            row[3 * x + 1] = ((row[4 * x + 1] as i32 as f32) * fltCvtFactor).to_bits();
-            row[3 * x + 2] = ((row[4 * x + 2] as i32 as f32) * fltCvtFactor).to_bits();
+        for x in 0..rect.Width as usize {
+            for c in 0..3 {
+                let src = x * 16 + c * 4;
+                let dst = x * 12 + c * 4;
+                let fixed = i32::from_ne_bytes(row[src..src + 4].try_into().unwrap());
+                row[dst..dst + 4].copy_from_slice(&(fixed as f32 / FIXED_24_SCALE).to_ne_bytes());
+            }
         }
     }
 
@@ -903,27 +862,15 @@ pub unsafe fn rgb96_float_rgb96_fixed(
     pb: *mut u8,
     cbStride: u32,
 ) -> Result<(), crate::WmpError> {
-    let Some(rect) = pRect.as_ref() else {
-        return Err(crate::WmpError::InvalidParameter);
-    };
-    let Some(pb) = NonNull::new(pb) else {
-        return Err(crate::WmpError::InvalidParameter);
-    };
-    let iHeight = rect.Height;
-    let iWidthX3 = (3 * rect.Width) as usize;
-    let fltCvtFactor: f32 = (1_i32 << 24) as f32;
-
-    for y in 0..iHeight {
+    let (rect, pb, row_len) = validate_direct_raw_converter_args(pRect, pb, cbStride, 12)?;
+    for y in 0..rect.Height {
         let row = std::slice::from_raw_parts_mut(
-            pb.as_ptr()
-                .add((cbStride as i32 * y) as usize)
-                .cast::<u32>(),
-            iWidthX3,
+            pb.as_ptr().add(checked_row_offset(cbStride, y)?),
+            row_len,
         );
-
-        for value in row {
-            let float = f32::from_bits(*value);
-            *value = (((float * fltCvtFactor) + 0.5) as i32) as u32;
+        for sample in row.chunks_exact_mut(4) {
+            let float = f32::from_ne_bytes(sample.try_into().unwrap());
+            sample.copy_from_slice(&((float * FIXED_24_SCALE + 0.5) as i32).to_ne_bytes());
         }
     }
 
@@ -937,31 +884,22 @@ pub unsafe fn rgb96_float_rgb128_fixed(
     pb: *mut u8,
     cbStride: u32,
 ) -> Result<(), crate::WmpError> {
-    let Some(rect) = pRect.as_ref() else {
-        return Err(crate::WmpError::InvalidParameter);
-    };
-    let Some(pb) = NonNull::new(pb) else {
-        return Err(crate::WmpError::InvalidParameter);
-    };
-    let iHeight = rect.Height;
-    let iWidth = rect.Width;
-    let fltCvtFactor: f32 = (1_i32 << 24) as f32;
-
-    for y in (0..iHeight).rev() {
+    let (rect, pb, row_len) = validate_direct_raw_converter_args(pRect, pb, cbStride, 16)?;
+    for y in 0..rect.Height {
         let row = std::slice::from_raw_parts_mut(
-            pb.as_ptr()
-                .add((cbStride as i32 * y) as usize)
-                .cast::<u32>(),
-            (4 * iWidth) as usize,
+            pb.as_ptr().add(checked_row_offset(cbStride, y)?),
+            row_len,
         );
-
-        for x in (0..iWidth as usize).rev() {
-            row[4 * x] = (((f32::from_bits(row[3 * x]) * fltCvtFactor) + 0.5) as i32) as u32;
-            row[4 * x + 1] =
-                (((f32::from_bits(row[3 * x + 1]) * fltCvtFactor) + 0.5) as i32) as u32;
-            row[4 * x + 2] =
-                (((f32::from_bits(row[3 * x + 2]) * fltCvtFactor) + 0.5) as i32) as u32;
-            row[4 * x + 3] = 0;
+        // The expanded pixel can overlap its own input channels.
+        for x in (0..rect.Width as usize).rev() {
+            for c in (0..3).rev() {
+                let src = x * 12 + c * 4;
+                let dst = x * 16 + c * 4;
+                let float = f32::from_ne_bytes(row[src..src + 4].try_into().unwrap());
+                let fixed = (float * FIXED_24_SCALE + 0.5) as i32;
+                row[dst..dst + 4].copy_from_slice(&fixed.to_ne_bytes());
+            }
+            row[x * 16 + 12..x * 16 + 16].fill(0);
         }
     }
 
@@ -975,28 +913,15 @@ pub unsafe fn rgb96_float_rgb128_float(
     pb: *mut u8,
     cbStride: u32,
 ) -> Result<(), crate::WmpError> {
-    let Some(rect) = pRect.as_ref() else {
-        return Err(crate::WmpError::InvalidParameter);
-    };
-    let Some(pb) = NonNull::new(pb) else {
-        return Err(crate::WmpError::InvalidParameter);
-    };
-    let iHeight = rect.Height;
-    let iWidth = rect.Width;
-
-    for y in (0..iHeight).rev() {
+    let (rect, pb, row_len) = validate_direct_raw_converter_args(pRect, pb, cbStride, 16)?;
+    for y in 0..rect.Height {
         let row = std::slice::from_raw_parts_mut(
-            pb.as_ptr()
-                .add((cbStride as i32 * y) as usize)
-                .cast::<u32>(),
-            (4 * iWidth) as usize,
+            pb.as_ptr().add(checked_row_offset(cbStride, y)?),
+            row_len,
         );
-
-        for x in (0..iWidth as usize).rev() {
-            row[4 * x] = row[3 * x];
-            row[4 * x + 1] = row[3 * x + 1];
-            row[4 * x + 2] = row[3 * x + 2];
-            row[4 * x + 3] = 0.0f32.to_bits();
+        for x in (0..rect.Width as usize).rev() {
+            row.copy_within(x * 12..x * 12 + 12, x * 16);
+            row[x * 16 + 12..x * 16 + 16].fill(0);
         }
     }
 
@@ -1010,27 +935,14 @@ pub unsafe fn rgb128_float_rgb96_float(
     pb: *mut u8,
     cbStride: u32,
 ) -> Result<(), crate::WmpError> {
-    let Some(rect) = pRect.as_ref() else {
-        return Err(crate::WmpError::InvalidParameter);
-    };
-    let Some(pb) = NonNull::new(pb) else {
-        return Err(crate::WmpError::InvalidParameter);
-    };
-    let iHeight = rect.Height;
-    let iWidth = rect.Width;
-
-    for y in 0..iHeight {
+    let (rect, pb, row_len) = validate_direct_raw_converter_args(pRect, pb, cbStride, 16)?;
+    for y in 0..rect.Height {
         let row = std::slice::from_raw_parts_mut(
-            pb.as_ptr()
-                .add((cbStride as i32 * y) as usize)
-                .cast::<u32>(),
-            (4 * iWidth) as usize,
+            pb.as_ptr().add(checked_row_offset(cbStride, y)?),
+            row_len,
         );
-
-        for x in 0..iWidth as usize {
-            row[3 * x] = row[4 * x];
-            row[3 * x + 1] = row[4 * x + 1];
-            row[3 * x + 2] = row[4 * x + 2];
+        for x in 0..rect.Width as usize {
+            row.copy_within(x * 16..x * 16 + 12, x * 12);
         }
     }
 
@@ -1044,28 +956,15 @@ pub unsafe fn rgb48_half_rgb64_half(
     pb: *mut u8,
     cbStride: u32,
 ) -> Result<(), crate::WmpError> {
-    let Some(rect) = pRect.as_ref() else {
-        return Err(crate::WmpError::InvalidParameter);
-    };
-    let Some(pb) = NonNull::new(pb) else {
-        return Err(crate::WmpError::InvalidParameter);
-    };
-    let iHeight = rect.Height;
-    let iWidth = rect.Width;
-
-    for y in (0..iHeight).rev() {
+    let (rect, pb, row_len) = validate_direct_raw_converter_args(pRect, pb, cbStride, 8)?;
+    for y in 0..rect.Height {
         let row = std::slice::from_raw_parts_mut(
-            pb.as_ptr()
-                .add((cbStride as i32 * y) as usize)
-                .cast::<i16>(),
-            (4 * iWidth) as usize,
+            pb.as_ptr().add(checked_row_offset(cbStride, y)?),
+            row_len,
         );
-
-        for x in (0..iWidth as usize).rev() {
-            row[4 * x] = row[3 * x];
-            row[4 * x + 1] = row[3 * x + 1];
-            row[4 * x + 2] = row[3 * x + 2];
-            row[4 * x + 3] = 0;
+        for x in (0..rect.Width as usize).rev() {
+            row.copy_within(x * 6..x * 6 + 6, x * 8);
+            row[x * 8 + 6..x * 8 + 8].fill(0);
         }
     }
 
@@ -1079,27 +978,14 @@ pub unsafe fn rgb64_half_rgb48_half(
     pb: *mut u8,
     cbStride: u32,
 ) -> Result<(), crate::WmpError> {
-    let Some(rect) = pRect.as_ref() else {
-        return Err(crate::WmpError::InvalidParameter);
-    };
-    let Some(pb) = NonNull::new(pb) else {
-        return Err(crate::WmpError::InvalidParameter);
-    };
-    let iHeight = rect.Height;
-    let iWidth = rect.Width;
-
-    for y in 0..iHeight {
+    let (rect, pb, row_len) = validate_direct_raw_converter_args(pRect, pb, cbStride, 8)?;
+    for y in 0..rect.Height {
         let row = std::slice::from_raw_parts_mut(
-            pb.as_ptr()
-                .add((cbStride as i32 * y) as usize)
-                .cast::<i16>(),
-            (4 * iWidth) as usize,
+            pb.as_ptr().add(checked_row_offset(cbStride, y)?),
+            row_len,
         );
-
-        for x in 0..iWidth as usize {
-            row[3 * x] = row[4 * x];
-            row[3 * x + 1] = row[4 * x + 1];
-            row[3 * x + 2] = row[4 * x + 2];
+        for x in 0..rect.Width as usize {
+            row.copy_within(x * 8..x * 8 + 6, x * 6);
         }
     }
 
@@ -1181,27 +1067,15 @@ pub unsafe fn gray32_fixed_gray32_float(
     pb: *mut u8,
     cbStride: u32,
 ) -> Result<(), crate::WmpError> {
-    let Some(rect) = pRect.as_ref() else {
-        return Err(crate::WmpError::InvalidParameter);
-    };
-    let Some(pb) = NonNull::new(pb) else {
-        return Err(crate::WmpError::InvalidParameter);
-    };
-    let iHeight = rect.Height;
-    let iWidth = rect.Width as usize;
-    let fltCvtFactor: f32 = 1.0 / ((1_i32 << 24) as f32);
-
-    for y in 0..iHeight {
+    let (rect, pb, row_len) = validate_direct_raw_converter_args(pRect, pb, cbStride, 4)?;
+    for y in 0..rect.Height {
         let row = std::slice::from_raw_parts_mut(
-            pb.as_ptr()
-                .add((cbStride as i32 * y) as usize)
-                .cast::<u32>(),
-            iWidth,
+            pb.as_ptr().add(checked_row_offset(cbStride, y)?),
+            row_len,
         );
-
-        for value in row {
-            let fixed = *value as i32;
-            *value = ((fixed as f32) * fltCvtFactor).to_bits();
+        for sample in row.chunks_exact_mut(4) {
+            let fixed = i32::from_ne_bytes(sample.try_into().unwrap());
+            sample.copy_from_slice(&(fixed as f32 / FIXED_24_SCALE).to_ne_bytes());
         }
     }
 
@@ -1215,27 +1089,15 @@ pub unsafe fn gray32_float_gray32_fixed(
     pb: *mut u8,
     cbStride: u32,
 ) -> Result<(), crate::WmpError> {
-    let Some(rect) = pRect.as_ref() else {
-        return Err(crate::WmpError::InvalidParameter);
-    };
-    let Some(pb) = NonNull::new(pb) else {
-        return Err(crate::WmpError::InvalidParameter);
-    };
-    let iHeight = rect.Height;
-    let iWidth = rect.Width as usize;
-    let fltCvtFactor: f32 = (1_i32 << 24) as f32;
-
-    for y in 0..iHeight {
+    let (rect, pb, row_len) = validate_direct_raw_converter_args(pRect, pb, cbStride, 4)?;
+    for y in 0..rect.Height {
         let row = std::slice::from_raw_parts_mut(
-            pb.as_ptr()
-                .add((cbStride as i32 * y) as usize)
-                .cast::<u32>(),
-            iWidth,
+            pb.as_ptr().add(checked_row_offset(cbStride, y)?),
+            row_len,
         );
-
-        for value in row {
-            let float = f32::from_bits(*value);
-            *value = (((float * fltCvtFactor) + 0.5) as i32) as u32;
+        for sample in row.chunks_exact_mut(4) {
+            let float = f32::from_ne_bytes(sample.try_into().unwrap());
+            sample.copy_from_slice(&((float * FIXED_24_SCALE + 0.5) as i32).to_ne_bytes());
         }
     }
 
@@ -1255,7 +1117,7 @@ pub unsafe fn gray16_fixed_gray32_float(
     let fltCvtFactor: f32 = 1.0 / ((1_i32 << 13) as f32);
 
     for y in (0..iHeight).rev() {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in (0..iWidth).rev() {
             let src = 2 * x;
@@ -1281,7 +1143,7 @@ pub unsafe fn gray32_float_gray16_fixed(
     let fltCvtFactor: f32 = (1_i32 << 13) as f32;
 
     for y in 0..iHeight {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in 0..iWidth {
             let src = 4 * x;
@@ -1308,7 +1170,7 @@ pub unsafe fn rgb48_fixed_rgb96_float(
     let fltCvtFactor: f32 = 1.0 / ((1_i32 << 13) as f32);
 
     for y in (0..iHeight).rev() {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in (0..iWidthX3).rev() {
             let src = 2 * x;
@@ -1334,7 +1196,7 @@ pub unsafe fn rgb96_float_rgb48_fixed(
     let fltCvtFactor: f32 = (1_i32 << 13) as f32;
 
     for y in 0..iHeight {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in 0..iWidthX3 {
             let src = 4 * x;
@@ -1361,7 +1223,7 @@ pub unsafe fn rgb64_fixed_rgb96_float(
     let fltCvtFactor: f32 = 1.0 / ((1_i32 << 13) as f32);
 
     for y in (0..iHeight).rev() {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in (0..iWidth).rev() {
             let src = 8 * x;
@@ -1393,7 +1255,7 @@ pub unsafe fn rgb96_float_rgb64_fixed(
     let fltCvtFactor: f32 = (1_i32 << 13) as f32;
 
     for y in 0..iHeight {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in 0..iWidth {
             let src = 12 * x;
@@ -1427,7 +1289,7 @@ pub unsafe fn rgba64_fixed_rgba128_float(
     let fltCvtFactor: f32 = 1.0 / ((1_i32 << 13) as f32);
 
     for y in (0..iHeight).rev() {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in (0..iWidthX4).rev() {
             let src = 2 * x;
@@ -1453,7 +1315,7 @@ pub unsafe fn rgba128_float_rgba64_fixed(
     let fltCvtFactor: f32 = (1_i32 << 13) as f32;
 
     for y in 0..iHeight {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in 0..iWidthX4 {
             let src = 4 * x;
@@ -1479,7 +1341,7 @@ pub unsafe fn rgbe_rgb96_float(
     let row_len = width * 3 * std::mem::size_of::<f32>();
 
     for y in (0..iHeight).rev() {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in (0..width).rev() {
             let src = 4 * x;
@@ -1502,17 +1364,12 @@ pub unsafe fn rgbe_rgb96_float(
                     fltExp = 2.0_f32.powi(adjExp);
                 }
 
-                // Source and destination alias the same buffer; the original C reads each
-                // source channel immediately before writing its float, so an in-place write
-                // can clobber a not-yet-read source byte. Read each channel only after the
-                // prior channel's float has been written to reproduce that overwrite order.
-                let dst = dst * std::mem::size_of::<f32>();
-                let red = row[src];
-                row[dst..dst + 4].copy_from_slice(&((red as f32) * fltExp).to_ne_bytes());
-                let green = row[src + 1];
-                row[dst + 4..dst + 8].copy_from_slice(&((green as f32) * fltExp).to_ne_bytes());
-                let blue = row[src + 2];
-                row[dst + 8..dst + 12].copy_from_slice(&((blue as f32) * fltExp).to_ne_bytes());
+                // Pixel zero expands over its own input bytes.
+                let rgb = [row[src], row[src + 1], row[src + 2]];
+                for (channel, sample) in rgb.into_iter().enumerate() {
+                    let start = (dst + channel) * 4;
+                    row[start..start + 4].copy_from_slice(&(sample as f32 * fltExp).to_ne_bytes());
+                }
             }
         }
     }
@@ -1532,7 +1389,7 @@ pub unsafe fn rgb96_float_rgbe(
     let row_len = width * 3 * std::mem::size_of::<f32>();
 
     for y in 0..iHeight {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in 0..width {
             let src = 3 * x * std::mem::size_of::<f32>();
@@ -1558,8 +1415,10 @@ pub unsafe fn rgb96_float_rgbe(
             if fltMaxPos < 1e-32 {
                 row[dst..dst + 4].fill(0);
             } else {
-                let e = fltMaxPos.log2().floor() as i32 + 1;
-                let fltScale = 256.0 / 2.0_f32.powi(e);
+                // The cutoff above excludes subnormals. Extract the frexp
+                // exponent exactly, including just below powers of two.
+                let e = ((fltMaxPos.to_bits() >> 23) as i32 - 126).min(127);
+                let fltScale = f32::from_bits(((127 + 8 - e) as u32) << 23);
 
                 row[dst] = (fltRed * fltScale) as u8;
                 row[dst + 1] = (fltGreen * fltScale) as u8;
@@ -1584,7 +1443,7 @@ pub unsafe fn rgba64_half_rgba128_float(
     let row_len = iWidthX4 * std::mem::size_of::<f32>();
 
     for y in (0..iHeight).rev() {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in (0..iWidthX4).rev() {
             let src = 2 * x;
@@ -1609,7 +1468,7 @@ pub unsafe fn rgba128_float_rgba64_half(
     let row_len = iWidthX4 * std::mem::size_of::<f32>();
 
     for y in 0..iHeight {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in 0..iWidthX4 {
             let src = 4 * x;
@@ -1634,7 +1493,7 @@ pub unsafe fn rgb64_half_rgb96_float(
     let row_len = iWidth * 3 * std::mem::size_of::<f32>();
 
     for y in (0..iHeight).rev() {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in (0..iWidth).rev() {
             let src = 8 * x;
@@ -1665,7 +1524,7 @@ pub unsafe fn rgb96_float_rgb64_half(
     let row_len = iWidth * 3 * std::mem::size_of::<f32>();
 
     for y in 0..iHeight {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in 0..iWidth {
             let src = 12 * x;
@@ -1696,7 +1555,7 @@ pub unsafe fn rgb48_half_rgb96_float(
     let row_len = iWidthX3 * std::mem::size_of::<f32>();
 
     for y in (0..iHeight).rev() {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in (0..iWidthX3).rev() {
             let src = 2 * x;
@@ -1721,7 +1580,7 @@ pub unsafe fn rgb96_float_rgb48_half(
     let row_len = iWidthX3 * std::mem::size_of::<f32>();
 
     for y in 0..iHeight {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in 0..iWidthX3 {
             let src = 4 * x;
@@ -1746,7 +1605,7 @@ pub unsafe fn gray16_half_gray32_float(
     let row_len = iWidth * std::mem::size_of::<f32>();
 
     for y in (0..iHeight).rev() {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in (0..iWidth).rev() {
             let src = 2 * x;
@@ -1771,7 +1630,7 @@ pub unsafe fn gray32_float_gray16_half(
     let row_len = iWidth * std::mem::size_of::<f32>();
 
     for y in 0..iHeight {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in 0..iWidth {
             let src = 4 * x;
@@ -1796,7 +1655,7 @@ pub unsafe fn rgb555_rgb24(
     let row_len = iWidth * 3;
 
     for y in (0..iHeight).rev() {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in (0..iWidth).rev() {
             let src = 2 * x;
@@ -1827,7 +1686,7 @@ pub unsafe fn rgb101010_rgb48(
     let row_len = iWidth * 3 * std::mem::size_of::<u16>();
 
     for y in (0..iHeight).rev() {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in (0..iWidth).rev() {
             let src = 4 * x;
@@ -1858,7 +1717,7 @@ pub unsafe fn rgb24_rgb555(
     let row_len = iWidth * 3;
 
     for y in 0..iHeight {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in 0..iWidth {
             let src = 3 * x;
@@ -1887,7 +1746,7 @@ pub unsafe fn rgb48_rgb101010(
     let row_len = iWidth * 3 * std::mem::size_of::<u16>();
 
     for y in 0..iHeight {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in 0..iWidth {
             let src = 6 * x;
@@ -1918,7 +1777,7 @@ pub unsafe fn rgb565_rgb24(
     let row_len = iWidth * 3;
 
     for y in (0..iHeight).rev() {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in (0..iWidth).rev() {
             let src = 2 * x;
@@ -1949,7 +1808,7 @@ pub unsafe fn rgb24_rgb565(
     let row_len = iWidth * 3;
 
     for y in 0..iHeight {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in 0..iWidth {
             let src = 3 * x;
@@ -1977,7 +1836,8 @@ pub unsafe fn rgba32_bgra32(
     let iWidthX4 = (4 * (*pRect).Width) as usize;
 
     for y in 0..iHeight {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), iWidthX4);
+        let row =
+            std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), iWidthX4);
 
         for pixel in row.chunks_exact_mut(4) {
             pixel.swap(0, 2);
@@ -2013,8 +1873,10 @@ pub unsafe fn black_white_gray8(
     let bBlackWhite = decoder.WMP.wmiSCP.bBlackWhite;
 
     for y in (0..iHeight).rev() {
-        let row =
-            std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), iWidth as usize);
+        let row = std::slice::from_raw_parts_mut(
+            pb.add(checked_row_offset(cbStride, y)?),
+            iWidth as usize,
+        );
 
         if iWidth % 8 != 0 {
             let v = row[(iWidth / 8) as usize];
@@ -2080,7 +1942,7 @@ pub unsafe fn rgb48_rgb24(
     let row_len = iWidth * 3 * std::mem::size_of::<u16>();
 
     for y in 0..iHeight {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in 0..iWidth {
             let src = 6 * x;
@@ -2109,7 +1971,7 @@ pub unsafe fn rgba64_rgba32(
     let row_len = iWidth * 4 * std::mem::size_of::<u16>();
 
     for y in 0..iHeight {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in 0..iWidth {
             let src = 8 * x;
@@ -2140,7 +2002,7 @@ pub unsafe fn gray32_float_gray8(
     let row_len = iWidth * std::mem::size_of::<f32>();
 
     for y in 0..iHeight {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in 0..iWidth {
             let src = 4 * x;
@@ -2165,7 +2027,7 @@ pub unsafe fn rgb96_float_rgb24(
     let row_len = iWidth * 3 * std::mem::size_of::<f32>();
 
     for y in 0..iHeight {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in 0..iWidth {
             let src = 12 * x;
@@ -2194,7 +2056,7 @@ pub unsafe fn rgb128_float_rgb24(
     let row_len = iWidth * 4 * std::mem::size_of::<f32>();
 
     for y in 0..iHeight {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in 0..iWidth {
             let src = 16 * x;
@@ -2223,7 +2085,7 @@ pub unsafe fn rgba128_float_rgba32(
     let row_len = iWidth * 4 * std::mem::size_of::<f32>();
 
     for y in 0..iHeight {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in 0..iWidth {
             let src = 16 * x;
@@ -2256,7 +2118,7 @@ pub unsafe fn gray16_fixed_gray8(
     let fltCvtFactor: f32 = 1.0 / ((1 << 13) as f32);
 
     for y in 0..iHeight {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in 0..iWidth {
             let src = 2 * x;
@@ -2281,7 +2143,7 @@ pub unsafe fn gray32_fixed_gray8(
     let fltCvtFactor: f32 = 1.0 / ((1 << 24) as f32);
 
     for y in 0..iHeight {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in 0..iWidth {
             let src = 4 * x;
@@ -2306,7 +2168,7 @@ pub unsafe fn rgb48_fixed_rgb24(
     let fltCvtFactor: f32 = 1.0 / ((1 << 13) as f32);
 
     for y in 0..iHeight {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in 0..iWidth {
             let src = 6 * x;
@@ -2336,7 +2198,7 @@ pub unsafe fn rgb64_fixed_rgb24(
     let fltCvtFactor: f32 = 1.0 / ((1 << 13) as f32);
 
     for y in 0..iHeight {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in 0..iWidth {
             let src = 8 * x;
@@ -2366,7 +2228,7 @@ pub unsafe fn rgb96_fixed_rgb24(
     let fltCvtFactor: f32 = 1.0 / ((1 << 24) as f32);
 
     for y in 0..iHeight {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in 0..iWidth {
             let src = 12 * x;
@@ -2396,7 +2258,7 @@ pub unsafe fn rgb128_fixed_rgb24(
     let fltCvtFactor: f32 = 1.0 / ((1 << 24) as f32);
 
     for y in 0..iHeight {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in 0..iWidth {
             let src = 16 * x;
@@ -2426,7 +2288,7 @@ pub unsafe fn rgba64_fixed_rgba32(
     let fltCvtFactor: f32 = 1.0 / ((1 << 13) as f32);
 
     for y in 0..iHeight {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in 0..iWidth {
             let src = 8 * x;
@@ -2458,7 +2320,7 @@ pub unsafe fn rgba128_fixed_rgba32(
     let fltCvtFactor: f32 = 1.0 / ((1 << 24) as f32);
 
     for y in 0..iHeight {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in 0..iWidth {
             let src = 16 * x;
@@ -2490,7 +2352,7 @@ pub unsafe fn gray16_half_gray8(
     let row_len = iWidth * std::mem::size_of::<u16>();
 
     for y in 0..iHeight {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in 0..iWidth {
             let src = 2 * x;
@@ -2516,7 +2378,7 @@ pub unsafe fn rgb48_half_rgb24(
     let row_len = iWidth * 3 * std::mem::size_of::<u16>();
 
     for y in 0..iHeight {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in 0..iWidth {
             let src = 6 * x;
@@ -2545,7 +2407,7 @@ pub unsafe fn rgb64_half_rgb24(
     let row_len = iWidth * 4 * std::mem::size_of::<u16>();
 
     for y in 0..iHeight {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in 0..iWidth {
             let src = 8 * x;
@@ -2574,7 +2436,7 @@ pub unsafe fn rgba64_half_rgba32(
     let row_len = iWidth * 4 * std::mem::size_of::<u16>();
 
     for y in 0..iHeight {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in 0..iWidth {
             let src = 8 * x;
@@ -2605,7 +2467,7 @@ pub unsafe fn rgb101010_rgb24(
     let row_len = iWidth * std::mem::size_of::<u32>();
 
     for y in 0..iHeight {
-        let row = std::slice::from_raw_parts_mut(pb.add((cbStride as i32 * y) as usize), row_len);
+        let row = std::slice::from_raw_parts_mut(pb.add(checked_row_offset(cbStride, y)?), row_len);
 
         for x in 0..iWidth {
             let src = 4 * x;
@@ -2698,10 +2560,7 @@ pub unsafe fn pk_format_converter_initialize_convert(
     pExt: *const u8,
     mut enPFTo: PKPixelFormatGUID,
 ) -> Result<(), crate::WmpError> {
-    let err: Result<(), crate::WmpError> = Ok(());
-    let fc = pFC;
-
-    fc.enPixelFormat = enPFTo;
+    let requested = enPFTo;
 
     let ext = if pExt.is_null() {
         Vec::new()
@@ -2738,23 +2597,27 @@ pub unsafe fn pk_format_converter_initialize_convert(
         }
     }
 
-    if enPFFrom != enPFTo {
-        for pci in &S_PC_INFO {
-            if enPFFrom == pci.pGUIDPixFmtFrom && enPFTo == pci.pGUIDPixFmtTo {
-                fc.Convert = Some(pci.Convert);
-                return err;
-            }
-        }
-
-        for pci in &S_PC_INFO2 {
-            if enPFFrom == pci.pGUIDPixFmtFrom && enPFTo == pci.pGUIDPixFmtTo {
-                return err;
-            }
-        }
+    // A converter may be initialized repeatedly. Commit the new format and
+    // callback together, including when the new conversion is a no-op.
+    let pair = |from, to| enPFFrom == from && enPFTo == to;
+    let convert: PKPixelConverterFn = if enPFFrom == enPFTo {
+        pk_format_converter_convert
+    } else if let Some(entry) = S_PC_INFO
+        .iter()
+        .find(|e| pair(e.pGUIDPixFmtFrom, e.pGUIDPixFmtTo))
+    {
+        entry.Convert
+    } else if S_PC_INFO2
+        .iter()
+        .any(|e| pair(e.pGUIDPixFmtFrom, e.pGUIDPixFmtTo))
+    {
+        pk_format_converter_convert
+    } else {
         return Err(crate::WmpError::UnsupportedFormat);
-    }
-
-    err
+    };
+    pFC.enPixelFormat = requested;
+    pFC.Convert = Some(convert);
+    Ok(())
 }
 
 /// Original function: `PKFormatConverter_EnumConversions` at `original/jxrlib/jxrgluelib/JXRGluePFC.c:2259`.
@@ -2860,19 +2723,14 @@ pub unsafe fn pk_format_converter_get_resolution(
     }
 }
 
-fn format_row_bytes(pixel_info: &tagPKPixelInfo, width: i32) -> Option<usize> {
-    let width = u32::try_from(width).ok()?;
-    let shift = u32::from(
-        pixel_info.pGUIDPixFmt == Some(GUID_PKPixelFormat12bppYUV420)
-            || pixel_info.pGUIDPixFmt == Some(GUID_PKPixelFormat16bppYUV422),
-    );
-    let row_bytes = if BitDepth::One == pixel_info.bdBitDepth {
-        pixel_info.cbitUnit.checked_mul(width)?.checked_add(7)? >> 3
-    } else {
-        ((pixel_info.cbitUnit.checked_add(7)?) >> 3).checked_mul(width)?
-    } >> shift;
-
-    usize::try_from(row_bytes).ok()
+pub(super) fn format_row_bytes(pixel_info: &tagPKPixelInfo, width: u32) -> Option<u32> {
+    // Subsampled formats store a complete group even at an odd right edge.
+    let units = match pixel_info.cfColorFormat {
+        ColorFormat::Yuv420 | ColorFormat::Yuv422 => width.div_ceil(2),
+        _ => width,
+    };
+    let bits = u64::from(pixel_info.cbitUnit) * u64::from(units);
+    u32::try_from(bits.div_ceil(8)).ok()
 }
 
 fn checked_row_offset(cb_stride: u32, y: i32) -> Result<usize, crate::WmpError> {
@@ -2925,7 +2783,8 @@ unsafe fn validate_converter_copy_args(
         return Err(crate::WmpError::InvalidParameter);
     }
 
-    let mut min_stride = 1usize;
+    let mut min_stride = 1u32;
+    let mut packed_420 = false;
     if let Some(get_source_pixel_format) = (*decoder).GetPixelFormat {
         let mut source_format = GUID_PKPixelFormatDontCare;
         get_source_pixel_format(&mut *decoder, Some(&mut source_format))?;
@@ -2935,8 +2794,10 @@ unsafe fn validate_converter_copy_args(
                 ..Default::default()
             };
             pixel_format_lookup(&mut source_info, LOOKUP_FORWARD)?;
+            packed_420 = source_info.cfColorFormat == ColorFormat::Yuv420
+                && source_format == pFC.enPixelFormat;
             min_stride = min_stride.max(
-                format_row_bytes(&source_info, rect.Width)
+                format_row_bytes(&source_info, rect.Width as u32)
                     .ok_or(crate::WmpError::BufferOverflow)?,
             );
         }
@@ -2949,17 +2810,23 @@ unsafe fn validate_converter_copy_args(
         };
         pixel_format_lookup(&mut target_info, LOOKUP_FORWARD)?;
         min_stride = min_stride.max(
-            format_row_bytes(&target_info, rect.Width).ok_or(crate::WmpError::BufferOverflow)?,
+            format_row_bytes(&target_info, rect.Width as u32)
+                .ok_or(crate::WmpError::BufferOverflow)?,
         );
     }
     let stride = cbStride as usize;
-    if stride < min_stride {
+    if cbStride < min_stride {
         return Err(crate::WmpError::InvalidParameter);
     }
 
     let height = usize::try_from(rect.Height).map_err(|_| crate::WmpError::InvalidParameter)?;
+    let rows = if packed_420 {
+        height.div_ceil(2)
+    } else {
+        height
+    };
     let min_len = stride
-        .checked_mul(height)
+        .checked_mul(rows)
         .ok_or(crate::WmpError::BufferOverflow)?;
     if pb_len < min_len {
         return Err(crate::WmpError::BufferOverflow);
@@ -3427,7 +3294,7 @@ mod tests {
     }
 
     #[test]
-    fn rgb48_bgr48_accepts_unaligned_byte_buffer() {
+    fn rgb48_bgr48_and_gray16_accept_unaligned_byte_buffers() {
         let rect = tagPKRect {
             X: 0,
             Y: 0,
@@ -3449,7 +3316,9 @@ mod tests {
             enPixelFormat: GUID_PKPixelFormatDontCare,
             ..Default::default()
         };
-        let mut storage = [0_u8; 13];
+        let mut words = [0_u16; 7];
+        let storage =
+            unsafe { std::slice::from_raw_parts_mut(words.as_mut_ptr().cast::<u8>(), 13) };
         let unaligned = storage[1..].as_mut_ptr();
 
         unsafe {
@@ -3461,6 +3330,70 @@ mod tests {
             .map(|bytes| u16::from_ne_bytes([bytes[0], bytes[1]]))
             .collect();
         assert_eq!(values, vec![3, 2, 1, 6, 5, 4]);
+        unsafe {
+            assert_eq!(rgb48_gray16(&mut converter, &rect, unaligned, 12), Ok(()));
+            assert_eq!(
+                rgb48_gray16(
+                    &mut converter,
+                    &tagPKRect { Width: 5, ..rect },
+                    unaligned,
+                    12
+                ),
+                Err(crate::WmpError::InvalidParameter)
+            );
+        }
+        assert_eq!(storage[1..3], 17_u16.to_ne_bytes());
+        assert_eq!(storage[3..5], 19_u16.to_ne_bytes());
+    }
+
+    #[test]
+    fn packed_converter_validates_whole_chroma_groups() {
+        use crate::jxrgluelib::jxrglue::{
+            GUID_PKPixelFormat12bppYUV420, GUID_PKPixelFormat16bppYUV422,
+        };
+        let rect = tagPKRect {
+            X: 0,
+            Y: 0,
+            Width: 5,
+            Height: 3,
+        };
+        for (format, stride, len) in [
+            (GUID_PKPixelFormat12bppYUV420, 18, 36),
+            (GUID_PKPixelFormat16bppYUV422, 12, 36),
+        ] {
+            let mut decoder = tagPKImageDecode {
+                guidPixFormat: format,
+                GetPixelFormat: Some(crate::jxrgluelib::jxrglue::pk_image_decode_get_pixel_format),
+                Copy: Some(|_, _, _, _| Ok(())),
+                ..Default::default()
+            };
+            let mut converter = tagPKFormatConverter {
+                pDecoder: Some(NonNull::from(&mut decoder)),
+                enPixelFormat: format,
+                Convert: Some(pk_format_converter_convert),
+                ..Default::default()
+            };
+            let mut data = vec![0; len];
+            unsafe {
+                assert_eq!(
+                    pk_format_converter_copy(&mut converter, Some(&rect), &mut data, stride),
+                    Ok(())
+                );
+                assert_eq!(
+                    pk_format_converter_copy(&mut converter, Some(&rect), &mut data, stride - 1),
+                    Err(crate::WmpError::InvalidParameter)
+                );
+                assert_eq!(
+                    pk_format_converter_copy(
+                        &mut converter,
+                        Some(&rect),
+                        &mut data[..len - 1],
+                        stride
+                    ),
+                    Err(crate::WmpError::BufferOverflow)
+                );
+            }
+        }
     }
 
     #[test]
@@ -3700,7 +3633,35 @@ mod tests {
     }
 
     #[test]
-    fn rgb96_to_rgb128_converters_match_original_sequential_in_place_expansion() {
+    fn unaligned_rgb_expansion_roundtrips_with_odd_stride() {
+        let rect = tagPKRect {
+            X: 0,
+            Y: 0,
+            Width: 3,
+            Height: 2,
+        };
+        let mut converter = tagPKFormatConverter::default();
+        let mut storage = [0xa5_u8; 102];
+        let start = storage.as_ptr().align_offset(4) + 1;
+        let pixels = &mut storage[start..start + 98];
+        for (i, row) in pixels.chunks_exact_mut(49).enumerate() {
+            for (j, sample) in row[..36].chunks_exact_mut(4).enumerate() {
+                sample.copy_from_slice(&((i * 9 + j) as f32 / 8.0).to_ne_bytes());
+            }
+        }
+        let original = pixels.to_vec();
+        unsafe {
+            rgb96_float_rgb128_fixed(&mut converter, &rect, pixels.as_mut_ptr(), 49).unwrap();
+            rgb128_fixed_rgb96_float(&mut converter, &rect, pixels.as_mut_ptr(), 49).unwrap();
+        }
+        for (actual, expected) in pixels.chunks_exact(49).zip(original.chunks_exact(49)) {
+            assert_eq!(actual[..36], expected[..36]);
+            assert_eq!(actual[48], 0xa5);
+        }
+    }
+
+    #[test]
+    fn rgb96_to_rgb128_expansion_preserves_overlapping_channels() {
         let rect = tagPKRect {
             X: 0,
             Y: 0,
@@ -3737,12 +3698,12 @@ mod tests {
                     1 << 22,
                     0,
                     2 << 24,
-                    0,
-                    0,
+                    3 << 22,
+                    1 << 22,
                     0,
                     1 << 24,
                     25165824,
-                    0,
+                    1 << 21,
                     0,
                 ]
             );
@@ -3758,7 +3719,7 @@ mod tests {
             );
             assert_eq!(
                 float,
-                [1.0, 0.5, 0.25, 0.0, 2.0, 2.0, 2.0, 0.0, 1.0, 1.5, 1.0, 0.0]
+                [1.0, 0.5, 0.25, 0.0, 2.0, 0.75, 0.25, 0.0, 1.0, 1.5, 0.125, 0.0]
             );
         }
     }
@@ -3802,7 +3763,7 @@ mod tests {
                 ),
                 Ok(())
             );
-            assert_eq!(half_expand, [1, 2, 3, 0, 4, 4, 4, 0, 7, 8, 7, 0]);
+            assert_eq!(half_expand, [1, 2, 3, 0, 4, 5, 6, 0, 7, 8, 9, 0]);
 
             assert_eq!(
                 rgb64_half_rgb48_half(
@@ -4095,7 +4056,7 @@ mod tests {
     }
 
     #[test]
-    fn rgbe_rgb96_float_decodes_with_original_in_place_overwrite_order() {
+    fn rgbe_rgb96_float_preserves_all_three_channels() {
         let rect = tagPKRect {
             X: 0,
             Y: 0,
@@ -4121,7 +4082,7 @@ mod tests {
             let float: [f32; 6] = std::array::from_fn(|i| unsafe {
                 std::ptr::read_unaligned(data.as_ptr().cast::<f32>().add(i))
             });
-            assert_eq!(float, [256.0, 0.0, 256.0, 0.0, 0.0, 0.0]);
+            assert_eq!(float, [256.0, 128.0, 64.0, 0.0, 0.0, 0.0]);
         }
     }
 
@@ -4130,11 +4091,22 @@ mod tests {
         let rect = tagPKRect {
             X: 0,
             Y: 0,
-            Width: 3,
+            Width: 4,
             Height: 1,
         };
         let mut data = [
-            1.0_f32, 0.5, 0.25, -1.0, 0.0, 0.0, 256.0, 128.0, 64.0, 91.0, 92.0, 93.0,
+            1.0_f32,
+            0.5,
+            0.25,
+            -1.0,
+            0.0,
+            0.0,
+            256.0,
+            128.0,
+            64.0,
+            f32::from_bits(256_f32.to_bits() - 1),
+            128.0,
+            64.0,
         ];
 
         unsafe {
@@ -4147,8 +4119,11 @@ mod tests {
                 ),
                 Ok(())
             );
-            let bytes = std::slice::from_raw_parts(data.as_ptr().cast::<u8>(), 12);
-            assert_eq!(bytes, &[128, 64, 32, 129, 0, 0, 0, 0, 128, 64, 32, 137]);
+            let bytes = std::slice::from_raw_parts(data.as_ptr().cast::<u8>(), 16);
+            assert_eq!(
+                bytes,
+                &[128, 64, 32, 129, 0, 0, 0, 0, 128, 64, 32, 137, 255, 128, 64, 136]
+            );
         }
     }
 
@@ -5044,16 +5019,21 @@ mod tests {
                 ),
                 Ok(())
             );
-            assert_eq!(
-                converter.Convert.expect("Convert callback is present") as usize,
-                rgb24_bgr24 as usize
-            );
+            let convert = converter.Convert.unwrap();
+            let rect = tagPKRect {
+                X: 0,
+                Y: 0,
+                Width: 1,
+                Height: 1,
+            };
+            let mut pixel = [1_u8, 2, 3, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+            convert(&mut converter, &rect, pixel.as_mut_ptr(), 16).unwrap();
+            assert_eq!(pixel[..4], [3, 2, 1, 4]);
             assert!(is_equal_guid(
                 &converter.enPixelFormat,
                 &GUID_PKPixelFormat24bppRGB
             ));
 
-            converter.Convert = Some(pk_format_converter_convert);
             assert_eq!(
                 pk_format_converter_initialize_convert(
                     &mut converter,
@@ -5063,10 +5043,16 @@ mod tests {
                 ),
                 Ok(())
             );
-            assert_eq!(
-                converter.Convert.expect("Convert callback is present") as usize,
-                pk_format_converter_convert as usize
-            );
+            let convert = converter.Convert.unwrap();
+            let rect = tagPKRect {
+                X: 0,
+                Y: 0,
+                Width: 1,
+                Height: 1,
+            };
+            let mut pixel = [1_u8, 2, 3, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+            convert(&mut converter, &rect, pixel.as_mut_ptr(), 16).unwrap();
+            assert_eq!(pixel[..4], [1, 2, 3, 4]);
             assert!(is_equal_guid(
                 &converter.enPixelFormat,
                 &GUID_PKPixelFormat32bppBGRA
@@ -5099,10 +5085,16 @@ mod tests {
                 ),
                 Ok(())
             );
-            assert_eq!(
-                converter.Convert.expect("Convert callback is present") as usize,
-                pk_format_converter_convert as usize
-            );
+            let convert = converter.Convert.unwrap();
+            let rect = tagPKRect {
+                X: 0,
+                Y: 0,
+                Width: 1,
+                Height: 1,
+            };
+            let mut pixel = [1_u8, 2, 3, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+            convert(&mut converter, &rect, pixel.as_mut_ptr(), 16).unwrap();
+            assert_eq!(pixel[..4], [1, 2, 3, 4]);
 
             assert_eq!(
                 pk_format_converter_initialize_convert(
@@ -5113,6 +5105,7 @@ mod tests {
                 ),
                 Err(crate::WmpError::UnsupportedFormat)
             );
+            assert_eq!(converter.enPixelFormat, GUID_PKPixelFormat128bppRGBAFloat);
         }
     }
 
@@ -5174,10 +5167,16 @@ mod tests {
                 converter.pDecoder.map(|decoder| decoder.as_ptr()),
                 Some(&mut decoder as *mut tagPKImageDecode)
             );
-            assert_eq!(
-                converter.Convert.expect("Convert callback is present") as usize,
-                rgb24_bgr24 as usize
-            );
+            let convert = converter.Convert.unwrap();
+            let rect = tagPKRect {
+                X: 0,
+                Y: 0,
+                Width: 1,
+                Height: 1,
+            };
+            let mut pixel = [1_u8, 2, 3, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+            convert(&mut converter, &rect, pixel.as_mut_ptr(), 16).unwrap();
+            assert_eq!(pixel[..4], [3, 2, 1, 4]);
         }
     }
 

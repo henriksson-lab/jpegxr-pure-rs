@@ -283,6 +283,57 @@ fn alpha_location(bytes: &[u8]) -> Option<(usize, usize)> {
 }
 
 #[test]
+fn transcode_preserves_binary_metadata_and_primary_stream_size() {
+    let source = fs::read(fixture_root().join("sample.jxr")).unwrap();
+    let mut profile = vec![0; 132];
+    profile[..4].copy_from_slice(&132u32.to_be_bytes());
+    profile[36..40].copy_from_slice(b"acsp");
+    for (tag, typ, payload) in [
+        (0x8773u16, 7u16, &[0, 1, 0, 2][..]),
+        (0x8773, 7, &profile[..]),
+        (0x02bc, 1, b"<x/>"),
+        (0x02bc, 1, b"<dc:format>image/jxr</dc:format>"),
+        (0x83bb, 4, b"\x1c\x02\x05\x00\x03abc"),
+        (0x8649, 1, b"8BIM\x04\x04\x00\x00\x00\x00\x00\x00"),
+    ] {
+        let mut input = source.clone();
+        let offset = input.len().next_multiple_of(2) as u32;
+        let count = if typ == 4 {
+            payload.len() / 4
+        } else {
+            payload.len()
+        };
+        let entry = insert_metadata_entry(&mut input, tag, typ, count as u32);
+        if payload.len() <= 4 {
+            entry[..payload.len()].copy_from_slice(payload);
+        } else {
+            entry.copy_from_slice(&offset.to_le_bytes());
+            input.resize(offset as usize, 0);
+            input.extend_from_slice(payload);
+        }
+
+        let output = jpegxr::transcode_bytes_to_vec(&input).unwrap();
+        let start = directory_value(&output, 0xbcc0).unwrap();
+        let len = directory_value(&output, 0xbcc1).unwrap();
+        assert_eq!(
+            start + len,
+            directory_value(&output, 0xbcc2).unwrap_or(output.len())
+        );
+        let entry = output[directory_range(&output)]
+            .chunks_exact(12)
+            .find(|entry| entry[..2] == tag.to_le_bytes())
+            .unwrap();
+        assert_eq!(&entry[4..8], &(payload.len() as u32).to_le_bytes());
+        if payload.len() <= 4 {
+            assert_eq!(&entry[8..], payload);
+        } else {
+            let pos = directory_value(&output, tag).unwrap();
+            assert_eq!(&output[pos..pos + payload.len()], payload);
+        }
+    }
+}
+
+#[test]
 fn planar_alpha_survives_encoding_and_transcoding() {
     let source = fs::read(fixture_root().join("sample-with-alpha.jxr")).unwrap();
     let image = decode_bytes(&source).unwrap();
@@ -290,6 +341,9 @@ fn planar_alpha_survives_encoding_and_transcoding() {
     let alpha = decode_separate_alpha(&source, pixels).unwrap();
     assert!(alpha.windows(2).any(|p| p[0] != p[1]));
     let transcoded = jpegxr::transcode_bytes_to_vec(&source).unwrap();
+    let color_end = directory_value(&transcoded, 0xbcc0).unwrap()
+        + directory_value(&transcoded, 0xbcc1).unwrap();
+    assert_eq!(color_end, alpha_location(&transcoded).unwrap().0);
     assert_eq!(decode_bytes(&transcoded).unwrap().pixels(), image.pixels());
     for output in [transcoded, jpegxr::encode_to_vec(&image).unwrap()] {
         let (offset, count) = alpha_location(&output).unwrap();
@@ -369,5 +423,84 @@ fn rectangular_transcode_preserves_all_display_orientations() {
             expected,
             "transcoded orientation {transform}"
         );
+    }
+}
+
+// Replace the identity orientation entry without moving the image stream.
+// The test tags all sort before the pixel format entry.
+fn insert_metadata_entry(input: &mut [u8], tag: u16, kind: u16, count: u32) -> &mut [u8] {
+    let range = directory_range(input);
+    let entries = &mut input[range];
+    assert_eq!(&entries[12..14], &0xbc02u16.to_le_bytes());
+    assert_eq!(&entries[20..24], &[0; 4]);
+    entries.copy_within(..12, 12);
+    entries[..2].copy_from_slice(&tag.to_le_bytes());
+    entries[2..4].copy_from_slice(&kind.to_le_bytes());
+    entries[4..8].copy_from_slice(&count.to_le_bytes());
+    entries[8..12].fill(0);
+    &mut entries[8..12]
+}
+
+#[test]
+fn transcode_relocates_exif_and_gps_values() {
+    let source = fs::read(fixture_root().join("sample.jxr")).unwrap();
+    // ExposureTime and GPSAltitude both use a single unsigned rational.
+    for (tag, field) in [(0x8769u16, 0x829au16), (0x8825, 6)] {
+        let mut input = source.clone();
+        let directory = input.len().next_multiple_of(2) as u32;
+        insert_metadata_entry(&mut input, tag, 4, 1).copy_from_slice(&directory.to_le_bytes());
+        input.resize(directory as usize, 0);
+        input.extend_from_slice(&1u16.to_le_bytes());
+        input.extend_from_slice(&field.to_le_bytes());
+        input.extend_from_slice(&5u16.to_le_bytes());
+        input.extend_from_slice(&1u32.to_le_bytes());
+        input.extend_from_slice(&(directory + 24).to_le_bytes());
+        input.resize(directory as usize + 24, 0);
+        let value = [1, 0, 0, 0, 125, 0, 0, 0];
+        input.extend_from_slice(&value);
+        let output = jpegxr::transcode_bytes_to_vec(&input).unwrap();
+        let pos = directory_value(&output, tag).expect("retained metadata directory");
+        assert_eq!(
+            &output[pos..pos + 10],
+            &input[directory as usize..directory as usize + 10]
+        );
+        let data = u32::from_le_bytes(output[pos + 10..pos + 14].try_into().unwrap()) as usize;
+        assert_eq!(&output[data..data + 8], &value);
+        assert!(decode_bytes(&input).unwrap().pixels() == decode_bytes(&output).unwrap().pixels());
+    }
+}
+
+#[test]
+fn transcode_retains_descriptive_fields() {
+    let source = fs::read(fixture_root().join("sample.jxr")).unwrap();
+    // Replace the identity orientation entry, keeping the directory sorted.
+    for (tag, kind, count, value) in [
+        (0x0129u16, 3u16, 2u32, &[2, 0, 9, 0][..]),
+        (0x013b, 2, 10, "Ada\0René\0".as_bytes()),
+        (0x4746, 3, 1, &[4, 0]),
+        (0x9c9b, 1, 6, &[65, 0, 66, 0, 0, 0]),
+    ] {
+        let mut input = source.clone();
+        let offset = input.len() as u32;
+        let entry = insert_metadata_entry(&mut input, tag, kind, count);
+        if value.len() <= 4 {
+            entry[..value.len()].copy_from_slice(value);
+        } else {
+            entry.copy_from_slice(&offset.to_le_bytes());
+            input.extend_from_slice(value);
+        }
+        let output = jpegxr::transcode_bytes_to_vec(&input).unwrap();
+        let entry = output[directory_range(&output)]
+            .chunks_exact(12)
+            .find(|e| e[..2] == tag.to_le_bytes())
+            .expect("descriptive tag retained");
+        assert_eq!(&entry[2..4], &kind.to_le_bytes());
+        assert_eq!(&entry[4..8], &count.to_le_bytes());
+        if value.len() <= 4 {
+            assert_eq!(&entry[8..8 + value.len()], value);
+        } else {
+            let start = directory_value(&output, tag).unwrap();
+            assert_eq!(&output[start..start + value.len()], value);
+        }
     }
 }

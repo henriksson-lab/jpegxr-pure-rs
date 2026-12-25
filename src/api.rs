@@ -83,8 +83,17 @@ impl PixelFormat {
         self.bits_per_pixel.div_ceil(8)
     }
 
+    /// Bytes per packed row. YUV 4:2:0 stores two image rows per packed row.
     pub fn minimum_stride(self, width: u32) -> Result<usize> {
         checked_stride(width, self)
+    }
+
+    fn packed_rows(self, height: u32) -> u32 {
+        if self.color_format == ColorFormat::Yuv420 {
+            height.div_ceil(2)
+        } else {
+            height
+        }
     }
 
     pub fn channel_count(self) -> u8 {
@@ -152,7 +161,11 @@ impl PixelFormat {
         }
         Ok(Self {
             guid,
-            bits_per_pixel: info.cbitUnit as usize,
+            bits_per_pixel: match info.cfColorFormat {
+                JxrColorFormat::Yuv420 => 12,
+                JxrColorFormat::Yuv422 => 16,
+                _ => info.cbitUnit as usize,
+            },
             channel_count: info
                 .cChannel
                 .try_into()
@@ -385,7 +398,7 @@ impl Decoder {
         let (width, height) = self.dimensions()?;
         let pixel_format = self.pixel_format()?;
         let stride = checked_stride(width, pixel_format)?;
-        let len = checked_len(stride, height)?;
+        let len = checked_len(stride, pixel_format.packed_rows(height))?;
         let mut pixels = Vec::new();
         pixels
             .try_reserve_exact(len)
@@ -429,7 +442,7 @@ impl Decoder {
         }
 
         let row_bytes = checked_stride(width, pixel_format)?;
-        let len = checked_len(row_bytes, height)?;
+        let len = checked_len(row_bytes, pixel_format.packed_rows(height))?;
         let capacity = len
             .checked_add(alignment - 1)
             .filter(|&n| n <= isize::MAX as usize)
@@ -466,7 +479,7 @@ impl Decoder {
             let mut decoder = pk_image_decode_create_wmp_owned();
             let initialize = decoder.Initialize.ok_or(WmpError::AbstractMethod)?;
             initialize(&mut decoder, &mut stream)?;
-            decoder.pStreamMemory = Some(stream);
+            decoder.retain_stream(stream);
             Ok(Self { decoder })
         }
     }
@@ -592,6 +605,11 @@ impl Encoder {
                     AlphaMode::None as u8
                 },
                 cfColorFormat: match self.options.color_format {
+                    EncoderColorFormat::Yuv444
+                        if pixel_format.color_format() == ColorFormat::Cmyk =>
+                    {
+                        JxrColorFormat::Cmyk
+                    }
                     EncoderColorFormat::Yuv444 => JxrColorFormat::Yuv444,
                 },
                 ..tagCWMIStrCodecParam::default()
@@ -699,6 +717,11 @@ fn transcode_decoder(
             std::mem::size_of::<tagCWMIStrCodecParam>(),
         )?;
 
+        let set_description = encoder
+            .SetDescriptiveMetadata
+            .ok_or(WmpError::AbstractMethod)?;
+        set_description(&mut encoder, Some(&decoder.decoder.WMP.sDescMetadata))?;
+
         // Preserve the display transform on the container. The full-frame
         // transcode works in stored coordinates and needs no coefficient rotation.
         encoder.WMP.oOrientation = decoder.decoder.WMP.wmiI.oOrientation;
@@ -724,11 +747,15 @@ fn create_decoder_from_path(path: &Path) -> Result<Box<tagPKImageDecode>> {
 }
 
 fn checked_stride(width: u32, pixel_format: PixelFormat) -> Result<usize> {
-    let stride = (width as usize)
-        .checked_mul(pixel_format.bits_per_pixel())
-        .and_then(|bits| bits.checked_add(7))
-        .map(|bits| bits / 8)
-        .ok_or(Error::SizeOverflow)?;
+    let width = width as usize;
+    let stride = match pixel_format.color_format {
+        ColorFormat::Yuv420 => width.div_ceil(2).checked_mul(6),
+        ColorFormat::Yuv422 => width.div_ceil(2).checked_mul(4),
+        _ => width
+            .checked_mul(pixel_format.bits_per_pixel())
+            .map(|bits| bits.div_ceil(8)),
+    }
+    .ok_or(Error::SizeOverflow)?;
     if stride > u32::MAX as usize {
         return Err(Error::InvalidStride);
     }
@@ -756,7 +783,7 @@ fn validate_pixel_buffer(
     if stride < min_stride || stride > u32::MAX as usize {
         return Err(Error::InvalidStride);
     }
-    let min_len = checked_len(stride, height)?;
+    let min_len = checked_len(stride, pixel_format.packed_rows(height))?;
     if buffer_len < min_len {
         return Err(Error::BufferTooSmall);
     }
@@ -802,18 +829,225 @@ mod tests {
     }
 
     #[test]
+    fn cmyk_roundtrips_all_four_channels() {
+        use crate::jxrgluelib::jxrglue::{
+            GUID_PKPixelFormat32bppCMYK, GUID_PKPixelFormat40bppCMYKAlpha,
+            GUID_PKPixelFormat64bppCMYK, GUID_PKPixelFormat80bppCMYKAlpha,
+        };
+        for guid in [
+            GUID_PKPixelFormat32bppCMYK,
+            GUID_PKPixelFormat40bppCMYKAlpha,
+            GUID_PKPixelFormat64bppCMYK,
+            GUID_PKPixelFormat80bppCMYKAlpha,
+        ] {
+            let format = PixelFormat::from_guid(guid).unwrap();
+            let stride = format.minimum_stride(16).unwrap();
+            let pixels: Vec<u8> = (0..stride * 16).map(|i| (i * 73 + i / 5) as u8).collect();
+            let mut input = Vec::new();
+            Encoder::new()
+                .encode_pixels_to_writer(16, 16, format, &pixels, stride, &mut input)
+                .unwrap();
+            let decoded = decode_bytes(&input).unwrap();
+            assert_eq!(&decoded.pixels()[..stride], &pixels[..stride]);
+            assert_eq!(decoded.pixels(), pixels);
+            let output = transcode_bytes_to_vec(&input).unwrap();
+            assert_eq!(decode_bytes(&output).unwrap().pixels(), pixels);
+            if !format.has_alpha() {
+                // Miri cannot invoke the upstream C decoder.
+                #[cfg(not(miri))]
+                {
+                    let mut file = tempfile::tempfile().unwrap();
+                    file.write_all(&input).unwrap();
+                    file.rewind().unwrap();
+                    let mut oracle = original_jpegxr::ImageDecode::with_reader(file).unwrap();
+                    let mut reference = vec![0; pixels.len()];
+                    oracle.copy_all(&mut reference, stride).unwrap();
+                    assert_eq!(reference, pixels);
+                }
+
+                let mut blank = Vec::new();
+                Encoder::new()
+                    .encode_pixels_to_writer(
+                        16,
+                        16,
+                        format,
+                        &vec![0; pixels.len()],
+                        stride,
+                        &mut blank,
+                    )
+                    .unwrap();
+                let mut thumbnail = Decoder::from_slice(&blank).unwrap();
+                thumbnail.decoder.WMP.wmiI.cThumbnailWidth = 8;
+                thumbnail.decoder.WMP.wmiI.cThumbnailHeight = 8;
+                let image = thumbnail.decode().unwrap();
+                // Thumbnail filtering is approximate. An uninked patch should
+                // stay within one percent of zero in all four channels.
+                for row in image.pixels().chunks_exact(image.stride()).take(8) {
+                    let samples = &row[..8 * format.bytes_per_pixel()];
+                    if format.bit_depth() == BitDepth::Eight {
+                        assert!(samples.iter().all(|&v| v <= 2));
+                    } else {
+                        assert!(samples
+                            .chunks_exact(2)
+                            .all(|v| u16::from_ne_bytes([v[0], v[1]]) <= 655));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn transcode_preserves_subsampled_chroma_centering() {
+        use crate::jxrgluelib::jxrglue::GUID_PKPixelFormat24bppRGB;
+        for (format, centering) in [
+            (JxrColorFormat::Yuv420, 0x24),
+            (JxrColorFormat::Yuv422, 0x70),
+        ] {
+            let mut input = Vec::new();
+            write_via_tempfile(&mut input, |stream| unsafe {
+                let mut encoder = pk_image_encode_create_wmp_owned();
+                let params = tagCWMIStrCodecParam {
+                    cfColorFormat: format,
+                    ..Default::default()
+                };
+                encoder.Initialize.unwrap()(
+                    &mut encoder,
+                    stream,
+                    Some(&params),
+                    std::mem::size_of_val(&params),
+                )?;
+                encoder.SetPixelFormat.unwrap()(&mut encoder, GUID_PKPixelFormat24bppRGB)?;
+                encoder.SetSize.unwrap()(&mut encoder, 16, 16)?;
+                encoder.WritePixels.unwrap()(&mut encoder, 16, &[128; 16 * 48], 48)?;
+                Ok(())
+            })
+            .unwrap();
+            let plane = |data: &[u8]| data.windows(8).position(|w| w == b"WMPHOTO\0").unwrap() + 16;
+            let offset = plane(&input);
+            assert_eq!(input[offset] >> 5, format as u8);
+            input[offset + 1] = centering;
+            let output = transcode_bytes_to_vec(&input).unwrap();
+            assert_eq!(output[plane(&output) + 1], centering);
+        }
+    }
+
+    #[test]
     fn reports_stream_errors() {
         let dir = tempfile::tempdir().unwrap();
         assert!(matches!(
             Decoder::open(dir.path().join("missing.jxr")),
             Err(Error::Codec(WmpError::FileIO))
         ));
-        let input = File::open("fixtures/data/red.jxr").unwrap();
+        let input = std::fs::read("fixtures/data/red.jxr").unwrap();
         let mut short_output = [0; 1];
         assert!(matches!(
-            transcode_reader_to_writer(input, &mut short_output[..]),
+            transcode_reader_to_writer(input.as_slice(), &mut short_output[..]),
             Err(Error::Io(_))
         ));
+    }
+
+    #[test]
+    fn transcode_preserves_interleaved_alpha_scale() {
+        use crate::jxrgluelib::jxrglue::{
+            GUID_PKPixelFormat128bppRGBAFixedPoint, GUID_PKPixelFormat64bppRGBA,
+        };
+        for (guid, shift, sample, alpha_shift, expected_alpha) in [
+            (
+                GUID_PKPixelFormat128bppRGBAFixedPoint,
+                10,
+                1024i32.to_ne_bytes().to_vec(),
+                0,
+                1i32.to_ne_bytes().to_vec(),
+            ),
+            (
+                GUID_PKPixelFormat64bppRGBA,
+                2,
+                32772u16.to_ne_bytes().to_vec(),
+                2,
+                32772u16.to_ne_bytes().to_vec(),
+            ),
+        ] {
+            let mut input = Vec::new();
+            write_via_tempfile(&mut input, |stream| unsafe {
+                let mut encoder = pk_image_encode_create_wmp_owned();
+                let params = tagCWMIStrCodecParam {
+                    uAlphaMode: AlphaMode::Only as u8,
+                    cfColorFormat: JxrColorFormat::Yuv444,
+                    nLenMantissaOrShift: shift,
+                    ..Default::default()
+                };
+                encoder.Initialize.unwrap()(
+                    &mut encoder,
+                    stream,
+                    Some(&params),
+                    std::mem::size_of_val(&params),
+                )?;
+                encoder.SetPixelFormat.unwrap()(&mut encoder, guid)?;
+                encoder.SetSize.unwrap()(&mut encoder, 16, 16)?;
+                encoder.WritePixels.unwrap()(
+                    &mut encoder,
+                    16,
+                    &sample.repeat(16 * 16 * 4),
+                    (sample.len() * 64) as u32,
+                )?;
+                Ok(())
+            })
+            .unwrap();
+            let start = input.windows(8).position(|w| w == b"WMPHOTO\0").unwrap();
+            // The alpha plane header can specify its own sample shift.
+            assert_eq!(input[start + 31], shift);
+            input[start + 31] = alpha_shift;
+            let decoded = decode_bytes(&input).unwrap();
+            let alpha_range = 3 * sample.len()..4 * sample.len();
+            assert_eq!(&decoded.pixels()[..sample.len()], sample);
+            assert_eq!(&decoded.pixels()[alpha_range.clone()], expected_alpha);
+            if guid == GUID_PKPixelFormat64bppRGBA {
+                let mut thumbnail = Decoder::from_slice(&input).unwrap();
+                thumbnail.decoder.WMP.wmiI.cThumbnailWidth = 8;
+                thumbnail.decoder.WMP.wmiI.cThumbnailHeight = 8;
+                let image = thumbnail.decode().unwrap();
+                // This uniform input has identical color and alpha samples.
+                assert_eq!(&image.pixels()[alpha_range.clone()], &image.pixels()[..2]);
+            }
+            let output = transcode_bytes_to_vec(&input).unwrap();
+            let actual = decode_bytes(&output).unwrap();
+            assert_eq!(&actual.pixels()[alpha_range], expected_alpha);
+            assert_eq!(actual.pixels(), decoded.pixels());
+        }
+    }
+
+    #[test]
+    fn transcode_preserves_zero_shift_and_mantissa_length() {
+        use crate::jxrgluelib::jxrglue::{
+            GUID_PKPixelFormat32bppGrayFixedPoint, GUID_PKPixelFormat32bppGrayFloat,
+        };
+        for (guid, default, sample) in [
+            (
+                GUID_PKPixelFormat32bppGrayFixedPoint,
+                10,
+                1024i32.to_ne_bytes(),
+            ),
+            (
+                GUID_PKPixelFormat32bppGrayFloat,
+                13,
+                (1.0f32 / 65536.0).to_ne_bytes(),
+            ),
+        ] {
+            let format = PixelFormat::from_guid(guid).unwrap();
+            let mut input = Vec::new();
+            Encoder::new()
+                .encode_pixels_to_writer(16, 16, format, &sample.repeat(256), 64, &mut input)
+                .unwrap();
+            // The one-byte Y-only plane header follows the short image header.
+            let start = input.windows(8).position(|w| w == b"WMPHOTO\0").unwrap();
+            assert_eq!(input[start + 17], default);
+            input[start + 17] = 0;
+            let expected = decode_bytes(&input).unwrap();
+            let transcoded = transcode_bytes_to_vec(&input).unwrap();
+            let decoded = decode_bytes(&transcoded).unwrap();
+            assert_eq!(&decoded.pixels()[..4], &expected.pixels()[..4]);
+            assert_eq!(decoded.pixels(), expected.pixels());
+        }
     }
 
     #[test]
@@ -858,6 +1092,87 @@ mod tests {
     }
 
     #[test]
+    fn packed_yuv_uses_complete_groups_at_odd_edges() {
+        use crate::jxrgluelib::jxrglue::{
+            GUID_PKPixelFormat12bppYUV420, GUID_PKPixelFormat16bppYUV422,
+        };
+        for (guid, bpp, stride, rows) in [
+            (GUID_PKPixelFormat12bppYUV420, 12, 18, 2),
+            (GUID_PKPixelFormat16bppYUV422, 16, 12, 3),
+        ] {
+            let format = PixelFormat::from_guid(guid).unwrap();
+            assert_eq!(format.bits_per_pixel(), bpp);
+            assert_eq!(format.minimum_stride(5).unwrap(), stride);
+            let mut input = Vec::new();
+            for y in 0..rows {
+                for x in 0..3 {
+                    let a = 10 * y + x * 2;
+                    let b = if x == 2 { a } else { a + 1 };
+                    if bpp == 12 {
+                        let dy = if y == 0 { 5 } else { 0 };
+                        input.extend([a, b, a + dy, b + dy, 100 + x, 150 + y]);
+                    } else {
+                        input.extend([100 + x, a, 150 + y, b]);
+                    }
+                }
+            }
+            let mut encoded = Vec::new();
+            Encoder::new()
+                .encode_pixels_to_writer(5, 3, format, &input, stride, &mut encoded)
+                .unwrap();
+            let mut decoder = Decoder::from_slice(&encoded).unwrap();
+            let image = decoder.decode().unwrap();
+            assert_eq!(image.stride(), stride);
+            assert_eq!(image.pixels(), input);
+            let mut padded = vec![0xa5; (stride + 1) * usize::from(rows)];
+            decoder.decode_into(&mut padded, stride + 1).unwrap();
+            for (row, expected) in padded
+                .chunks_exact(stride + 1)
+                .zip(input.chunks_exact(stride))
+            {
+                assert_eq!(&row[..stride], expected);
+                assert_eq!(row[stride], 0xa5);
+            }
+            decoder.decoder.WMP.wmiI.oOrientation = Orientation::RotateCw;
+            let rotated = decoder.decode().unwrap();
+            assert_eq!(rotated.dimensions(), (3, 5));
+            if bpp == 16 {
+                assert_eq!(rotated.stride(), 8);
+                for (y, row) in rotated.pixels().chunks_exact(8).enumerate() {
+                    let y = y as u8;
+                    assert_eq!(
+                        row,
+                        [100 + y / 2, 20 + y, 152, 10 + y, 100 + y / 2, y, 150, y]
+                    );
+                }
+            } else {
+                assert_eq!(rotated.stride(), 12);
+                for (i, row) in rotated.pixels().chunks_exact(12).enumerate() {
+                    let x = 2 * i as u8;
+                    let next = (x + 1).min(4);
+                    assert_eq!(
+                        row,
+                        [
+                            10 + x,
+                            5 + x,
+                            10 + next,
+                            5 + next,
+                            100 + x / 2,
+                            151,
+                            x,
+                            x,
+                            next,
+                            next,
+                            100 + x / 2,
+                            150
+                        ]
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn packed_black_white_roundtrip() {
         use crate::jxrgluelib::jxrglue::GUID_PKPixelFormatBlackWhite;
         let format = PixelFormat::from_guid(GUID_PKPixelFormatBlackWhite).unwrap();
@@ -890,5 +1205,55 @@ mod tests {
         bytes[header + 11] |= 15;
         let inverted = decode_bytes(&bytes).unwrap();
         assert_eq!(inverted.pixels(), [0x55, 0x50, 0xaa, 0xa8]);
+    }
+
+    #[test]
+    fn packed_rgb_transcode_preserves_red_blue_flag() {
+        use crate::jxrgluelib::jxrglue::{
+            GUID_PKPixelFormat16bppRGB555, GUID_PKPixelFormat16bppRGB565,
+            GUID_PKPixelFormat32bppRGB101010,
+        };
+
+        for (guid, shift, mask) in [
+            (GUID_PKPixelFormat16bppRGB555, 10, 31u32),
+            (GUID_PKPixelFormat16bppRGB565, 11, 31),
+            (GUID_PKPixelFormat32bppRGB101010, 20, 1023),
+        ] {
+            let format = PixelFormat::from_guid(guid).unwrap();
+            let size = format.bytes_per_pixel();
+            let low = mask.to_le_bytes()[..size].repeat(16 * 16);
+            let high = (mask << shift).to_le_bytes()[..size].repeat(16 * 16);
+            let mut encoded = Vec::new();
+            Encoder::new()
+                .encode_pixels_to_writer(16, 16, format, &low, 16 * size, &mut encoded)
+                .unwrap();
+            let header = encoded.windows(8).position(|w| w == b"WMPHOTO\0").unwrap();
+            for (flag, expected) in [(0, low), (4, high)] {
+                encoded[header + 10] = (encoded[header + 10] & !4) | flag;
+                assert_eq!(decode_bytes(&encoded).unwrap().pixels(), expected);
+                let transcoded = transcode_bytes_to_vec(&encoded).unwrap();
+                assert_eq!(decode_bytes(&transcoded).unwrap().pixels(), expected);
+
+                let mut thumbnail = Decoder::from_slice(&encoded).unwrap();
+                thumbnail.decoder.WMP.wmiI.cThumbnailWidth = 8;
+                thumbnail.decoder.WMP.wmiI.cThumbnailHeight = 8;
+                let image = thumbnail.decode().unwrap();
+                // Downsampling can change the intensity by a rounding step.
+                for row in image.pixels().chunks_exact(image.stride()).take(8) {
+                    for pixel in row.chunks_exact(size).take(8) {
+                        let mut bytes = [0; 4];
+                        bytes[..size].copy_from_slice(pixel);
+                        let word = u32::from_le_bytes(bytes);
+                        let low = word & mask;
+                        let high = (word >> shift) & mask;
+                        if flag == 0 {
+                            assert!(low > high);
+                        } else {
+                            assert!(high > low);
+                        }
+                    }
+                }
+            }
+        }
     }
 }

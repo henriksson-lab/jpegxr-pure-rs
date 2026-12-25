@@ -908,7 +908,10 @@ pub unsafe fn wm_photo_transcode(
     p_stream_out: *mut WMPStream,
     p_param: *mut tagCWMTranscodingParam,
 ) -> Result<(), WmpError> {
-    let mut mb_buf_alpha = [0 as i32; 256];
+    let mut mb_buf_alpha = [0_i32; 256];
+    // Both codecs retain this pointer. Derive every temporary view from
+    // the same base so transforming a block preserves the encoder's alias.
+    let p_mb_buf_alpha = mb_buf_alpha.as_mut_ptr();
     let mut mb_buf = Vec::<i32>::new();
     let mut frame_buf = Vec::<i32>::new();
     let mut frame_buf_alpha = Vec::<i32>::new();
@@ -1059,7 +1062,7 @@ pub unsafe fn wm_photo_transcode(
         (*p_sc_dec_next).pResVMemory = None;
         (*p_sc_dec_next).pPostProcInfo = [[None; 2]; MAX_CHANNELS];
         (*p_sc_dec_next).pPostProcInfoMemory = Default::default();
-        (*p_sc_dec_next).p1MBbuffer[0] = NonNull::new(mb_buf_alpha.as_mut_ptr());
+        (*p_sc_dec_next).p1MBbuffer[0] = NonNull::new(p_mb_buf_alpha);
         (*p_sc_dec_next).WMISCP.cfColorFormat = ColorFormat::YOnly;
         (*p_sc_dec_next).WMII.cfColorFormat = ColorFormat::YOnly;
         (*p_sc_dec_next).m_param.cfColorFormat = ColorFormat::YOnly;
@@ -1108,9 +1111,9 @@ pub unsafe fn wm_photo_transcode(
     }
     io_header_dec.resize(io_header_words, 0);
     let p_io_header_dec = io_header_dec.as_mut_ptr().cast::<u8>();
-    let p_io_header_dec = (((p_io_header_dec as usize + PACKETLENGTH * 4 - 1)
-        & !(PACKETLENGTH * 4 - 1))
-        + PACKETLENGTH * 2) as *mut tagBitIOInfo;
+    let p_io_header_dec = p_io_header_dec
+        .add(p_io_header_dec.align_offset(PACKETLENGTH * 4) + PACKETLENGTH * 2)
+        .cast::<tagBitIOInfo>();
     let Some(p_io_header_dec) = NonNull::new(p_io_header_dec) else {
         return Err(WmpError::Fail);
     };
@@ -1159,9 +1162,9 @@ pub unsafe fn wm_photo_transcode(
     }
     io_header_enc.resize(io_header_words, 0);
     let p_io_header_enc = io_header_enc.as_mut_ptr().cast::<u8>();
-    let p_io_header_enc = (((p_io_header_enc as usize + PACKETLENGTH * 4 - 1)
-        & !(PACKETLENGTH * 4 - 1))
-        + PACKETLENGTH * 2) as *mut tagBitIOInfo;
+    let p_io_header_enc = p_io_header_enc
+        .add(p_io_header_enc.align_offset(PACKETLENGTH * 4) + PACKETLENGTH * 2)
+        .cast::<tagBitIOInfo>();
     let Some(p_io_header_enc) = NonNull::new(p_io_header_enc) else {
         return Err(WmpError::Fail);
     };
@@ -1242,7 +1245,10 @@ pub unsafe fn wm_photo_transcode(
     }
 
     if o_o != Orientation::None {
-        let frame_count = (*p_sc_enc).cmbWidth * (*p_sc_enc).cmbHeight;
+        let frame_count = (*p_sc_enc)
+            .cmbWidth
+            .checked_mul((*p_sc_enc).cmbHeight)
+            .ok_or(WmpError::BufferOverflow)?;
         let Some(frame_sample_count) = frame_count.checked_mul(c_unit) else {
             return Err(WmpError::Fail);
         };
@@ -1414,6 +1420,8 @@ pub unsafe fn wm_photo_transcode(
         (*p_sc_enc_next).pPostProcInfoMemory = Default::default();
         (*p_sc_enc_next).pPlane[0] = (*p_sc_dec_next).p1MBbuffer[0];
         (*p_sc_enc_next).WMISCP.cfColorFormat = ColorFormat::YOnly;
+        (*p_sc_enc_next).WMISCP.nLenMantissaOrShift = (*p_sc_dec_next).WMISCP.nLenMantissaOrShift;
+        (*p_sc_enc_next).WMISCP.nExpBias = (*p_sc_dec_next).WMISCP.nExpBias;
         (*p_sc_enc_next).WMII.cfColorFormat = ColorFormat::YOnly;
         (*p_sc_enc_next).m_param.cfColorFormat = ColorFormat::YOnly;
         (*p_sc_enc_next).WMISCP.cChannel = 1;
@@ -1820,7 +1828,7 @@ pub unsafe fn wm_photo_transcode(
                     if has_alpha_mode {
                         mb_info_alpha[c_off] = (*p_sc_dec_next).MBInfo.clone();
                         std::ptr::copy_nonoverlapping(
-                            mb_buf_alpha.as_ptr(),
+                            p_mb_buf_alpha,
                             frame_buf_alpha.as_mut_ptr().add(c_off * 256),
                             256,
                         );
@@ -1931,7 +1939,7 @@ pub unsafe fn wm_photo_transcode(
                             frame_buf_alpha.as_mut_ptr().add(c_off * 256),
                             256,
                         ),
-                        &mut mb_buf_alpha,
+                        std::slice::from_raw_parts_mut(p_mb_buf_alpha, 256),
                         o_o,
                     );
                     (*p_sc_enc_next).MBInfo.iQIndexLP = mb_info_alpha[c_off].iQIndexLP;
@@ -1975,6 +1983,71 @@ pub unsafe fn wm_photo_transcode(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn horizontal_flip_preserves_interleaved_alpha_blocks() {
+        use crate::image::sys::strcodec::create_ws_memory_owned;
+        use crate::jxrgluelib::jxrglue::GUID_PKPixelFormat32bppBGRA;
+        use crate::jxrgluelib::jxrglue_jxr::{
+            pk_image_decode_create_wmp_owned, pk_image_encode_create_wmp_owned,
+        };
+
+        let mut input = vec![0_u8; 8192];
+        let mut output = vec![0_u8; 8192];
+        let mut pixels = [0; 32 * 16 * 4];
+        for (i, pixel) in pixels.chunks_exact_mut(4).enumerate() {
+            pixel.copy_from_slice(if i % 32 < 16 {
+                &[5, 65, 42, 13]
+            } else {
+                &[72, 81, 93, 220]
+            });
+        }
+        let params = tagCWMIStrCodecParam {
+            cfColorFormat: ColorFormat::Yuv444,
+            uAlphaMode: AlphaMode::Only as u8,
+            ..Default::default()
+        };
+        unsafe {
+            let mut source = create_ws_memory_owned(Some(&mut input));
+            let mut encoder = pk_image_encode_create_wmp_owned();
+            encoder.Initialize.unwrap()(
+                &mut encoder,
+                &mut source,
+                Some(&params),
+                std::mem::size_of_val(&params),
+            )
+            .unwrap();
+            encoder.SetPixelFormat.unwrap()(&mut encoder, GUID_PKPixelFormat32bppBGRA).unwrap();
+            encoder.SetSize.unwrap()(&mut encoder, 32, 16).unwrap();
+            encoder.WritePixels.unwrap()(&mut encoder, 16, &pixels, 128).unwrap();
+            source.SetPos.unwrap()(&mut source, 0).unwrap();
+            let mut decoder = pk_image_decode_create_wmp_owned();
+            decoder.Initialize.unwrap()(&mut decoder, &mut source).unwrap();
+            let mut destination = create_ws_memory_owned(Some(&mut output));
+            let mut transformed = pk_image_encode_create_wmp_owned();
+            transformed.Initialize.unwrap()(
+                &mut transformed,
+                &mut destination,
+                Some(&params),
+                std::mem::size_of_val(&params),
+            )
+            .unwrap();
+            let mut transcode = tagCWMTranscodingParam {
+                cWidth: 32,
+                cHeight: 16,
+                oOrientation: Orientation::FlipH,
+                uAlphaMode: AlphaMode::Only as u8,
+                ..Default::default()
+            };
+            transformed.Transcode.unwrap()(&mut transformed, &mut *decoder, &mut transcode)
+                .unwrap();
+        }
+        let image = crate::decode_bytes(&output).unwrap();
+        for row in pixels.chunks_exact_mut(128) {
+            row.rotate_left(64);
+        }
+        assert_eq!(image.pixels(), pixels);
+    }
 
     #[test]
     fn get_roi_accounts_for_padding_before_aligning_origin() {

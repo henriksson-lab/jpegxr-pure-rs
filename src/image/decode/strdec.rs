@@ -561,12 +561,16 @@ pub unsafe fn process_macroblock_dec(pSC: &mut CWMImageStrCodec) -> Result<(), W
         if !bottom_or_right {
             get_tile_pos(&mut *pSC, (*pSC).cColumn, (*pSC).cRow);
 
-            if jend != 0 {
+            if j < jend {
                 let Some(next_sc) = (*pSC).m_pNextSC else {
                     return Err(WmpError::Fail);
                 };
                 (*next_sc.as_ptr()).cTileColumn = (*pSC).cTileColumn;
                 (*next_sc.as_ptr()).cTileRow = (*pSC).cTileRow;
+            }
+
+            if read_packets(&mut *pSC).is_err() {
+                return Err(WmpError::Fail);
             }
 
             let Some(contexts) = (*pSC).pCodingContextMemory.as_deref_mut() else {
@@ -576,10 +580,6 @@ pub unsafe fn process_macroblock_dec(pSC: &mut CWMImageStrCodec) -> Result<(), W
                 return Err(WmpError::Fail);
             };
             let p_context = p_context as *mut CCodingContext;
-
-            if read_packets(&mut *pSC).is_err() {
-                return Err(WmpError::Fail);
-            }
 
             if (*dparam.as_ptr()).bDecodeFullFrame == 0
                 && (*pSC).cColumn == (*pSC).WMISCP.uiTileX[(*pSC).cTileColumn] as usize
@@ -725,7 +725,7 @@ pub unsafe fn process_macroblock_dec(pSC: &mut CWMImageStrCodec) -> Result<(), W
             transform(&mut *pSC)?;
         }
 
-        if jend != 0 {
+        if j < jend {
             let Some(next_sc) = (*pSC).m_pNextSC else {
                 return Err(WmpError::Fail);
             };
@@ -767,17 +767,12 @@ pub unsafe fn inverse_convert_rgbe(i_fr: i32, i_fg: i32, i_fb: i32, p_rgbe: &mut
 
     e[0] = std::cmp::max(std::cmp::max(p_r_e, p_g_e), p_b_e);
 
-    if e[0] > p_r_e {
-        let i_shift = e[0] - p_r_e;
-        rgb[0] = (((rgb[0] as i32) * 2 + 1) >> (i_shift + 1)) as u8;
-    }
-    if e[0] > p_g_e {
-        let i_shift = e[0] - p_g_e;
-        rgb[1] = (((rgb[1] as i32) * 2 + 1) >> (i_shift + 1)) as u8;
-    }
-    if e[0] > p_b_e {
-        let i_shift = e[0] - p_b_e;
-        rgb[2] = (((rgb[2] as i32) * 2 + 1) >> (i_shift + 1)) as u8;
+    // T.832 Table 193 aligns each mantissa to the largest exponent.
+    // A wide exponent gap shifts every significant bit out of the sample.
+    for (sample, exponent) in rgb.iter_mut().zip([p_r_e, p_g_e, p_b_e]) {
+        let shift = u32::from(e[0] - exponent) + 1;
+        let rounded = 2 * u32::from(*sample) + 1;
+        *sample = rounded.checked_shr(shift).unwrap_or(0) as u8;
     }
 }
 
@@ -812,10 +807,10 @@ pub unsafe fn pixel2float(h: i32, c: i8, lm: u8) -> f32 {
 }
 
 /// Original function: `backwardHalf` at `original/jxrlib/image/decode/strdec.c:504`.
-pub unsafe fn backward_half(mut h_half: i32) -> u16 {
-    let s = h_half >> 31;
-    h_half = ((h_half & 0x7fff) ^ s).wrapping_sub(s);
-    h_half as u16
+pub unsafe fn backward_half(h_half: i32) -> u16 {
+    // T.832 Table 192 clamps the magnitude before packing the sign bit.
+    let sign = if h_half < 0 { 0x8000 } else { 0 };
+    sign | h_half.unsigned_abs().min(0x7fff) as u16
 }
 
 /// Original function: `interpolateUV` at `original/jxrlib/image/decode/strdec.c:513`.
@@ -935,6 +930,17 @@ pub unsafe fn interpolate_uv(pSC: &mut CWMImageStrCodec) {
             }
         }
     }
+}
+
+// Original macro: _ICC_CMYK in image/decode/strdec.c.
+// Undo the lifting steps in reverse order, keeping the rounded halves signed.
+#[inline]
+fn inverse_cmyk(mut c: i32, mut m: i32, mut y: i32, mut k: i32) -> (i32, i32, i32, i32) {
+    k -= (m + 1) >> 1;
+    m -= (c >> 1) - k;
+    c -= ((y + 1) >> 1) - m;
+    y += c;
+    (c, m, y, k)
 }
 
 /// Original function: `outputNChannel` at `original/jxrlib/image/decode/strdec.c:608`.
@@ -1259,8 +1265,8 @@ pub unsafe fn output_mb_row_alpha(pSC: &mut CWMImageStrCodec) -> Result<(), WmpE
             return Err(WmpError::Fail);
         };
         let p_a = p_a.as_ptr();
-        let n_len = (*pSC).WMISCP.nLenMantissaOrShift;
-        let n_exp_bias = (*pSC).WMISCP.nExpBias;
+        let n_len = (*p_next_sc).WMISCP.nLenMantissaOrShift;
+        let n_exp_bias = (*p_next_sc).WMISCP.nExpBias;
         let p_offset_x = (*dparam.as_ptr()).offset_x.as_ptr();
         let p_offset_y = (*dparam.as_ptr())
             .offset_y
@@ -1303,7 +1309,8 @@ pub unsafe fn output_mb_row_alpha(pSC: &mut CWMImageStrCodec) -> Result<(), WmpE
                 i_row += 1;
             }
         } else if bd == BitDepth::Sixteen {
-            let i_bias = (1 << (i_shift + 15)) + if i_shift == 0 { 0 } else { 1 << (i_shift - 1) };
+            let i_bias = (((1 << 15) >> n_len) << i_shift)
+                + if i_shift == 0 { 0 } else { 1 << (i_shift - 1) };
             let mut i_row = i_first_row;
             while i_row < c_height {
                 let i_y = *p_offset_y.add(i_row);
@@ -1477,6 +1484,24 @@ pub unsafe fn output_mb_row(pSC: &mut CWMImageStrCodec) -> Result<(), WmpError> 
         // C assigns a0MBbuffer[2] directly (strdec.c:883); NULL for single-channel images.
         (*pSC).a0MBbuffer[2].map_or(std::ptr::null_mut(), NonNull::as_ptr)
     };
+    // The lookup table reverses groups. Reverse the luma samples inside
+    // UYVY pairs as well, keeping the final padding sample outside the image.
+    let reverse_x = matches!(
+        (*pSC).WMII.oOrientation,
+        Orientation::FlipH
+            | Orientation::FlipVH
+            | Orientation::RotateCwFlipV
+            | Orientation::RotateCwFlipVH
+    );
+    let luma_pair = |x: usize| {
+        if reverse_x && (c_width - i_first_column) % 2 != 0 {
+            (x, x.saturating_sub(1).max(i_first_column))
+        } else if reverse_x {
+            (x + 1, x)
+        } else {
+            (x, (x + 1).min(c_width - 1))
+        }
+    };
     let i_b = if (*pSC).WMII.bRGB != 0 { 2 } else { 0 };
     let i_r = 2 - i_b;
     let n_len = (*pSC).WMISCP.nLenMantissaOrShift;
@@ -1499,7 +1524,14 @@ pub unsafe fn output_mb_row(pSC: &mut CWMImageStrCodec) -> Result<(), WmpError> 
     } else {
         (info.cROIWidth, info.cROIHeight)
     };
-    check_image_buffer(pSC, width, height)?;
+    if cf_ext == ColorFormat::Yuv422 && info.oOrientation >= Orientation::RotateCw {
+        // The intermediate buffer contains one vertical UYVY pair per
+        // displayed column. The shared checker counts horizontal pairs.
+        let pair_width = width.checked_mul(2).ok_or(WmpError::BufferOverflow)?;
+        check_image_buffer(pSC, pair_width, height.div_ceil(2))?;
+    } else {
+        check_image_buffer(pSC, width, height)?;
+    }
 
     if (*pSC).m_bUVResolutionChange != 0 {
         interpolate_uv(&mut *pSC);
@@ -1603,6 +1635,74 @@ pub unsafe fn output_mb_row(pSC: &mut CWMImageStrCodec) -> Result<(), WmpError> 
             }
             _ => return Err(WmpError::Fail),
         }
+    } else if cf_ext == ColorFormat::Yuv420 && matches!(bd, BitDepth::Eight | BitDepth::Sixteen) {
+        // Rotate luma in visible pixel coordinates and chroma in 2x2 groups.
+        // Rotating the padded groups as units would put the padding at the
+        // start of an odd-sized reversed axis, shifting the visible image.
+        let reverse_y = matches!(
+            info.oOrientation,
+            Orientation::FlipV
+                | Orientation::FlipVH
+                | Orientation::RotateCw
+                | Orientation::RotateCwFlipV
+        );
+        let rotated = info.oOrientation >= Orientation::RotateCw;
+        let stride = (*pSC).WMIBI.cbStride / if bd == BitDepth::Eight { 1 } else { 2 };
+        let bias = if bd == BitDepth::Eight {
+            (128 << i_shift)
+                + if i_shift == 0 {
+                    0
+                } else {
+                    (1 << (i_shift - 1)) - 1
+                }
+        } else {
+            ((32768 >> n_len) << i_shift) + if i_shift == 0 { 0 } else { 1 << (i_shift - 1) }
+        };
+        let store = |index: usize, value: i32| {
+            let sample = (value + bias) >> i_shift;
+            if bd == BitDepth::Eight {
+                *base.as_ptr().add(index) = sample.clamp(0, 255) as u8;
+            } else {
+                *base.as_ptr().cast::<u16>().add(index) = (sample << n_len).clamp(0, 65535) as u16;
+            }
+        };
+        for row in i_first_row..c_height {
+            let y = ((*pSC).cRow - 1) * 16 + row - (*dparam.as_ptr()).cROITopY;
+            let out_y = if reverse_y {
+                info.cROIHeight - 1 - y
+            } else {
+                y
+            };
+            for col in i_first_column..c_width {
+                let x = col - i_first_column;
+                let out_x = if reverse_x { info.cROIWidth - 1 - x } else { x };
+                let (dx, dy) = if rotated {
+                    (out_y, out_x)
+                } else {
+                    (out_x, out_y)
+                };
+                let block = (dy / 2) * stride + (dx / 2) * 6 + info.cLeadingPadding;
+                let offset = block + (dy % 2) * 2 + dx % 2;
+                let luma = *p_y.add((col >> 4) * 256 + idx_cc[row][col & 15] as usize);
+                store(offset, luma);
+                let pad_x = dx + 1 == width && width % 2 == 1;
+                let pad_y = dy + 1 == height && height % 2 == 1;
+                if pad_x {
+                    store(offset + 1, luma);
+                }
+                if pad_y {
+                    store(offset + 2, luma);
+                }
+                if pad_x && pad_y {
+                    store(offset + 3, luma);
+                }
+                if x % 2 == 0 && y % 2 == 0 {
+                    let chroma = (col >> 4) * 64 + idx_cc_420[row / 2][(col / 2) & 7] as usize;
+                    store(block + 4, *p_u.add(chroma));
+                    store(block + 5, *p_v.add(chroma));
+                }
+            }
+        }
     } else if bd == BitDepth::Eight {
         let i_bias1 = 128 << i_shift;
         let i_bias2 = if (*pSC).m_param.bScaledArith != 0 {
@@ -1698,14 +1798,12 @@ pub unsafe fn output_mb_row(pSC: &mut CWMImageStrCodec) -> Result<(), WmpError> 
                             ((i_column >> 4) << 7) + idx_cc[i_row][(i_column >> 1) & 7] as usize;
                         let u = (*p_u.add(i_idx) + i_bias) >> i_shift;
                         let v = (*p_v.add(i_idx) + i_bias) >> i_shift;
-                        let y0 = (*p_y
-                            .add(((i_column >> 4) << 8) + idx_cc[i_row][i_column & 15] as usize)
+                        let (x0, x1) = luma_pair(i_column);
+                        let y0 = (*p_y.add(((x0 >> 4) << 8) + idx_cc[i_row][x0 & 15] as usize)
                             + i_bias)
                             >> i_shift;
-                        let y1 = (*p_y.add(
-                            (((i_column + 1) >> 4) << 8)
-                                + idx_cc[i_row][(i_column + 1) & 15] as usize,
-                        ) + i_bias)
+                        let y1 = (*p_y.add(((x1 >> 4) << 8) + idx_cc[i_row][x1 & 15] as usize)
+                            + i_bias)
                             >> i_shift;
                         let p_dst = base
                             .as_ptr()
@@ -1744,100 +1842,6 @@ pub unsafe fn output_mb_row(pSC: &mut CWMImageStrCodec) -> Result<(), WmpError> 
                     i_row += 1;
                 }
             }
-            ColorFormat::Yuv420 => {
-                const IS4: [[usize; 4]; 8] = [
-                    [0, 1, 2, 3],
-                    [2, 3, 0, 1],
-                    [1, 0, 3, 2],
-                    [3, 2, 1, 0],
-                    [1, 3, 0, 2],
-                    [3, 1, 2, 0],
-                    [0, 2, 1, 3],
-                    [2, 0, 3, 1],
-                ];
-                let o_o = (*pSC).WMII.oOrientation as usize;
-                let i0 = IS4[o_o][0];
-                let i1 = IS4[o_o][1];
-                let i2 = IS4[o_o][2];
-                let i3 = IS4[o_o][3];
-                let mut i_row = i_first_row;
-                while i_row < c_height {
-                    let i_y = *p_offset_y.add(i_row >> 1);
-                    let mut i_column = i_first_column;
-                    while i_column < c_width {
-                        let i_idx = ((i_column >> 4) << 6)
-                            + idx_cc_420[i_row >> 1][(i_column >> 1) & 7] as usize;
-                        let u = (*p_u.add(i_idx) + i_bias) >> i_shift;
-                        let v = (*p_v.add(i_idx) + i_bias) >> i_shift;
-                        let y0 = (*p_y
-                            .add(((i_column >> 4) << 8) + idx_cc[i_row][i_column & 15] as usize)
-                            + i_bias)
-                            >> i_shift;
-                        let y1 = (*p_y.add(
-                            (((i_column + 1) >> 4) << 8)
-                                + idx_cc[i_row][(i_column + 1) & 15] as usize,
-                        ) + i_bias)
-                            >> i_shift;
-                        let y2 = (*p_y.add(
-                            ((i_column >> 4) << 8) + idx_cc[i_row + 1][i_column & 15] as usize,
-                        ) + i_bias)
-                            >> i_shift;
-                        let y3 = (*p_y.add(
-                            (((i_column + 1) >> 4) << 8)
-                                + idx_cc[i_row + 1][(i_column + 1) & 15] as usize,
-                        ) + i_bias)
-                            >> i_shift;
-                        let p_dst = base
-                            .as_ptr()
-                            .cast::<u8>()
-                            .add(*p_offset_x.add(i_column >> 1) + i_y);
-                        *p_dst.add(i0) = if y0 < 0 {
-                            0
-                        } else if y0 > 255 {
-                            255
-                        } else {
-                            y0 as u8
-                        };
-                        *p_dst.add(i1) = if y1 < 0 {
-                            0
-                        } else if y1 > 255 {
-                            255
-                        } else {
-                            y1 as u8
-                        };
-                        *p_dst.add(i2) = if y2 < 0 {
-                            0
-                        } else if y2 > 255 {
-                            255
-                        } else {
-                            y2 as u8
-                        };
-                        *p_dst.add(i3) = if y3 < 0 {
-                            0
-                        } else if y3 > 255 {
-                            255
-                        } else {
-                            y3 as u8
-                        };
-                        *p_dst.add(4) = if u < 0 {
-                            0
-                        } else if u > 255 {
-                            255
-                        } else {
-                            u as u8
-                        };
-                        *p_dst.add(5) = if v < 0 {
-                            0
-                        } else if v > 255 {
-                            255
-                        } else {
-                            v as u8
-                        };
-                        i_column += 2;
-                    }
-                    i_row += 2;
-                }
-            }
             ColorFormat::Cmyk => {
                 let Some(p_k) = (*pSC).a0MBbuffer[3] else {
                     return Err(WmpError::Fail);
@@ -1853,11 +1857,7 @@ pub unsafe fn output_mb_row(pSC: &mut CWMImageStrCodec) -> Result<(), WmpError> 
                         let mut c = *p_u.add(i_idx);
                         let mut y = -*p_v.add(i_idx);
                         let mut k = *p_k.add(i_idx) + i_bias2;
-                        k -= c >> 2;
-                        c += k;
-                        k += m;
-                        c += m;
-                        m += y;
+                        (c, m, y, k) = inverse_cmyk(c, m, y, k);
                         c >>= i_shift;
                         m >>= i_shift;
                         y >>= i_shift;
@@ -1997,17 +1997,6 @@ pub unsafe fn output_mb_row(pSC: &mut CWMImageStrCodec) -> Result<(), WmpError> 
                 );
             }
             ColorFormat::Yuv422 => {
-                let o_o = (*pSC).WMII.oOrientation;
-                let i0 = if o_o == Orientation::FlipH
-                    || o_o == Orientation::FlipVH
-                    || o_o == Orientation::RotateCwFlipV
-                    || o_o == Orientation::RotateCwFlipVH
-                {
-                    1
-                } else {
-                    0
-                };
-                let i1 = 1 - i0;
                 let mut i_row = i_first_row;
                 while i_row < c_height {
                     let i_y = *p_offset_y.add(i_row);
@@ -2017,29 +2006,27 @@ pub unsafe fn output_mb_row(pSC: &mut CWMImageStrCodec) -> Result<(), WmpError> 
                             ((i_column >> 4) << 7) + idx_cc[i_row][(i_column >> 1) & 7] as usize;
                         let u = ((*p_u.add(i_idx) + i_bias) >> i_shift) << n_len;
                         let v = ((*p_v.add(i_idx) + i_bias) >> i_shift) << n_len;
-                        let y0 = ((*p_y
-                            .add(((i_column >> 4) << 8) + idx_cc[i_row][i_column & 15] as usize)
+                        let (x0, x1) = luma_pair(i_column);
+                        let y0 = ((*p_y.add(((x0 >> 4) << 8) + idx_cc[i_row][x0 & 15] as usize)
                             + i_bias)
                             >> i_shift)
                             << n_len;
-                        let y1 = ((*p_y.add(
-                            (((i_column + 1) >> 4) << 8)
-                                + idx_cc[i_row][(i_column + 1) & 15] as usize,
-                        ) + i_bias)
+                        let y1 = ((*p_y.add(((x1 >> 4) << 8) + idx_cc[i_row][x1 & 15] as usize)
+                            + i_bias)
                             >> i_shift)
                             << n_len;
                         let p_dst = base
                             .as_ptr()
                             .cast::<u16>()
                             .add(*p_offset_x.add(i_column >> 1) + i_y);
-                        *p_dst.add(i0) = if u < 0 {
+                        *p_dst.add(0) = if u < 0 {
                             0
                         } else if u > 65535 {
                             65535
                         } else {
                             u as u16
                         };
-                        *p_dst.add(i1) = if y0 < 0 {
+                        *p_dst.add(1) = if y0 < 0 {
                             0
                         } else if y0 > 65535 {
                             65535
@@ -2065,104 +2052,6 @@ pub unsafe fn output_mb_row(pSC: &mut CWMImageStrCodec) -> Result<(), WmpError> 
                     i_row += 1;
                 }
             }
-            ColorFormat::Yuv420 => {
-                const IS4: [[usize; 4]; 8] = [
-                    [0, 1, 2, 3],
-                    [2, 3, 0, 1],
-                    [1, 0, 3, 2],
-                    [3, 2, 1, 0],
-                    [1, 3, 0, 2],
-                    [3, 1, 2, 0],
-                    [0, 2, 1, 3],
-                    [2, 0, 3, 1],
-                ];
-                let o_o = (*pSC).WMII.oOrientation as usize;
-                let i0 = IS4[o_o][0];
-                let i1 = IS4[o_o][1];
-                let i2 = IS4[o_o][2];
-                let i3 = IS4[o_o][3];
-                let mut i_row = i_first_row;
-                while i_row < c_height {
-                    let i_y = *p_offset_y.add(i_row >> 1);
-                    let mut i_column = i_first_column;
-                    while i_column < c_width {
-                        let i_idx =
-                            ((i_column >> 3) << 6) + idx_cc[i_row][(i_column >> 1) & 7] as usize;
-                        let u = ((*p_u.add(i_idx) + i_bias) >> i_shift) << n_len;
-                        let v = ((*p_v.add(i_idx) + i_bias) >> i_shift) << n_len;
-                        let y0 = ((*p_y
-                            .add(((i_column >> 4) << 8) + idx_cc[i_row][i_column & 15] as usize)
-                            + i_bias)
-                            >> i_shift)
-                            << n_len;
-                        let y1 = ((*p_y.add(
-                            (((i_column + 1) >> 4) << 8)
-                                + idx_cc[i_row][(i_column + 1) & 15] as usize,
-                        ) + i_bias)
-                            >> i_shift)
-                            << n_len;
-                        let y2 = ((*p_y.add(
-                            ((i_column >> 4) << 8) + idx_cc[i_row + 1][i_column & 15] as usize,
-                        ) + i_bias)
-                            >> i_shift)
-                            << n_len;
-                        let y3 = ((*p_y.add(
-                            (((i_column + 1) >> 4) << 8)
-                                + idx_cc[i_row + 1][(i_column + 1) & 15] as usize,
-                        ) + i_bias)
-                            >> i_shift)
-                            << n_len;
-                        let p_dst = base
-                            .as_ptr()
-                            .cast::<u16>()
-                            .add(*p_offset_x.add(i_column >> 1) + i_y);
-                        *p_dst.add(i0) = if y0 < 0 {
-                            0
-                        } else if y0 > 65535 {
-                            65535
-                        } else {
-                            y0 as u16
-                        };
-                        *p_dst.add(i1) = if y1 < 0 {
-                            0
-                        } else if y1 > 65535 {
-                            65535
-                        } else {
-                            y1 as u16
-                        };
-                        *p_dst.add(i2) = if y2 < 0 {
-                            0
-                        } else if y2 > 65535 {
-                            65535
-                        } else {
-                            y2 as u16
-                        };
-                        *p_dst.add(i3) = if y3 < 0 {
-                            0
-                        } else if y3 > 65535 {
-                            65535
-                        } else {
-                            y3 as u16
-                        };
-                        *p_dst.add(4) = if u < 0 {
-                            0
-                        } else if u > 65535 {
-                            65535
-                        } else {
-                            u as u16
-                        };
-                        *p_dst.add(5) = if v < 0 {
-                            0
-                        } else if v > 65535 {
-                            65535
-                        } else {
-                            v as u16
-                        };
-                        i_column += 2;
-                    }
-                    i_row += 2;
-                }
-            }
             ColorFormat::Cmyk => {
                 let Some(p_k) = (*pSC).a0MBbuffer[3] else {
                     return Err(WmpError::Fail);
@@ -2180,11 +2069,7 @@ pub unsafe fn output_mb_row(pSC: &mut CWMImageStrCodec) -> Result<(), WmpError> 
                         let mut c = *p_u.add(i_idx);
                         let mut y = -*p_v.add(i_idx);
                         let mut k = *p_k.add(i_idx) + i_bias2;
-                        k -= c >> 2;
-                        c += k;
-                        k += m;
-                        c += m;
-                        m += y;
+                        (c, m, y, k) = inverse_cmyk(c, m, y, k);
                         c = (c >> i_shift) << n_len;
                         m = (m >> i_shift) << n_len;
                         y = (y >> i_shift) << n_len;
@@ -2307,11 +2192,7 @@ pub unsafe fn output_mb_row(pSC: &mut CWMImageStrCodec) -> Result<(), WmpError> 
                         let mut c = *p_u.add(i_idx);
                         let mut y = -*p_v.add(i_idx);
                         let mut k = *p_k.add(i_idx) + i_bias;
-                        k -= c >> 2;
-                        c += k;
-                        k += m;
-                        c += m;
-                        m += y;
+                        (c, m, y, k) = inverse_cmyk(c, m, y, k);
                         c = (c >> i_shift) << n_len;
                         m = (m >> i_shift) << n_len;
                         y = (y >> i_shift) << n_len;
@@ -2736,7 +2617,11 @@ pub unsafe fn output_n_channel_thumbnail(
         ((*dparam.as_ptr()).cROIBottomY + 1) - ((*pSC).cRow - 1) * 16,
         16,
     );
-    let c_channel = (*pSC).WMISCP.cChannel;
+    let c_channel = if (*pSC).WMII.cfColorFormat == ColorFormat::YOnly {
+        1
+    } else {
+        (*pSC).WMISCP.cChannel
+    };
     let n_len = (*pSC).WMISCP.nLenMantissaOrShift;
     let n_exp_bias = (*pSC).WMISCP.nExpBias;
     let mut n_bits = 0_usize;
@@ -2792,7 +2677,7 @@ pub unsafe fn output_n_channel_thumbnail(
             }
         }
         BitDepth::Sixteen => {
-            let i_offset = ((32768 << r_shift_y) / c_mul) as i32;
+            let i_offset = (((32768_i64 >> n_len) << r_shift_y) / i64::from(c_mul)) as i32;
             for i_row in (i_first_row..c_height).step_by(t_scale) {
                 let i_y = offset_y[i_row >> n_bits];
                 for i_column in (i_first_column..c_width).step_by(t_scale) {
@@ -3010,7 +2895,7 @@ pub unsafe fn decode_thumbnail_alpha(
                 }
             }
         } else if bd == BitDepth::Sixteen {
-            let offset = (32768 << r_shift_y) / c_mul;
+            let offset = (((32768_i64 >> n_len) << r_shift_y) / i64::from(c_mul)) as i32;
             for i_row in (i_first_row..c_height).step_by(t_scale) {
                 let i_y = *p_offset_y.add(i_row >> n_bits);
                 for i_column in (i_first_column..c_width).step_by(t_scale) {
@@ -3116,6 +3001,14 @@ pub unsafe fn decode_thumbnail(pSC: &mut CWMImageStrCodec) -> Result<(), WmpErro
         return Err(WmpError::Fail);
     };
     let t_scale = (*dparam.as_ptr()).cThumbnailScale;
+    if (((*pSC).cRow - 1) * 16) % t_scale != 0 {
+        return Ok(());
+    }
+    if (*pSC).cRow * 16 <= (*dparam.as_ptr()).cROITopY
+        || (*pSC).cRow * 16 > (*dparam.as_ptr()).cROIBottomY + 16
+    {
+        return Ok(());
+    }
     let c_height = std::cmp::min(
         (if (*dparam.as_ptr()).bDecodeFullFrame != 0 {
             (*pSC).WMII.cHeight
@@ -3151,16 +3044,17 @@ pub unsafe fn decode_thumbnail(pSC: &mut CWMImageStrCodec) -> Result<(), WmpErro
     let n_len = (*pSC).WMISCP.nLenMantissaOrShift;
     let n_exp_bias = (*pSC).WMISCP.nExpBias;
     let mut offset: i32;
-    let (Some(p_src_y), Some(p_src_u), Some(p_src_v)) = (
-        (*pSC).a0MBbuffer[0],
-        (*pSC).a0MBbuffer[1],
-        (*pSC).a0MBbuffer[2],
-    ) else {
-        return Err(WmpError::Fail);
+    let p_src_y = (*pSC).a0MBbuffer[0].ok_or(WmpError::Fail)?.as_ptr();
+    // Luma-only output uses no chroma planes. Packed RGB always needs both.
+    let (mut p_src_u, mut p_src_v) = match ((*pSC).a0MBbuffer[1], (*pSC).a0MBbuffer[2]) {
+        (Some(u), Some(v)) => (u.as_ptr(), v.as_ptr()),
+        _ if cf_ext == ColorFormat::YOnly
+            && !matches!(bd, BitDepth::Five | BitDepth::FiveSixFive | BitDepth::Ten) =>
+        {
+            (std::ptr::null_mut(), std::ptr::null_mut())
+        }
+        _ => return Err(WmpError::Fail),
     };
-    let p_src_y = p_src_y.as_ptr();
-    let mut p_src_u = p_src_u.as_ptr();
-    let mut p_src_v = p_src_v.as_ptr();
     let p_offset_x = (*dparam.as_ptr()).offset_x.as_ptr();
     let p_offset_y = (*dparam.as_ptr())
         .offset_y
@@ -3215,14 +3109,6 @@ pub unsafe fn decode_thumbnail(pSC: &mut CWMImageStrCodec) -> Result<(), WmpErro
     };
     check_image_buffer(pSC, width, height)?;
 
-    if (((*pSC).cRow - 1) * 16) % t_scale != 0 {
-        return Ok(());
-    }
-    if (*pSC).cRow * 16 <= (*dparam.as_ptr()).cROITopY
-        || (*pSC).cRow * 16 > (*dparam.as_ptr()).cROIBottomY + 16
-    {
-        return Ok(());
-    }
     let Some(base) = (*pSC).WMIBI.pv else {
         return Err(WmpError::Fail);
     };
@@ -3273,20 +3159,14 @@ pub unsafe fn decode_thumbnail(pSC: &mut CWMImageStrCodec) -> Result<(), WmpErro
 
             let mut i_row = 0;
             while i_row < 16 {
-                let mut i_idx3 = 0_usize;
-                let mut i_column = 0;
-                while thumbnail_chroma_has_next_sample(i_column, c_width) {
-                    let i_idx1 = ((i_column >> 4) << 8) + idx_cc[i_row][i_column & 15] as usize;
-                    let i_idx2 =
-                        ((i_column >> 4) << 8) + idx_cc[i_row][(i_column + 4) & 15] as usize;
-                    i_idx3 = ((i_column >> 4) << 8) + idx_cc[i_row][(i_column + 8) & 15] as usize;
-                    *p_dst_u.add(i_idx2) = (*p_dst_u.add(i_idx1) + *p_dst_u.add(i_idx3) + 1) >> 1;
-                    *p_dst_v.add(i_idx2) = (*p_dst_v.add(i_idx1) + *p_dst_v.add(i_idx3) + 1) >> 1;
-                    i_column += 8;
+                for x in (0..c_width).step_by(8) {
+                    let (left, middle, right) = thumbnail_chroma_indices(i_row, x, c_width);
+                    for plane in [p_dst_u, p_dst_v] {
+                        let a = *plane.add(left);
+                        let b = *plane.add(right);
+                        *plane.add(middle) = ((i64::from(a) + i64::from(b) + 1) >> 1) as i32;
+                    }
                 }
-                let i_idx2 = ((i_column >> 4) << 8) + idx_cc[i_row][(i_column + 4) & 15] as usize;
-                *p_dst_u.add(i_idx2) = *p_dst_u.add(i_idx3);
-                *p_dst_v.add(i_idx2) = *p_dst_v.add(i_idx3);
                 i_row += 4;
             }
         }
@@ -3372,7 +3252,6 @@ pub unsafe fn decode_thumbnail(pSC: &mut CWMImageStrCodec) -> Result<(), WmpErro
                 };
                 let p_src_k = p_src_k.as_ptr();
                 let i_bias1 = (128 << r_shift_y) / c_mul;
-                let i_bias2 = ((128 << r_shift_uv) / c_mul) >> 1;
                 let mut i_row = i_first_row;
                 while i_row < c_height {
                     let i_y = *p_offset_y.add(i_row >> n_bits);
@@ -3381,13 +3260,9 @@ pub unsafe fn decode_thumbnail(pSC: &mut CWMImageStrCodec) -> Result<(), WmpErro
                         let i_pos = ((i_column >> 4) << 8) + idx_cc[i_row][i_column & 0xf] as usize;
                         let mut m = ((-*p_src_y.add(i_pos) + i_bias1) * c_mul) >> r_shift_y;
                         let mut c = (*p_src_u.add(i_pos) * c_mul) >> r_shift_uv;
-                        let y = -(*p_src_v.add(i_pos) * c_mul) >> r_shift_uv;
-                        let mut k = ((*p_src_k.add(i_pos) + i_bias2) * c_mul) >> r_shift_uv;
-                        k -= c >> 2;
-                        c += k;
-                        k += m;
-                        c += m;
-                        m += y;
+                        let mut y = -(*p_src_v.add(i_pos) * c_mul) >> r_shift_uv;
+                        let mut k = (*p_src_k.add(i_pos) * c_mul) >> r_shift_uv;
+                        (c, m, y, k) = inverse_cmyk(c, m, y, k);
                         let p_dst = base
                             .as_ptr()
                             .cast::<u8>()
@@ -3485,8 +3360,7 @@ pub unsafe fn decode_thumbnail(pSC: &mut CWMImageStrCodec) -> Result<(), WmpErro
                     return Err(WmpError::Fail);
                 };
                 let p_src_k = p_src_k.as_ptr();
-                let i_bias1 = (32768 << r_shift_y) / c_mul;
-                let i_bias2 = ((32768 << r_shift_uv) / c_mul) >> 1;
+                let i_bias1 = offset;
                 let mut i_row = i_first_row;
                 while i_row < c_height {
                     let i_y = *p_offset_y.add(i_row >> n_bits);
@@ -3496,12 +3370,8 @@ pub unsafe fn decode_thumbnail(pSC: &mut CWMImageStrCodec) -> Result<(), WmpErro
                         let mut m = ((-*p_src_y.add(i_pos) + i_bias1) * c_mul) >> r_shift_y;
                         let mut c = (*p_src_u.add(i_pos) * c_mul) >> r_shift_uv;
                         let mut y = -(*p_src_v.add(i_pos) * c_mul) >> r_shift_uv;
-                        let mut k = ((*p_src_k.add(i_pos) + i_bias2) * c_mul) >> r_shift_uv;
-                        k -= c >> 2;
-                        c += k;
-                        k += m;
-                        c += m;
-                        m += y;
+                        let mut k = (*p_src_k.add(i_pos) * c_mul) >> r_shift_uv;
+                        (c, m, y, k) = inverse_cmyk(c, m, y, k);
                         let p_dst = base
                             .as_ptr()
                             .cast::<u16>()
@@ -3612,11 +3482,7 @@ pub unsafe fn decode_thumbnail(pSC: &mut CWMImageStrCodec) -> Result<(), WmpErro
                         let mut c = (*p_src_u.add(i_pos) * c_mul) >> r_shift_uv;
                         let mut y = -(*p_src_v.add(i_pos) * c_mul) >> r_shift_uv;
                         let mut k = (*p_src_k.add(i_pos) * c_mul) >> r_shift_uv;
-                        k -= c >> 2;
-                        c += k;
-                        k += m;
-                        c += m;
-                        m += y;
+                        (c, m, y, k) = inverse_cmyk(c, m, y, k);
                         let p_dst = base
                             .as_ptr()
                             .cast::<i16>()
@@ -3876,7 +3742,11 @@ pub unsafe fn decode_thumbnail(pSC: &mut CWMImageStrCodec) -> Result<(), WmpErro
                 } else {
                     b as u16
                 };
-                *p_dst = cr + (cg << 5) + (cb << 10);
+                *p_dst = if (*pSC).m_param.bRBSwapped != 0 {
+                    cb + (cg << 5) + (cr << 10)
+                } else {
+                    cr + (cg << 5) + (cb << 10)
+                };
                 i_column += t_scale;
             }
             i_row += t_scale;
@@ -3922,7 +3792,11 @@ pub unsafe fn decode_thumbnail(pSC: &mut CWMImageStrCodec) -> Result<(), WmpErro
                 } else {
                     b as u16
                 };
-                *p_dst = cr + (cg << 5) + (cb << 11);
+                *p_dst = if (*pSC).m_param.bRBSwapped != 0 {
+                    cb + (cg << 5) + (cr << 11)
+                } else {
+                    cr + (cg << 5) + (cb << 11)
+                };
                 i_column += t_scale;
             }
             i_row += t_scale;
@@ -3966,7 +3840,11 @@ pub unsafe fn decode_thumbnail(pSC: &mut CWMImageStrCodec) -> Result<(), WmpErro
                 } else {
                     b as u32
                 };
-                *p_dst = cr + (cg << 10) + (cb << 20);
+                *p_dst = if (*pSC).m_param.bRBSwapped != 0 {
+                    cb + (cg << 10) + (cr << 20)
+                } else {
+                    cr + (cg << 10) + (cb << 20)
+                };
                 i_column += t_scale;
             }
             i_row += t_scale;
@@ -4193,13 +4071,14 @@ pub unsafe fn init_lookup_tables(p_sc: &mut CWMImageStrCodec) -> Result<(), WmpE
 
     match (*p_ii).cfColorFormat {
         ColorFormat::Yuv420 => {
+            // The final partial 2x2 group still writes a full packed unit.
             c_stride_x = 6;
-            w >>= 1;
-            h >>= 1;
+            w = w.div_ceil(2);
+            h = h.div_ceil(2);
         }
         ColorFormat::Yuv422 => {
             c_stride_x = 4;
-            w >>= 1;
+            w = w.div_ceil(2);
         }
         _ => {
             c_stride_x =
@@ -4388,10 +4267,13 @@ fn bounded_roi_fill_count(
     }
 }
 
-fn thumbnail_chroma_has_next_sample(i_column: usize, c_width: usize) -> bool {
-    i_column
-        .checked_add(8)
-        .is_some_and(|next_column| next_column < c_width)
+fn thumbnail_chroma_indices(row: usize, x: usize, width: usize) -> (usize, usize, usize) {
+    // At 4x downsampling, interpolate every other sample. The next sample
+    // may be in a different macroblock. Extend the last one at the edge.
+    let index = |col: usize| ((col >> 4) << 8) + idx_cc[row][col & 15] as usize;
+    let left = index(x);
+    let right = if width - x > 8 { index(x + 8) } else { left };
+    (left, index(x + 4), right)
 }
 
 /// Original function: `setROI` at `original/jxrlib/image/decode/strdec.c:2662`.
@@ -4563,13 +4445,9 @@ pub unsafe fn str_dec_init(sc: &mut CWMImageStrCodec) -> Result<(), WmpError> {
         }
         res_v.resize(c_res_memory, 0);
 
-        let mut res_u = res_u.into_boxed_slice();
-        let mut res_v = res_v.into_boxed_slice();
-        sc.pResU = NonNull::new(res_u.as_mut_ptr());
-        sc.pResV = NonNull::new(res_v.as_mut_ptr());
+        sc.pResU = NonNull::new(sc.pResUMemory.insert(res_u.into_boxed_slice()).as_mut_ptr());
+        sc.pResV = NonNull::new(sc.pResVMemory.insert(res_v.into_boxed_slice()).as_mut_ptr());
         sc.cResMemory = c_res_memory;
-        sc.pResUMemory = Some(res_u);
-        sc.pResVMemory = Some(res_v);
     }
 
     if allocate_pred_info(sc).is_err() {
@@ -4736,6 +4614,8 @@ pub unsafe fn str_dec_init(sc: &mut CWMImageStrCodec) -> Result<(), WmpError> {
         sc.cBitIOMemory = 0;
         sc.cNumBitIO = (*next_sc).cNumBitIO;
         sc.cSB = (*next_sc).cSB;
+        // Only initialization needs the back pointer to the primary codec.
+        sc.m_pNextSC = None;
     }
 
     set_bit_io_pointers(sc)?;
@@ -5514,10 +5394,12 @@ pub unsafe fn image_str_dec_init(
         return Err(WmpError::Fail);
     }
     codec_vec.resize(codec_words, 0usize);
-    let mut codec_memory = codec_vec.into_boxed_slice();
-    pb = codec_memory.as_mut_ptr().cast::<u8>();
     (*p_sc).cCodecMemory = codec_words;
-    (*p_sc).pCodecMemory = Some(codec_memory);
+    pb = (*p_sc)
+        .pCodecMemory
+        .insert(codec_vec.into_boxed_slice())
+        .as_mut_ptr()
+        .cast::<u8>();
 
     (*p_sc).m_fMeasurePerf = (*pSCP).fMeasurePerf;
     if (*p_sc).m_fMeasurePerf != 0 {
@@ -5541,7 +5423,7 @@ pub unsafe fn image_str_dec_init(
 
     initialize_str_dec(p_sc, std::ptr::addr_of!(sc.m_param), std::ptr::addr_of!(sc));
 
-    pb = ((pb as usize + 128 - 1) & !(128 - 1)) as *mut u8;
+    pb = pb.add(pb.align_offset(128));
     i = 0;
     while i < (*p_sc).m_param.cNumChannels {
         (*p_sc).a0MBbuffer[i] = NonNull::new(pb.cast::<i32>());
@@ -5552,8 +5434,7 @@ pub unsafe fn image_str_dec_init(
         i += 1;
     }
 
-    pb = (((pb as usize + PACKETLENGTH * 4 - 1) & !(PACKETLENGTH * 4 - 1)) as *mut u8)
-        .add(PACKETLENGTH * 2);
+    pb = pb.add(pb.align_offset(PACKETLENGTH * 4) + PACKETLENGTH * 2);
     (*p_sc).pIOHeader = NonNull::new(pb.cast::<tagBitIOInfo>());
 
     if (*p_sc).m_param.bAlphaChannel != 0 {
@@ -5580,10 +5461,12 @@ pub unsafe fn image_str_dec_init(
             return Err(WmpError::Fail);
         }
         next_codec_vec.resize(next_codec_words, 0usize);
-        let mut next_codec_memory = next_codec_vec.into_boxed_slice();
-        pb = next_codec_memory.as_mut_ptr().cast::<u8>();
         (*p_next_sc).cCodecMemory = next_codec_words;
-        (*p_next_sc).pCodecMemory = Some(next_codec_memory);
+        pb = (*p_next_sc)
+            .pCodecMemory
+            .insert(next_codec_vec.into_boxed_slice())
+            .as_mut_ptr()
+            .cast::<u8>();
 
         let Some(p_wstream) = (*pSCP).pWStream.map(NonNull::as_ptr) else {
             return Err(WmpError::Fail);
@@ -5616,7 +5499,7 @@ pub unsafe fn image_str_dec_init(
         }
         (*p_next_sc).m_param.bAlphaChannel = 1;
 
-        pb = ((pb as usize + 128 - 1) & !(128 - 1)) as *mut u8;
+        pb = pb.add(pb.align_offset(128));
         (*p_next_sc).a0MBbuffer[0] = NonNull::new(pb.cast::<i32>());
         pb = pb.add(cb_mac_block_stride * (*p_next_sc).cmbWidth);
         (*p_next_sc).a1MBbuffer[0] = NonNull::new(pb.cast::<i32>());
@@ -5639,9 +5522,9 @@ pub unsafe fn image_str_dec_init(
         return Err(WmpError::Fail);
     }
 
-    if let Some(mut next_sc) = next_sc_storage {
-        (*p_sc).m_pNextSC = Some(NonNull::from(next_sc.as_mut()));
-        (*p_sc).pNextSCMemory = Some(next_sc);
+    if let Some(next_sc) = next_sc_storage {
+        p_next_sc = (*p_sc).pNextSCMemory.insert(next_sc).as_mut();
+        (*p_sc).m_pNextSC = NonNull::new(p_next_sc);
     } else {
         (*p_sc).m_pNextSC = None;
     }
@@ -5934,6 +5817,57 @@ mod tests {
     }
 
     #[test]
+    fn lossless_partial_macroblocks_preserve_bgra_rows() {
+        let format = crate::Decoder::open("fixtures/data/red.jxr")
+            .unwrap()
+            .pixel_format()
+            .unwrap();
+        let stride = format.minimum_stride(17).unwrap();
+        let pixels: Vec<u8> = (0..17 * stride)
+            .map(|i| (i * 13 + i / stride) as u8)
+            .collect();
+        let mut encoded = Vec::new();
+        crate::Encoder::new()
+            .encode_pixels_to_writer(17, 17, format, &pixels, stride, &mut encoded)
+            .unwrap();
+        let decoded = crate::decode_bytes(&encoded).unwrap();
+        assert_eq!(decoded.pixels(), pixels);
+    }
+
+    #[test]
+    fn backward_half_saturates_magnitude_and_preserves_sign() {
+        for (sample, expected) in [
+            (0, 0),
+            (0x3c00, 0x3c00),
+            (-0x3c00, 0xbc00),
+            (32767, 0x7fff),
+            (-32767, 0xffff),
+            (32768, 0x7fff),
+            (-32768, 0xffff),
+            (i32::MAX, 0x7fff),
+            (i32::MIN, 0xffff),
+        ] {
+            assert_eq!(unsafe { backward_half(sample) }, expected);
+        }
+    }
+
+    #[test]
+    fn rgbe_aligns_mantissas_across_the_full_exponent_range() {
+        for (samples, expected) in [
+            ([0, 0, 0], [0, 0, 0, 0]),
+            ([2 << 7, 255, 1], [128, 127, 0, 2]),
+            ([32 << 7, 128, 128], [128, 0, 0, 32]),
+            ([0, 255 << 7, 1], [0, 128, 0, 255]),
+            ([1, 0, 255 << 7], [0, 0, 128, 255]),
+        ] {
+            let [r, g, b] = samples;
+            let mut output = [0; 4];
+            unsafe { inverse_convert_rgbe(r, g, b, &mut output) };
+            assert_eq!(output, expected);
+        }
+    }
+
+    #[test]
     fn decoder_cleanup_reports_failed_position_restore() {
         unsafe {
             let mut backing = CWMImageStrCodec::default();
@@ -5947,7 +5881,8 @@ mod tests {
             sc.WMISCP.bfBitstreamFormat = BitstreamFormat::Spatial;
             sc.WMISCP.pWStream = Some(NonNull::from(stream.as_mut()));
             str_io_dec_init(&mut sc).unwrap();
-            stream.SetPos = None;
+            // Change the callback through the pointer shared with the bit reader.
+            sc.WMISCP.pWStream.unwrap().as_mut().SetPos = None;
             assert_eq!(str_dec_term(&mut sc), Err(WmpError::FileIO));
         }
     }
@@ -6008,6 +5943,163 @@ mod tests {
     }
 
     #[test]
+    fn subsampled_odd_dimensions_keep_the_last_chroma_group() {
+        for (format, group_size, rows) in [
+            (ColorFormat::Yuv420, 6, 6usize),
+            (ColorFormat::Yuv422, 4, 11),
+        ] {
+            let mut sc = CWMImageStrCodec::default();
+            let mut params = CWMDecoderParameters::default();
+            params.cThumbnailScale = 1;
+            params.bDecodeFullFrame = 1;
+            params.cROIRightX = 12;
+            params.cROIBottomY = 10;
+            sc.m_Dparam = Some(NonNull::from(&mut params));
+            sc.m_param.cfColorFormat = format;
+            sc.WMII.cfColorFormat = format;
+            sc.WMII.cWidth = 13;
+            sc.WMII.cHeight = 11;
+            sc.WMII.cROIWidth = 13;
+            sc.WMII.cROIHeight = 11;
+            sc.WMII.bdBitDepth = BitDepth::Sixteen;
+            sc.WMII.cBitsPerUnit = group_size * 16;
+            sc.cRow = 1;
+            let mut y = [0i32; 256];
+            let mut u = vec![
+                1i32;
+                if format == ColorFormat::Yuv420 {
+                    64
+                } else {
+                    128
+                }
+            ];
+            let mut v = vec![2i32; u.len()];
+            sc.a0MBbuffer[0] = NonNull::new(y.as_mut_ptr());
+            sc.a0MBbuffer[1] = NonNull::new(u.as_mut_ptr());
+            sc.a0MBbuffer[2] = NonNull::new(v.as_mut_ptr());
+            let stride = group_size * 7;
+            let mut pixels = vec![0u16; stride * rows];
+            sc.WMIBI = tagCWMImageBufferInfo {
+                pv: NonNull::new(pixels.as_mut_ptr().cast()),
+                cbStride: stride * 2,
+                cLine: rows,
+            };
+            unsafe {
+                init_lookup_tables(&mut sc).unwrap();
+                let tables = sc.m_Dparam.unwrap().as_ref();
+                assert_eq!(tables.offset_x.len(), 7);
+                assert_eq!(tables.offset_y.len(), rows);
+                output_mb_row(&mut sc).unwrap();
+            }
+            for group in pixels.chunks_exact(group_size) {
+                if format == ColorFormat::Yuv420 {
+                    assert_eq!(group, [32768, 32768, 32768, 32768, 32769, 32770]);
+                } else {
+                    assert_eq!(group, [32769, 32768, 32770, 32768]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rotated_odd_yuv420_keeps_padding_outside_the_visible_image() {
+        let mut sc = CWMImageStrCodec::default();
+        let mut params = CWMDecoderParameters::default();
+        params.cThumbnailScale = 1;
+        params.bDecodeFullFrame = 1;
+        params.cROIRightX = 2;
+        params.cROIBottomY = 2;
+        sc.m_Dparam = Some(NonNull::from(&mut params));
+        sc.m_param.cfColorFormat = ColorFormat::Yuv420;
+        sc.WMII.cfColorFormat = ColorFormat::Yuv420;
+        sc.WMII.oOrientation = Orientation::RotateCw;
+        sc.WMII.cWidth = 3;
+        sc.WMII.cHeight = 3;
+        sc.WMII.cROIWidth = 3;
+        sc.WMII.cROIHeight = 3;
+        sc.WMII.bdBitDepth = BitDepth::Eight;
+        sc.WMII.cBitsPerUnit = 48;
+        sc.cRow = 1;
+        let mut y = [0i32; 256];
+        for row in 0..3 {
+            for col in 0..3 {
+                y[idx_cc[row][col] as usize] = (row * 3 + col) as i32;
+            }
+        }
+        let mut u = [10i32; 64];
+        let mut v = [20i32; 64];
+        sc.a0MBbuffer[0] = NonNull::new(y.as_mut_ptr());
+        sc.a0MBbuffer[1] = NonNull::new(u.as_mut_ptr());
+        sc.a0MBbuffer[2] = NonNull::new(v.as_mut_ptr());
+        let mut pixels = [0u8; 24];
+        sc.WMIBI = tagCWMImageBufferInfo {
+            pv: NonNull::new(pixels.as_mut_ptr()),
+            cbStride: 12,
+            cLine: 2,
+        };
+        unsafe {
+            init_lookup_tables(&mut sc).unwrap();
+            output_mb_row(&mut sc).unwrap();
+        }
+        assert_eq!(
+            pixels,
+            [
+                134, 131, 135, 132, 138, 148, 128, 128, 129, 129, 138, 148, 136, 133, 136, 133,
+                138, 148, 130, 130, 130, 130, 138, 148,
+            ]
+        );
+    }
+
+    #[test]
+    fn flipped_yuv422_keeps_chroma_slots_and_reverses_luma() {
+        for width in [3, 4] {
+            let mut sc = CWMImageStrCodec::default();
+            let mut params = CWMDecoderParameters::default();
+            params.cThumbnailScale = 1;
+            params.bDecodeFullFrame = 1;
+            params.cROIRightX = width - 1;
+            sc.m_Dparam = Some(NonNull::from(&mut params));
+            sc.m_param.cfColorFormat = ColorFormat::Yuv422;
+            sc.WMII.cfColorFormat = ColorFormat::Yuv422;
+            sc.WMII.oOrientation = Orientation::FlipH;
+            sc.WMII.cWidth = width;
+            sc.WMII.cHeight = 1;
+            sc.WMII.cROIWidth = width;
+            sc.WMII.cROIHeight = 1;
+            sc.WMII.bdBitDepth = BitDepth::Eight;
+            sc.WMII.cBitsPerUnit = 32;
+            sc.cRow = 1;
+            let mut y = [0i32; 256];
+            for x in 0..width {
+                y[idx_cc[0][x] as usize] = x as i32;
+            }
+            let mut u = [10i32; 128];
+            let mut v = [20i32; 128];
+            sc.a0MBbuffer[0] = NonNull::new(y.as_mut_ptr());
+            sc.a0MBbuffer[1] = NonNull::new(u.as_mut_ptr());
+            sc.a0MBbuffer[2] = NonNull::new(v.as_mut_ptr());
+            let mut pixels = [0u8; 8];
+            sc.WMIBI = tagCWMImageBufferInfo {
+                pv: NonNull::new(pixels.as_mut_ptr()),
+                cbStride: 8,
+                cLine: 1,
+            };
+            unsafe {
+                init_lookup_tables(&mut sc).unwrap();
+                output_mb_row(&mut sc).unwrap();
+            }
+            assert_eq!(
+                pixels,
+                if width == 3 {
+                    [138, 130, 148, 129, 138, 128, 148, 128]
+                } else {
+                    [138, 131, 148, 130, 138, 129, 148, 128]
+                }
+            );
+        }
+    }
+
+    #[test]
     fn rotated_grayscale_expansion_respects_output_stride() {
         let mut sc = CWMImageStrCodec::default();
         sc.WMISCP.cfColorFormat = ColorFormat::YOnly;
@@ -6018,16 +6110,16 @@ mod tests {
         sc.WMII.cROIHeight = 3;
         sc.WMII.oOrientation = Orientation::RotateCw;
         let mut pixels = [0xffu8; 20];
-        let output = tagCWMImageBufferInfo {
-            pv: NonNull::new(pixels.as_mut_ptr()),
-            cbStride: 10,
-            cLine: 2,
-        };
         for (i, row) in pixels.chunks_exact_mut(10).enumerate() {
             for (j, pixel) in row.chunks_exact_mut(3).enumerate() {
                 pixel[0] = (3 * i + j) as u8;
             }
         }
+        let output = tagCWMImageBufferInfo {
+            pv: NonNull::new(pixels.as_mut_ptr()),
+            cbStride: 10,
+            cLine: 2,
+        };
         unsafe { fixup_y_only_to_others(&sc, &output) };
         assert_eq!(
             pixels,
@@ -6078,14 +6170,56 @@ mod tests {
     }
 
     #[test]
-    fn thumbnail_chroma_interpolation_guard_handles_small_widths() {
-        for c_width in 0..=8 {
-            assert!(!thumbnail_chroma_has_next_sample(0, c_width));
+    fn grayscale_thumbnail_uses_only_luma_and_skips_rows_outside_roi() {
+        let mut sc = CWMImageStrCodec::default();
+        let mut params = CWMDecoderParameters::default();
+        params.cThumbnailScale = 4;
+        params.cROIRightX = 7;
+        params.cROIBottomY = 3;
+        params.offset_x = vec![0, 1];
+        params.offset_y = vec![0];
+        sc.m_Dparam = Some(NonNull::from(&mut params));
+        sc.m_param.cfColorFormat = ColorFormat::YOnly;
+        sc.WMII.cfColorFormat = ColorFormat::YOnly;
+        sc.WMII.bdBitDepth = BitDepth::Eight;
+        sc.WMII.cBitsPerUnit = 8;
+        sc.WMII.cROIWidth = 2;
+        sc.WMII.cROIHeight = 1;
+        sc.WMISCP.cChannel = 1;
+        sc.WMISCP.olOverlap = Overlap::None;
+        let mut samples = [0i32; 256];
+        samples[idx_cc[0][4] as usize] = 8;
+        sc.a0MBbuffer[0] = NonNull::new(samples.as_mut_ptr());
+        let mut pixels = [0u8; 2];
+        sc.WMIBI = tagCWMImageBufferInfo {
+            pv: NonNull::new(pixels.as_mut_ptr()),
+            cbStride: 2,
+            cLine: 1,
+        };
+        for row in [1, 2] {
+            sc.cRow = row;
+            unsafe { decode_thumbnail(&mut sc) }.unwrap();
+            assert_eq!(pixels, [128, 130]);
         }
+    }
 
-        assert!(thumbnail_chroma_has_next_sample(0, 9));
-        assert!(thumbnail_chroma_has_next_sample(0, 16));
-        assert!(!thumbnail_chroma_has_next_sample(8, 16));
+    #[test]
+    fn thumbnail_chroma_interpolation_uses_current_row_and_next_macroblock() {
+        for row in [0, 4, 8, 12] {
+            let at = |col: usize| idx_cc[row][col] as usize;
+            for width in 1..=8 {
+                assert_eq!(
+                    thumbnail_chroma_indices(row, 0, width),
+                    (at(0), at(4), at(0))
+                );
+            }
+            assert_eq!(thumbnail_chroma_indices(row, 0, 9), (at(0), at(4), at(8)));
+            assert_eq!(thumbnail_chroma_indices(row, 8, 16), (at(8), at(12), at(8)));
+            assert_eq!(
+                thumbnail_chroma_indices(row, 8, 17),
+                (at(8), at(12), 256 + at(0))
+            );
+        }
     }
 
     #[test]

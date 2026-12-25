@@ -40,29 +40,16 @@ pub unsafe fn init_post_proc(
     mb_width: usize,
     i_num_channels: usize,
 ) -> Result<(), WmpError> {
-    let b32bit = std::mem::size_of::<i32>() == 4;
+    if i_num_channels > MAX_CHANNELS {
+        return Err(WmpError::Fail);
+    }
+    // Vec::try_reserve_exact checks the allocation size on every platform.
+    let row_len = mb_width.checked_add(2).ok_or(WmpError::Fail)?;
 
     let mut j = 0;
     while j < i_num_channels {
         let mut i = 0;
         while i < 2 {
-            if b32bit
-                && ((((mb_width + 2) >> 16).wrapping_mul(std::mem::size_of::<tagPostProcInfo>()))
-                    & 0xffff0000)
-                    != 0
-            {
-                return Err(WmpError::Fail);
-            }
-
-            let Some(row_len) = mb_width.checked_add(2) else {
-                term_post_proc(
-                    str_post_proc_info,
-                    str_post_proc_info_memory,
-                    mb_width,
-                    i_num_channels,
-                );
-                return Err(WmpError::Fail);
-            };
             let mut row = Vec::new();
             if row.try_reserve_exact(row_len).is_err() {
                 term_post_proc(
@@ -74,8 +61,6 @@ pub unsafe fn init_post_proc(
                 return Err(WmpError::Fail);
             }
             row.resize_with(row_len, tagPostProcInfo::default);
-            let mut row = row.into_boxed_slice();
-            let row_base = row.as_mut_ptr();
 
             row[0].ucMBTexture = 3;
             let mut l = 0;
@@ -89,17 +74,9 @@ pub unsafe fn init_post_proc(
             }
             row[mb_width + 1] = row[0];
 
-            let Some(row_ptr) = NonNull::new(row_base.add(1)) else {
-                term_post_proc(
-                    str_post_proc_info,
-                    str_post_proc_info_memory,
-                    mb_width,
-                    i_num_channels,
-                );
-                return Err(WmpError::Fail);
-            };
-            str_post_proc_info[j][i] = Some(row_ptr);
-            str_post_proc_info_memory[j][i] = Some(row);
+            let owned = str_post_proc_info_memory[j][i].insert(row.into_boxed_slice());
+            // The neighboring texture lookups also access the left sentinel.
+            str_post_proc_info[j][i] = NonNull::new(owned.as_mut_ptr().add(1));
 
             i += 1;
         }
@@ -303,25 +280,30 @@ pub unsafe fn post_proc_mb(
         );
     }
 
-    bottom_row[mb_x + 1].iBlockDC[0][0] = *p1.add(0);
-    bottom_row[mb_x + 1].iBlockDC[0][1] = *p1.add(4 * 16);
-    bottom_row[mb_x + 1].iBlockDC[1][0] = *p1.add(16);
-    bottom_row[mb_x + 1].iBlockDC[1][1] = *p1.add(5 * 16);
+    // The texture rows have a sentinel on each side. The pixel rows
+    // have no such padding, so cache DCs only for real macroblocks.
+    if mb_x + 2 < bottom_row.len() {
+        bottom_row[mb_x + 1].iBlockDC[0][0] = *p1.add(0);
+        bottom_row[mb_x + 1].iBlockDC[0][1] = *p1.add(4 * 16);
+        bottom_row[mb_x + 1].iBlockDC[1][0] = *p1.add(16);
+        bottom_row[mb_x + 1].iBlockDC[1][1] = *p1.add(5 * 16);
 
-    top_row[mb_x + 1].iBlockDC[2][0] = *p0.add(2 * 16);
-    top_row[mb_x + 1].iBlockDC[2][1] = *p0.add(6 * 16);
-    top_row[mb_x + 1].iBlockDC[3][0] = *p0.add(3 * 16);
-    top_row[mb_x + 1].iBlockDC[3][1] = *p0.add(7 * 16);
+        top_row[mb_x + 1].iBlockDC[2][0] = *p0.add(2 * 16);
+        top_row[mb_x + 1].iBlockDC[2][1] = *p0.add(6 * 16);
+        top_row[mb_x + 1].iBlockDC[3][0] = *p0.add(3 * 16);
+        top_row[mb_x + 1].iBlockDC[3][1] = *p0.add(7 * 16);
+    }
+    if mb_x != 0 {
+        bottom_row[mb_x].iBlockDC[0][2] = *p1.offset(8 * 16 - 256);
+        bottom_row[mb_x].iBlockDC[0][3] = *p1.offset(12 * 16 - 256);
+        bottom_row[mb_x].iBlockDC[1][2] = *p1.offset(9 * 16 - 256);
+        bottom_row[mb_x].iBlockDC[1][3] = *p1.offset(13 * 16 - 256);
 
-    bottom_row[mb_x].iBlockDC[0][2] = *p1.offset(8 * 16 - 256);
-    bottom_row[mb_x].iBlockDC[0][3] = *p1.offset(12 * 16 - 256);
-    bottom_row[mb_x].iBlockDC[1][2] = *p1.offset(9 * 16 - 256);
-    bottom_row[mb_x].iBlockDC[1][3] = *p1.offset(13 * 16 - 256);
-
-    top_row[mb_x].iBlockDC[2][2] = *p0.offset(10 * 16 - 256);
-    top_row[mb_x].iBlockDC[2][3] = *p0.offset(14 * 16 - 256);
-    top_row[mb_x].iBlockDC[3][2] = *p0.offset(11 * 16 - 256);
-    top_row[mb_x].iBlockDC[3][3] = *p0.offset(15 * 16 - 256);
+        top_row[mb_x].iBlockDC[2][2] = *p0.offset(10 * 16 - 256);
+        top_row[mb_x].iBlockDC[2][3] = *p0.offset(14 * 16 - 256);
+        top_row[mb_x].iBlockDC[3][2] = *p0.offset(11 * 16 - 256);
+        top_row[mb_x].iBlockDC[3][3] = *p0.offset(15 * 16 - 256);
+    }
 }
 
 /// Original function: `postProcBlock` at `original/jxrlib/image/decode/postprocess.c:231`.
@@ -415,5 +397,54 @@ pub unsafe fn post_proc_block(
             i += 1;
         }
         j += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn post_processing_checks_layout_before_allocating_rows() {
+        let mut pointers = [[None; 2]; MAX_CHANNELS];
+        let mut rows = PostProcInfoRows::default();
+        for (width, channels) in [(usize::MAX, 1), (1, MAX_CHANNELS + 1)] {
+            assert_eq!(
+                unsafe { init_post_proc(&mut pointers, &mut rows, width, channels) },
+                Err(WmpError::Fail)
+            );
+            assert!(rows.iter().flatten().all(Option::is_none));
+        }
+    }
+
+    #[test]
+    fn post_processing_caches_only_real_macroblocks_at_row_edges() {
+        let mut pointers = [[None; 2]; MAX_CHANNELS];
+        let mut rows = PostProcInfoRows::default();
+        let mut top = [12i32; 256];
+        let mut bottom = [23i32; 256];
+        unsafe {
+            init_post_proc(&mut pointers, &mut rows, 1, 1).unwrap();
+            update_post_proc_info(&mut rows, &bottom, 0, 0);
+            // The rows have exactly one macroblock and no pixel padding.
+            for x in 0..=1 {
+                post_proc_mb(
+                    &mut rows,
+                    top.as_mut_ptr().add(256 * x),
+                    bottom.as_mut_ptr().add(256 * x),
+                    x,
+                    0,
+                    0,
+                );
+            }
+        }
+        let top = rows[0][0].as_ref().unwrap();
+        let bottom = rows[0][1].as_ref().unwrap();
+        for row in [top, bottom] {
+            assert_eq!(row[0].iBlockDC, [[0; 4]; 4]);
+            assert_eq!(row[2].iBlockDC, [[0; 4]; 4]);
+        }
+        assert_eq!(top[1].iBlockDC[2], [12; 4]);
+        assert_eq!(bottom[1].iBlockDC[0], [23; 4]);
     }
 }

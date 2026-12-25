@@ -223,19 +223,39 @@ impl Default for BitIoBlock {
 #[derive(Debug)]
 pub struct BitIoStorage {
     slots: Box<[Option<NonNull<tagBitIOInfo>>]>,
-    blocks: Box<[BitIoBlock]>,
+    blocks: Vec<BitIoBlock>,
+}
+
+impl BitIoStorage {
+    fn populate_slots(&mut self) {
+        // Attach reads and writes access the packet before each io field.
+        // Derive the pointers from the entire allocation, never from &mut io.
+        assert_eq!(self.slots.len(), self.blocks.len());
+        let base = self.blocks.as_mut_ptr();
+        for (i, slot) in self.slots.iter_mut().enumerate() {
+            *slot = NonNull::new(unsafe { std::ptr::addr_of_mut!((*base.add(i)).io) });
+        }
+    }
 }
 
 impl Clone for BitIoStorage {
     fn clone(&self) -> Self {
-        let mut blocks = self.blocks.clone();
-        let slots = blocks
-            .iter_mut()
-            .map(|block| Some(NonNull::from(&mut block.io)))
-            .collect::<Vec<_>>()
-            .into_boxed_slice();
-
-        Self { slots, blocks }
+        let mut copy = Self {
+            slots: self.slots.clone(),
+            blocks: self.blocks.clone(),
+        };
+        for (src, dst) in self.blocks.iter().zip(copy.blocks.iter_mut()) {
+            let start = src.packet.as_ptr().addr();
+            let base = dst.packet.as_mut_ptr();
+            for cursor in [&mut dst.io.pbStart, &mut dst.io.pbCurrent] {
+                let offset = cursor.addr().wrapping_sub(start);
+                if offset < PACKETLENGTH * 2 {
+                    *cursor = base.wrapping_add(offset);
+                }
+            }
+        }
+        copy.populate_slots();
+        copy
     }
 }
 
@@ -391,7 +411,7 @@ pub struct CWMImageStrCodec {
     pub ppWStream: Option<NonNull<Option<NonNull<WMPStream>>>>,
     pub ppWStreamMemory: Option<Box<[Option<NonNull<WMPStream>>]>>,
     pub(crate) ppWStreamFileMemory: Option<Vec<Option<Box<WMPStream>>>>,
-    pub(crate) ppWStreamListMemory: Option<Vec<Option<Box<WMPListStream>>>>,
+    pub(crate) ppWStreamListMemory: Option<Vec<Option<Box<WMPStream>>>>,
     pub cWStreamMemory: usize,
     pub m_pNextSC: Option<NonNull<CWMImageStrCodec>>,
     pub pNextSCMemory: Option<Box<CWMImageStrCodec>>,
@@ -425,10 +445,8 @@ pub struct PacketInfo {
 
 type PacketBuffer = Box<[u8]>;
 
-#[repr(C)]
 #[derive(Debug, Clone)]
-pub(crate) struct WMPListStream {
-    pub(crate) stream: WMPStream,
+pub(crate) struct PacketList {
     packets: Vec<PacketBuffer>,
     len: usize,
 }
@@ -568,16 +586,10 @@ pub unsafe fn get_tile_pos(sc: &mut CWMImageStrCodec, mb_x: usize, mb_y: usize) 
 
 /// Original function: `initMRPtr` at `original/jxrlib/image/sys/strcodec.c:175`.
 pub unsafe fn init_mr_ptr(sc: &mut CWMImageStrCodec) {
-    let iterations = if sc.m_pNextSC.is_none() { 1 } else { 2 };
-    let mut current = Some(sc);
-
-    for _ in 0..iterations {
-        let Some(sc) = current else {
-            break;
-        };
+    let secondary = sc.m_pNextSC.map(|mut next| next.as_mut());
+    for sc in std::iter::once(sc).chain(secondary) {
         sc.p0MBbuffer = sc.a0MBbuffer;
         sc.p1MBbuffer = sc.a1MBbuffer;
-        current = sc.m_pNextSC.map(|mut next| next.as_mut());
     }
 }
 
@@ -585,14 +597,9 @@ pub unsafe fn init_mr_ptr(sc: &mut CWMImageStrCodec) {
 pub unsafe fn advance_mr_ptr(sc: &mut CWMImageStrCodec) {
     let cf = sc.m_param.cfColorFormat;
     let cp_chroma = (CBLK_CHROMAS[cf as usize] * 16) as usize;
-    let iterations = if sc.m_pNextSC.is_none() { 1 } else { 2 };
-
     debug_assert!(sc.m_bSecondary == 0);
-    let mut current = Some(sc);
-    for _ in 0..iterations {
-        let Some(sc) = current else {
-            break;
-        };
+    let secondary = sc.m_pNextSC.map(|mut next| next.as_mut());
+    for sc in std::iter::once(sc).chain(secondary) {
         let mut cp_stride = 16 * 16;
         let channel_count = sc.m_param.cNumChannels;
         let planes = &mut sc.pPlane[..channel_count];
@@ -609,19 +616,13 @@ pub unsafe fn advance_mr_ptr(sc: &mut CWMImageStrCodec) {
             *p1_buffer = p1_buffer.and_then(|p| NonNull::new(p.as_ptr().add(cp_stride)));
             cp_stride = cp_chroma;
         }
-        current = sc.m_pNextSC.map(|mut next| next.as_mut());
     }
 }
 
 /// Original function: `advanceOneMBRow` at `original/jxrlib/image/sys/strcodec.c:208`.
 pub unsafe fn advance_one_mb_row(sc: &mut CWMImageStrCodec) {
-    let iterations = if sc.m_pNextSC.is_none() { 1 } else { 2 };
-    let mut current = Some(sc);
-
-    for _ in 0..iterations {
-        let Some(sc) = current else {
-            break;
-        };
+    let secondary = sc.m_pNextSC.map(|mut next| next.as_mut());
+    for sc in std::iter::once(sc).chain(secondary) {
         let channel_count = sc.m_param.cNumChannels;
         let pred_info = &mut sc.PredInfo[..channel_count];
         let pred_info_prev_row = &mut sc.PredInfoPrevRow[..channel_count];
@@ -629,21 +630,14 @@ pub unsafe fn advance_one_mb_row(sc: &mut CWMImageStrCodec) {
         for (pred_info, pred_info_prev_row) in pred_info.iter_mut().zip(pred_info_prev_row) {
             std::mem::swap(pred_info, pred_info_prev_row);
         }
-        current = sc.m_pNextSC.map(|mut next| next.as_mut());
     }
 }
 
 /// Original function: `swapMRPtr` at `original/jxrlib/image/sys/strcodec.c:223`.
 pub unsafe fn swap_mr_ptr(sc: &mut CWMImageStrCodec) {
-    let iterations = if sc.m_pNextSC.is_none() { 1 } else { 2 };
-    let mut current = Some(sc);
-
-    for _ in 0..iterations {
-        let Some(sc) = current else {
-            break;
-        };
+    let secondary = sc.m_pNextSC.map(|mut next| next.as_mut());
+    for sc in std::iter::once(sc).chain(secondary) {
         std::mem::swap(&mut sc.a0MBbuffer, &mut sc.a1MBbuffer);
-        current = sc.m_pNextSC.map(|mut next| next.as_mut());
     }
 }
 
@@ -789,10 +783,10 @@ pub unsafe fn get_pos_ws_file(
 
 pub unsafe fn create_ws_memory_owned(buffer: Option<&mut [u8]>) -> Box<WMPStream> {
     let mut stream = Box::new(WMPStream::default());
-    stream.state.buf.pbBuf = buffer
-        .as_ref()
-        .and_then(|buffer| NonNull::new(buffer.as_ptr().cast_mut()));
-    stream.state.buf.cbBuf = buffer.as_ref().map_or(0, |buffer| buffer.len());
+    if let Some(buffer) = buffer {
+        stream.state.buf.cbBuf = buffer.len();
+        stream.state.buf.pbBuf = NonNull::new(buffer.as_mut_ptr());
+    }
     stream.state.buf.cbCur = 0;
     stream.EOS = Some(eos_ws_memory);
     stream.Read = Some(read_ws_memory);
@@ -908,7 +902,7 @@ pub unsafe fn get_pos_ws_memory(
     Ok(())
 }
 
-pub(crate) unsafe fn create_ws_list_owned() -> Result<Box<WMPListStream>, WmpError> {
+pub(crate) unsafe fn create_ws_list_owned() -> Result<Box<WMPStream>, WmpError> {
     let mut packets = Vec::new();
     if packets.try_reserve_exact(1).is_err() {
         return Err(WmpError::OutOfMemory);
@@ -921,29 +915,24 @@ pub(crate) unsafe fn create_ws_list_owned() -> Result<Box<WMPListStream>, WmpErr
     packet.resize(PACKETLENGTH, 0);
     packets.push(packet.into_boxed_slice());
 
-    let mut stream = Box::new(WMPListStream {
-        stream: WMPStream::default(),
-        packets,
-        len: 0,
-    });
-
-    let stream_header = &mut stream.stream;
-    stream_header.state.buf.cbBuf = PACKETLENGTH;
-    stream_header.state.buf.cbCur = 0;
-    stream_header.state.buf.cbBufCount = 0;
-    stream_header.EOS = None;
-    stream_header.Read = Some(read_ws_list);
-    stream_header.Write = Some(write_ws_list);
-    stream_header.SetPos = Some(set_pos_ws_list);
-    stream_header.GetPos = Some(get_pos_ws_list);
+    let mut stream = Box::new(WMPStream::default());
+    stream.state.list = Some(PacketList { packets, len: 0 });
+    stream.state.buf.cbBuf = PACKETLENGTH;
+    stream.state.buf.cbCur = 0;
+    stream.state.buf.cbBufCount = 0;
+    stream.EOS = None;
+    stream.Read = Some(read_ws_list);
+    stream.Write = Some(write_ws_list);
+    stream.SetPos = Some(set_pos_ws_list);
+    stream.GetPos = Some(get_pos_ws_list);
 
     Ok(stream)
 }
 
 /// Original function: `ReadWS_List` at `original/jxrlib/image/sys/strcodec.c:506`.
 pub unsafe fn read_ws_list(pWS: &mut WMPStream, output: &mut [u8]) -> Result<(), crate::WmpError> {
-    let list = &mut *(pWS as *mut WMPStream).cast::<WMPListStream>();
-    let state = &mut list.stream.state.buf;
+    let list = pWS.state.list.as_mut().ok_or(WmpError::NotInitialized)?;
+    let state = &mut pWS.state.buf;
 
     let Some(current_pos) = PACKETLENGTH
         .checked_mul(state.cbBufCount)
@@ -985,8 +974,8 @@ pub unsafe fn read_ws_list(pWS: &mut WMPStream, output: &mut [u8]) -> Result<(),
 
 /// Original function: `WriteWS_List` at `original/jxrlib/image/sys/strcodec.c:537`.
 pub unsafe fn write_ws_list(pWS: &mut WMPStream, input: &[u8]) -> Result<(), crate::WmpError> {
-    let list = &mut *(pWS as *mut WMPStream).cast::<WMPListStream>();
-    let state = &mut list.stream.state.buf;
+    let list = pWS.state.list.as_mut().ok_or(WmpError::NotInitialized)?;
+    let state = &mut pWS.state.buf;
     let cb = input.len();
     let Some(packet_base) = PACKETLENGTH.checked_mul(state.cbBufCount) else {
         return Err(crate::WmpError::BufferOverflow);
@@ -1012,9 +1001,6 @@ pub unsafe fn write_ws_list(pWS: &mut WMPStream, input: &[u8]) -> Result<(), cra
     }
 
     while list.packets.len() < packets_needed {
-        if list.packets.try_reserve_exact(1).is_err() {
-            return Err(crate::WmpError::OutOfMemory);
-        }
         let mut packet = Vec::<u8>::new();
         if packet.try_reserve_exact(PACKETLENGTH).is_err() {
             return Err(crate::WmpError::OutOfMemory);
@@ -1043,21 +1029,6 @@ pub unsafe fn write_ws_list(pWS: &mut WMPStream, input: &[u8]) -> Result<(), cra
         if state.cbCur == PACKETLENGTH {
             state.cbCur = 0;
             state.cbBufCount += 1;
-            if state.cbBufCount == list.packets.len() {
-                if list.packets.try_reserve_exact(1).is_err() {
-                    return Err(crate::WmpError::OutOfMemory);
-                }
-                let mut packet = Vec::<u8>::new();
-                if packet.try_reserve_exact(PACKETLENGTH).is_err() {
-                    return Err(crate::WmpError::OutOfMemory);
-                }
-                packet.resize(PACKETLENGTH, 0);
-                list.packets.push(packet.into_boxed_slice());
-                let Some(capacity) = state.cbBuf.checked_add(PACKETLENGTH) else {
-                    return Err(crate::WmpError::BufferOverflow);
-                };
-                state.cbBuf = capacity;
-            }
         }
     }
     list.len = list.len.max(end);
@@ -1067,11 +1038,13 @@ pub unsafe fn write_ws_list(pWS: &mut WMPStream, input: &[u8]) -> Result<(), cra
 
 /// Original function: `SetPosWS_List` at `original/jxrlib/image/sys/strcodec.c:571`.
 pub unsafe fn set_pos_ws_list(pWS: &mut WMPStream, offPos: usize) -> Result<(), crate::WmpError> {
-    let list = &mut *(pWS as *mut WMPStream).cast::<WMPListStream>();
-    let state = &mut list.stream.state.buf;
+    let list = pWS.state.list.as_mut().ok_or(WmpError::NotInitialized)?;
+    let state = &mut pWS.state.buf;
     let packet_index = offPos / PACKETLENGTH;
 
-    if list.packets.get(packet_index).is_none() {
+    // At a packet boundary EOF points just past the last allocated packet.
+    // The next nonempty write will allocate the new packet.
+    if offPos != list.len && list.packets.get(packet_index).is_none() {
         return Err(crate::WmpError::BufferOverflow);
     }
     state.cbBufCount = packet_index;
@@ -1230,21 +1203,17 @@ pub unsafe fn allocate_bit_io_info(sc: &mut CWMImageStrCodec) -> Result<(), WmpE
             return Err(WmpError::Fail);
         }
         blocks.resize_with(c_num_bit_io, BitIoBlock::default);
-        let mut blocks = blocks.into_boxed_slice();
 
         let mut slots = Vec::new();
         if slots.try_reserve_exact(c_num_bit_io).is_err() {
             return Err(WmpError::Fail);
         }
-        slots.extend(
-            blocks
-                .iter_mut()
-                .map(|block| Some(NonNull::from(&mut block.io))),
-        );
+        slots.resize(c_num_bit_io, None);
         let mut bit_io_memory = Box::new(BitIoStorage {
             slots: slots.into_boxed_slice(),
             blocks,
         });
+        bit_io_memory.populate_slots();
         let Some(bit_io_base) = NonNull::new(bit_io_memory.slots.as_mut_ptr()) else {
             return Err(WmpError::Fail);
         };
@@ -1546,7 +1515,12 @@ pub unsafe fn dquant_bits(cQP: u8) -> u8 {
 /// Original function: `peekBit16` at `original/jxrlib/image/sys/strcodec.c:913`.
 pub unsafe fn peek_bit16(io: &tagBitIOInfo, cBits: u32) -> u32 {
     debug_assert!(cBits <= 16);
-    io.uiAccumulator.wrapping_shr(32_u32.wrapping_sub(cBits))
+    // A zero-width field contributes no bits. A wrapping shift by 32
+    // would return the complete accumulator instead.
+    if cBits == 0 {
+        return 0;
+    }
+    io.uiAccumulator >> (32 - cBits)
 }
 
 /// Original function: `flushBit16` at `original/jxrlib/image/sys/strcodec.c:918`.
@@ -1558,14 +1532,22 @@ pub unsafe fn flush_bit16(io: &mut tagBitIOInfo, cBits: u32) -> u32 {
     }
 
     io.cBitsUsed = io.cBitsUsed.wrapping_add(cBits);
-    let current_addr = io.pbCurrent.add((io.cBitsUsed >> 3) as usize).addr();
-    io.pbCurrent = ((current_addr as isize) & (io.iMask as isize)) as *mut u8;
+    io.pbCurrent = io
+        .pbCurrent
+        .map_addr(|addr| (addr + (io.cBitsUsed >> 3) as usize) & io.iMask as usize);
     if io.pbCurrent.is_null() {
         return 0;
     }
     io.cBitsUsed &= 16 - 1;
-    io.uiAccumulator =
-        load4_be(std::slice::from_raw_parts(io.pbCurrent, 4)).wrapping_shl(io.cBitsUsed);
+    // The final halfword wraps into uiShadow. Read it through io itself
+    // instead of extending a packet slice into the active mutable borrow.
+    let bits = if io.pbCurrent.wrapping_add(2).addr() == std::ptr::from_ref(io).addr() {
+        let shadow = io.uiShadow.to_ne_bytes();
+        u32::from_be_bytes([*io.pbCurrent, *io.pbCurrent.add(1), shadow[0], shadow[1]])
+    } else {
+        load4_be(std::slice::from_raw_parts(io.pbCurrent, 4))
+    };
+    io.uiAccumulator = bits.wrapping_shl(io.cBitsUsed);
 
     0
 }
@@ -1636,8 +1618,9 @@ pub unsafe fn put_bit16z(pIO: *mut tagBitIOInfo, uiBits: u32, cBits: u32) {
     let write_bytes = (write_bits as u16).to_ne_bytes();
     std::slice::from_raw_parts_mut(io.pbCurrent, write_bytes.len()).copy_from_slice(&write_bytes);
 
-    io.pbCurrent = ((io.pbCurrent.add(((io.cBitsUsed >> 3) & 2) as usize) as isize)
-        & (io.iMask as isize)) as *mut u8;
+    io.pbCurrent = io
+        .pbCurrent
+        .map_addr(|addr| (addr + ((io.cBitsUsed >> 3) & 2) as usize) & io.iMask as usize);
     io.cBitsUsed &= 16 - 1;
 }
 
@@ -1686,9 +1669,27 @@ pub unsafe fn put_bit16_s(pIO: *mut tagBitIOInfo, uiBits: u32, cBits: u32) -> u3
 }
 
 /// Original function: `getSizeRead` at `original/jxrlib/image/sys/strcodec.c:1042`.
-pub unsafe fn get_size_read(pIO: *mut tagBitIOInfo) -> u32 {
+pub unsafe fn get_size_read(pIO: *mut tagBitIOInfo) -> Result<usize, WmpError> {
     let io = &*pIO;
-    (io.pbStart.addr() + PACKETLENGTH * 2 - io.pbCurrent.addr()) as u32 - io.cBitsUsed / 8
+    let start = io.pbStart.addr();
+    let current = io.pbCurrent.addr();
+    // Before the next refill the cursor can wrap into the first packet
+    // while the start still points at the second.
+    let capacity = PACKETLENGTH * 2;
+    let remaining = if current < start {
+        let distance = start - current;
+        if distance >= capacity {
+            return Err(WmpError::BufferOverflow);
+        }
+        distance
+    } else {
+        capacity
+            .checked_sub(current - start)
+            .ok_or(WmpError::BufferOverflow)?
+    };
+    remaining
+        .checked_sub((io.cBitsUsed / 8) as usize)
+        .ok_or(WmpError::BufferOverflow)
 }
 
 /// Original function: `getSizeWrite` at `original/jxrlib/image/sys/strcodec.c:1047`.
@@ -1704,17 +1705,49 @@ pub unsafe fn get_size_write(pIO: *mut tagBitIOInfo) -> u32 {
 
 /// Original function: `getPosRead` at `original/jxrlib/image/sys/strcodec.c:1055`.
 pub unsafe fn get_pos_read(pIO: *mut tagBitIOInfo) -> Result<usize, WmpError> {
+    let cached = get_size_read(pIO)?;
     let io = &*pIO;
-    let cached = io
-        .pbStart
-        .addr()
-        .checked_add(PACKETLENGTH * 2)
-        .and_then(|end| end.checked_sub(io.pbCurrent.addr()))
-        .and_then(|bytes| bytes.checked_sub((io.cBitsUsed / 8) as usize))
-        .ok_or(WmpError::BufferOverflow)?;
     io.offRef
         .checked_sub(cached)
         .ok_or(WmpError::BufferOverflow)
+}
+
+impl WMPStream {
+    // Packet lookahead is allowed to cross EOF. Keep exact reads for headers
+    // and metadata, and pad only the unread suffix of the packet here.
+    unsafe fn read_packet(&mut self, offset: usize, packet: &mut [u8]) -> Result<(), WmpError> {
+        let read = self.Read.ok_or(WmpError::FileIO)?;
+        let set_pos = self.SetPos.ok_or(WmpError::FileIO)?;
+
+        // Memory and packet-list reads are all-or-nothing. Request only the
+        // available prefix, so a short final packet retains its actual bytes.
+        let len = self
+            .state
+            .list
+            .as_ref()
+            .map(|list| list.len)
+            .or_else(|| self.state.buf.pbBuf.map(|_| self.state.buf.cbBuf));
+        set_pos(self, len.map_or(offset, |n| offset.min(n)))?;
+        if let Some(len) = len {
+            let available = len.saturating_sub(offset).min(packet.len());
+            if available > 0 {
+                read(self, &mut packet[..available])?;
+            }
+            packet[available..].fill(0);
+        } else if let Err(err) = read(self, packet) {
+            if !self.EOS.is_some_and(|eos| eos(self) != 0) {
+                return Err(err);
+            }
+            let mut position = offset;
+            self.GetPos.ok_or(WmpError::FileIO)?(self, &mut position)?;
+            let bytes_read = position
+                .checked_sub(offset)
+                .filter(|&n| n <= packet.len())
+                .ok_or(WmpError::FileIO)?;
+            packet[bytes_read..].fill(0);
+        }
+        Ok(())
+    }
 }
 
 /// Original function: `attachISRead` at `original/jxrlib/image/sys/strcodec.c:1065`.
@@ -1730,12 +1763,6 @@ pub unsafe fn attach_is_read(
     let Some(get_pos) = stream_ref.GetPos else {
         return Err(crate::WmpError::FileIO);
     };
-    let Some(set_pos) = stream_ref.SetPos else {
-        return Err(crate::WmpError::FileIO);
-    };
-    let Some(read) = stream_ref.Read else {
-        return Err(crate::WmpError::FileIO);
-    };
     let mut stream = stream;
 
     get_pos(stream.as_mut(), &mut io.offRef)?;
@@ -1743,25 +1770,8 @@ pub unsafe fn attach_is_read(
     io.pbStart = pIO.cast::<u8>().wrapping_sub(PACKETLENGTH * 2);
     io.pbCurrent = io.pbStart;
 
-    set_pos(stream.as_mut(), io.offRef)?;
     let packets = std::slice::from_raw_parts_mut(io.pbStart, PACKETLENGTH * 2);
-    if let Err(err) = read(stream.as_mut(), packets) {
-        let is_eos = stream
-            .as_ref()
-            .EOS
-            .map(|eos| eos(stream.as_ref()) != 0)
-            .unwrap_or(false);
-        if !is_eos {
-            return Err(err);
-        }
-        let mut position = io.offRef;
-        get_pos(stream.as_mut(), &mut position)?;
-        let bytes_read = position
-            .checked_sub(io.offRef)
-            .filter(|&len| len <= PACKETLENGTH * 2)
-            .ok_or(WmpError::FileIO)?;
-        packets[bytes_read..].fill(0);
-    }
+    stream.as_mut().read_packet(io.offRef, packets)?;
     io.offRef = io
         .offRef
         .checked_add(PACKETLENGTH * 2)
@@ -1786,33 +1796,8 @@ pub unsafe fn read_is(pIO: *mut tagBitIOInfo) -> Result<(), crate::WmpError> {
             return Err(crate::WmpError::FileIO);
         };
         let mut pWS = pWS;
-        let Some(set_pos) = pWS.as_ref().SetPos else {
-            return Err(crate::WmpError::FileIO);
-        };
-        let Some(read) = pWS.as_ref().Read else {
-            return Err(crate::WmpError::FileIO);
-        };
-
-        set_pos(pWS.as_mut(), io.offRef)?;
         let packet = std::slice::from_raw_parts_mut(io.pbStart, PACKETLENGTH);
-        if let Err(err) = read(pWS.as_mut(), packet) {
-            let is_eos = pWS
-                .as_ref()
-                .EOS
-                .map(|eos| eos(pWS.as_ref()) != 0)
-                .unwrap_or(false);
-            if !is_eos {
-                return Err(err);
-            }
-            let get_pos = pWS.as_ref().GetPos.ok_or(WmpError::FileIO)?;
-            let mut position = io.offRef;
-            get_pos(pWS.as_mut(), &mut position)?;
-            let bytes_read = position
-                .checked_sub(io.offRef)
-                .filter(|&len| len <= PACKETLENGTH)
-                .ok_or(WmpError::FileIO)?;
-            packet[bytes_read..].fill(0);
-        }
+        pWS.as_mut().read_packet(io.offRef, packet)?;
         io.offRef = io
             .offRef
             .checked_add(PACKETLENGTH)
@@ -1834,8 +1819,9 @@ pub unsafe fn read_is(pIO: *mut tagBitIOInfo) -> Result<(), crate::WmpError> {
             *io.pbStart.add(3),
         ]);
 
-        io.pbStart =
-            ((io.pbStart.add(PACKETLENGTH).addr() as isize) & (io.iMask as isize)) as *mut u8;
+        io.pbStart = io
+            .pbStart
+            .map_addr(|addr| (addr + PACKETLENGTH) & io.iMask as usize);
     }
 
     Ok(())
@@ -1907,8 +1893,9 @@ pub unsafe fn write_is(pIO: *mut tagBitIOInfo) -> Result<(), crate::WmpError> {
             std::slice::from_raw_parts(io.pbStart, PACKETLENGTH),
         )?;
 
-        io.pbStart =
-            ((io.pbStart.add(PACKETLENGTH).addr() as isize) & (io.iMask as isize)) as *mut u8;
+        io.pbStart = io
+            .pbStart
+            .map_addr(|addr| (addr + PACKETLENGTH) & io.iMask as usize);
     }
 
     Ok(())
@@ -2094,7 +2081,7 @@ mod tests {
 
         unsafe {
             let mut list = create_ws_list_owned().expect("list stream allocation should succeed");
-            let stream = &mut list.stream;
+            let stream = list.as_mut();
             assert!(stream.EOS.is_none());
             assert_eq!(stream.state.buf.cbBuf, PACKETLENGTH);
 
@@ -2127,6 +2114,52 @@ mod tests {
     }
 
     #[test]
+    fn cloned_list_stream_owns_its_packets() {
+        unsafe {
+            let mut original = create_ws_list_owned().unwrap();
+            write_ws_list(&mut original, &[1, 2, 3]).unwrap();
+            let mut copy = (*original).clone();
+            drop(original);
+
+            copy.SetPos.unwrap()(&mut copy, 1).unwrap();
+            copy.Write.unwrap()(&mut copy, &[4]).unwrap();
+            copy.SetPos.unwrap()(&mut copy, 0).unwrap();
+            let mut output = [0; 3];
+            copy.Read.unwrap()(&mut copy, &mut output).unwrap();
+            assert_eq!(output, [1, 4, 3]);
+        }
+    }
+
+    #[test]
+    fn exact_packet_writes_allow_eof_seeks_and_lazy_append() {
+        unsafe {
+            let mut list = create_ws_list_owned().unwrap();
+            let input = vec![0x55; PACKETLENGTH];
+            for count in 1..=2 {
+                write_ws_list(&mut list, &input).unwrap();
+                assert_eq!(list.state.list.as_ref().unwrap().packets.len(), count);
+                let end = count * PACKETLENGTH;
+                assert_eq!(list.state.buf.cbBuf, end);
+                set_pos_ws_list(&mut list, 0).unwrap();
+                set_pos_ws_list(&mut list, end).unwrap();
+                read_ws_list(&mut list, &mut []).unwrap();
+                assert_eq!(
+                    read_ws_list(&mut list, &mut [0]),
+                    Err(WmpError::BufferOverflow)
+                );
+                let mut pos = 0;
+                get_pos_ws_list(&mut list, &mut pos).unwrap();
+                assert_eq!(pos, end);
+            }
+            write_ws_list(&mut list, &[0xaa]).unwrap();
+            set_pos_ws_list(&mut list, PACKETLENGTH * 2 - 1).unwrap();
+            let mut bytes = [0; 2];
+            read_ws_list(&mut list, &mut bytes).unwrap();
+            assert_eq!(bytes, [0x55, 0xaa]);
+        }
+    }
+
+    #[test]
     fn list_stream_rejects_short_reads_and_nonexistent_packet_seeks() {
         let input = [1_u8, 2, 3];
         let mut output = [0_u8; 4];
@@ -2134,7 +2167,7 @@ mod tests {
 
         unsafe {
             let mut list = create_ws_list_owned().expect("list stream allocation should succeed");
-            let stream = &mut list.stream;
+            let stream = list.as_mut();
 
             assert_eq!(
                 read_ws_list(stream, &mut output[..1]),
@@ -2208,24 +2241,30 @@ mod tests {
         }
     }
 
+    #[repr(align(2))]
+    struct AlignedBytes<const N: usize>([u8; N]);
+
+    fn test_bit_io(base: *mut u8) -> tagBitIOInfo {
+        tagBitIOInfo {
+            iMask: -2,
+            pbStart: base,
+            pbCurrent: base,
+            ..Default::default()
+        }
+    }
+
     #[test]
     fn bit_io_read_functions_follow_original_accumulator_rules() {
-        let mut backing = [0b1011_0010_u8, 0b0110_0101, 0xf0, 0x0f, 0, 0];
-        let mut bit_io = tagBitIOInfo {
-            uiShadow: 0,
-            uiAccumulator: 0,
-            cBitsUsed: 0,
-            iMask: -2,
-            pbStart: backing.as_mut_ptr(),
-            pbCurrent: backing.as_mut_ptr(),
-            pWS: None,
-            offRef: 0,
-        };
+        let mut backing = AlignedBytes([0b1011_0010_u8, 0b0110_0101, 0xf0, 0x0f, 0, 0]);
+        let base = backing.0.as_mut_ptr();
+        let mut bit_io = test_bit_io(base);
 
         unsafe {
             bit_io.uiAccumulator = load4_be(std::slice::from_raw_parts(bit_io.pbStart, 4));
 
-            assert_eq!(peek_bit16(&mut bit_io, 4), 0b1011);
+            assert_eq!(peek_bit16(&bit_io, 0), 0);
+            assert_eq!(get_bit32(&mut bit_io, 0), 0);
+            assert_eq!(peek_bit16(&bit_io, 4), 0b1011);
             assert_eq!(bit_io.cBitsUsed, 0);
             assert_eq!(get_bit16(&mut bit_io, 4), 0b1011);
             assert_eq!(bit_io.cBitsUsed, 4);
@@ -2235,39 +2274,15 @@ mod tests {
             assert_eq!(bit_io.cBitsUsed, 8);
         }
 
-        let mut negative = [0b1010_0000_u8, 0, 0, 0];
-        let mut negative_io = tagBitIOInfo {
-            uiShadow: 0,
-            uiAccumulator: 0,
-            cBitsUsed: 0,
-            iMask: -2,
-            pbStart: negative.as_mut_ptr(),
-            pbCurrent: negative.as_mut_ptr(),
-            pWS: None,
-            offRef: 0,
-        };
-        let mut positive = [0b1000_0000_u8, 0, 0, 0];
-        let mut positive_io = tagBitIOInfo {
-            uiShadow: 0,
-            uiAccumulator: 0,
-            cBitsUsed: 0,
-            iMask: -2,
-            pbStart: positive.as_mut_ptr(),
-            pbCurrent: positive.as_mut_ptr(),
-            pWS: None,
-            offRef: 0,
-        };
-        let mut zero = [0_u8; 4];
-        let mut zero_io = tagBitIOInfo {
-            uiShadow: 0,
-            uiAccumulator: 0,
-            cBitsUsed: 0,
-            iMask: -2,
-            pbStart: zero.as_mut_ptr(),
-            pbCurrent: zero.as_mut_ptr(),
-            pWS: None,
-            offRef: 0,
-        };
+        let mut negative = AlignedBytes([0b1010_0000_u8, 0, 0, 0]);
+        let base = negative.0.as_mut_ptr();
+        let mut negative_io = test_bit_io(base);
+        let mut positive = AlignedBytes([0b1000_0000_u8, 0, 0, 0]);
+        let base = positive.0.as_mut_ptr();
+        let mut positive_io = test_bit_io(base);
+        let mut zero = AlignedBytes([0_u8; 4]);
+        let base = zero.0.as_mut_ptr();
+        let mut zero_io = test_bit_io(base);
 
         unsafe {
             negative_io.uiAccumulator =
@@ -2281,17 +2296,9 @@ mod tests {
             assert_eq!(get_bit16s(&mut zero_io, 2), 0);
         }
 
-        let mut thirty_two = [0x12_u8, 0x34, 0x56, 0x78, 0, 0];
-        let mut thirty_two_io = tagBitIOInfo {
-            uiShadow: 0,
-            uiAccumulator: 0,
-            cBitsUsed: 0,
-            iMask: -2,
-            pbStart: thirty_two.as_mut_ptr(),
-            pbCurrent: thirty_two.as_mut_ptr(),
-            pWS: None,
-            offRef: 0,
-        };
+        let mut thirty_two = AlignedBytes([0x12_u8, 0x34, 0x56, 0x78, 0, 0]);
+        let base = thirty_two.0.as_mut_ptr();
+        let mut thirty_two_io = test_bit_io(base);
 
         unsafe {
             thirty_two_io.uiAccumulator =
@@ -2303,16 +2310,8 @@ mod tests {
     #[test]
     fn bit_io_write_functions_follow_original_accumulator_rules() {
         let mut halfword_backing = [0_u16; 4];
-        let mut halfword_io = tagBitIOInfo {
-            uiShadow: 0,
-            uiAccumulator: 0,
-            cBitsUsed: 0,
-            iMask: -2,
-            pbStart: halfword_backing.as_mut_ptr().cast::<u8>(),
-            pbCurrent: halfword_backing.as_mut_ptr().cast::<u8>(),
-            pWS: None,
-            offRef: 0,
-        };
+        let base = halfword_backing.as_mut_ptr().cast::<u8>();
+        let mut halfword_io = test_bit_io(base);
 
         unsafe {
             put_bit16(&mut halfword_io, 0xabcd, 16);
@@ -2323,16 +2322,8 @@ mod tests {
         }
 
         let mut masked_backing = [0_u16; 2];
-        let mut masked_io = tagBitIOInfo {
-            uiShadow: 0,
-            uiAccumulator: 0,
-            cBitsUsed: 0,
-            iMask: -2,
-            pbStart: masked_backing.as_mut_ptr().cast::<u8>(),
-            pbCurrent: masked_backing.as_mut_ptr().cast::<u8>(),
-            pWS: None,
-            offRef: 0,
-        };
+        let base = masked_backing.as_mut_ptr().cast::<u8>();
+        let mut masked_io = test_bit_io(base);
 
         unsafe {
             put_bit16(&mut masked_io, 0xff, 4);
@@ -2344,16 +2335,8 @@ mod tests {
         }
 
         let mut split_backing = [0_u16; 4];
-        let mut split_io = tagBitIOInfo {
-            uiShadow: 0,
-            uiAccumulator: 0,
-            cBitsUsed: 0,
-            iMask: -2,
-            pbStart: split_backing.as_mut_ptr().cast::<u8>(),
-            pbCurrent: split_backing.as_mut_ptr().cast::<u8>(),
-            pWS: None,
-            offRef: 0,
-        };
+        let base = split_backing.as_mut_ptr().cast::<u8>();
+        let mut split_io = test_bit_io(base);
 
         unsafe {
             put_bit32(&mut split_io, 0x123456, 24);
@@ -2393,13 +2376,13 @@ mod tests {
             cBitsUsed: 16,
             iMask: -2,
             pbStart: backing.as_mut_ptr(),
-            pbCurrent: (backing.as_mut_ptr() as usize - 4) as *mut u8,
+            pbCurrent: backing.as_mut_ptr().wrapping_sub(4),
             pWS: None,
             offRef: 0,
         };
 
         unsafe {
-            assert_eq!(get_size_read(&mut read_io), (PACKETLENGTH * 2 - 12) as u32);
+            assert_eq!(get_size_read(&mut read_io), Ok(PACKETLENGTH * 2 - 12));
             assert_eq!(
                 get_pos_read(&mut read_io),
                 Ok(10_000 - (PACKETLENGTH * 2 - 12))
@@ -2420,23 +2403,39 @@ mod tests {
     }
 
     #[test]
+    fn read_position_accounts_for_ring_wrap_before_refill() {
+        let mut block = Box::<BitIoBlock>::default();
+        unsafe {
+            let io = &mut block.io;
+            io.pbStart = block.packet.as_mut_ptr().add(PACKETLENGTH);
+            io.pbCurrent = block.packet.as_mut_ptr();
+            io.offRef = PACKETLENGTH * 3;
+            assert_eq!(get_size_read(io), Ok(PACKETLENGTH));
+            assert_eq!(get_pos_read(io), Ok(PACKETLENGTH * 2));
+            io.cBitsUsed = 8;
+            assert_eq!(get_pos_read(io), Ok(PACKETLENGTH * 2 + 1));
+        }
+    }
+
+    #[test]
     fn attach_is_write_initializes_bit_io_state_from_stream_position() {
         let mut backing = [0_u8; 8];
+        let base = backing.as_mut_ptr();
         let mut bit_io = tagBitIOInfo {
             uiShadow: 77,
             uiAccumulator: 0xffff,
             cBitsUsed: 13,
             iMask: 123,
-            pbStart: backing.as_mut_ptr(),
-            pbCurrent: backing.as_mut_ptr(),
+            pbStart: base,
+            pbCurrent: base,
             pWS: None,
             offRef: 0,
         };
 
         unsafe {
             let mut stream = create_ws_memory_owned(Some(&mut backing));
-            let stream_ptr: *mut WMPStream = &mut *stream;
             assert!(set_pos_ws_memory(&mut *stream, 3).is_ok());
+            let stream_ptr: *mut WMPStream = &mut *stream;
             assert!(attach_is_write(&mut bit_io, stream_ptr).is_ok());
 
             let expected_start = (&mut bit_io as *mut tagBitIOInfo)
@@ -2482,13 +2481,14 @@ mod tests {
         }
 
         let mut no_write_output = [0_u8; 4];
+        let base = packet.as_mut_ptr();
         let mut no_write_io = tagBitIOInfo {
             uiShadow: 0,
             uiAccumulator: 0,
             cBitsUsed: 0,
             iMask: -1,
-            pbStart: packet.as_mut_ptr(),
-            pbCurrent: packet.as_mut_ptr(),
+            pbStart: base,
+            pbCurrent: base,
             pWS: None,
             offRef: 0,
         };
@@ -2506,13 +2506,14 @@ mod tests {
     fn detach_is_write_flushes_partial_buffer_and_clears_stream() {
         let mut packet = [1_u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
         let mut output = [0_u8; 12];
+        let base = packet.as_mut_ptr();
         let mut bit_io = tagBitIOInfo {
             uiShadow: 0,
             uiAccumulator: 0,
             cBitsUsed: 8,
             iMask: -1,
-            pbStart: packet.as_mut_ptr(),
-            pbCurrent: unsafe { packet.as_mut_ptr().add(10) },
+            pbStart: base,
+            pbCurrent: unsafe { base.add(10) },
             pWS: None,
             offRef: 0,
         };
@@ -2529,9 +2530,11 @@ mod tests {
 
     #[test]
     fn attach_read_and_read_is_fill_original_pre_object_packet_buffer() {
-        let mut block = Box::<BitIoBlock>::default();
-        let base = block.packet.as_mut_ptr();
-        let pio = std::ptr::addr_of_mut!(block.io);
+        let mut codec = CWMImageStrCodec::default();
+        codec.m_param.bIndexTable = 1;
+        unsafe { allocate_bit_io_info(&mut codec).unwrap() };
+        let pio = unsafe { (*codec.m_ppBitIO.unwrap().as_ptr()).unwrap().as_ptr() };
+        let base = pio.cast::<u8>().wrapping_sub(PACKETLENGTH * 2);
         let mut input = vec![0_u8; PACKETLENGTH * 3];
 
         for (idx, byte) in input.iter_mut().enumerate() {
@@ -2557,8 +2560,7 @@ mod tests {
             assert_eq!(&std::slice::from_raw_parts(base, 8)[..], &input[..8]);
 
             (*pio).pbCurrent = (*pio).pbStart.add(PACKETLENGTH);
-            let expected_start =
-                (((*pio).pbStart.add(PACKETLENGTH) as isize) & ((*pio).iMask as isize)) as *mut u8;
+            let expected_start = base.add(PACKETLENGTH);
             assert!(read_is(pio).is_ok());
             assert_eq!((*pio).offRef, PACKETLENGTH * 3);
             assert_eq!(
@@ -2566,10 +2568,36 @@ mod tests {
                 std::ptr::read_unaligned(base.cast::<u32>())
             );
             assert_eq!((*pio).pbStart, expected_start);
+            (*pio).pbCurrent = base.add(PACKETLENGTH * 2 - 4);
+            flush_bit16(&mut *pio, 16);
+            assert_eq!((*pio).uiAccumulator, 0xfeff_0001);
+            flush_bit16(&mut *pio, 16);
+            assert_eq!((*pio).pbCurrent, base);
+            assert_eq!((*pio).uiAccumulator, 0x0001_0203);
             assert_eq!(
                 &std::slice::from_raw_parts(base, 8)[..],
                 &input[PACKETLENGTH * 2..][..8]
             );
+        }
+    }
+
+    #[test]
+    fn cloned_bit_io_cursors_use_the_copied_packet() {
+        let mut codec = CWMImageStrCodec::default();
+        codec.m_param.bIndexTable = 1;
+        let mut input = vec![0x5a; PACKETLENGTH * 2];
+        unsafe {
+            allocate_bit_io_info(&mut codec).unwrap();
+            let pio = (*codec.m_ppBitIO.unwrap().as_ptr()).unwrap().as_ptr();
+            let mut stream = create_ws_memory_owned(Some(&mut input));
+            attach_is_read(pio, &mut *stream).unwrap();
+            flush_bit16(&mut *pio, 16);
+
+            let copy = codec.m_ppBitIOMemory.as_ref().unwrap().clone();
+            drop(codec);
+            let copied = copy.slots[0].unwrap().as_ptr();
+            assert_eq!((*copied).pbCurrent, (*copied).pbStart.add(2));
+            assert_eq!(get_bit16(&mut *copied, 16), 0x5a5a);
         }
     }
 
@@ -2589,6 +2617,43 @@ mod tests {
     }
 
     #[test]
+    fn memory_packet_reads_keep_the_partial_prefix_and_pad_only_the_tail() {
+        let mut codec = CWMImageStrCodec::default();
+        codec.m_param.bIndexTable = 1;
+        unsafe {
+            allocate_bit_io_info(&mut codec).unwrap();
+            let io = (*codec.m_ppBitIO.unwrap().as_ptr()).unwrap().as_ptr();
+            let mut input = vec![0x5a; PACKETLENGTH * 2 + 3];
+            input[PACKETLENGTH * 2..].copy_from_slice(&[1, 2, 3]);
+            let mut stream = create_ws_memory_read_owned(&input);
+            attach_is_read(io, &mut *stream).unwrap();
+            let base = (*io).pbStart;
+            (*io).pbCurrent = base.add(PACKETLENGTH);
+            read_is(io).unwrap();
+            assert_eq!(std::slice::from_raw_parts(base, 5), &[1, 2, 3, 0, 0]);
+            assert_eq!(stream.state.buf.cbCur, input.len());
+
+            let mut small = create_ws_memory_read_owned(&input[..3]);
+            attach_is_read(io, &mut *small).unwrap();
+            assert_eq!((*io).uiAccumulator, 0x5a5a5a00);
+            assert_eq!(small.state.buf.cbCur, 3);
+
+            // A packet-list stream cannot seek beyond its allocated packets.
+            // Lookahead after a short second packet still needs zero padding.
+            let mut list = create_ws_list_owned().unwrap();
+            write_ws_list(&mut list, &input[..PACKETLENGTH + 3]).unwrap();
+            set_pos_ws_list(&mut list, 0).unwrap();
+            attach_is_read(io, &mut *list).unwrap();
+            (*io).pbCurrent = (*io).pbStart.add(PACKETLENGTH);
+            read_is(io).unwrap();
+            assert_eq!(std::slice::from_raw_parts(base, 4), &[0; 4]);
+            let mut position = 0;
+            get_pos_ws_list(&mut list, &mut position).unwrap();
+            assert_eq!(position, PACKETLENGTH + 3);
+        }
+    }
+
+    #[test]
     fn read_is_zero_pads_file_eof_without_discarding_partial_packet() {
         let path = std::env::temp_dir().join(format!(
             "jpegxr-pure-rs-read-is-eof-{}-{}.bin",
@@ -2596,9 +2661,11 @@ mod tests {
             1
         ));
         let mut input = vec![0_u8; PACKETLENGTH * 2 + 3];
-        let mut block = Box::<BitIoBlock>::default();
-        let base = block.packet.as_mut_ptr();
-        let pio = std::ptr::addr_of_mut!(block.io);
+        let mut codec = CWMImageStrCodec::default();
+        codec.m_param.bIndexTable = 1;
+        unsafe { allocate_bit_io_info(&mut codec).unwrap() };
+        let pio = unsafe { (*codec.m_ppBitIO.unwrap().as_ptr()).unwrap().as_ptr() };
+        let base = pio.cast::<u8>().wrapping_sub(PACKETLENGTH * 2);
 
         for (idx, byte) in input.iter_mut().enumerate() {
             *byte = (idx & 0xff) as u8;
@@ -2647,28 +2714,12 @@ mod tests {
 
     #[test]
     fn bit_io_stream_wrappers_delegate_to_bit_and_packet_functions() {
-        let mut read_backing = [0b1101_0101_u8, 0, 0, 0, 0, 0];
-        let mut read_io = tagBitIOInfo {
-            uiShadow: 0,
-            uiAccumulator: 0,
-            cBitsUsed: 0,
-            iMask: -2,
-            pbStart: read_backing.as_mut_ptr(),
-            pbCurrent: read_backing.as_mut_ptr(),
-            pWS: None,
-            offRef: 0,
-        };
+        let mut read_backing = AlignedBytes([0b1101_0101_u8, 0, 0, 0, 0, 0]);
+        let base = read_backing.0.as_mut_ptr();
+        let mut read_io = test_bit_io(base);
         let mut write_backing = [0_u16; 2];
-        let mut write_io = tagBitIOInfo {
-            uiShadow: 0,
-            uiAccumulator: 0,
-            cBitsUsed: 0,
-            iMask: -2,
-            pbStart: write_backing.as_mut_ptr().cast::<u8>(),
-            pbCurrent: write_backing.as_mut_ptr().cast::<u8>(),
-            pWS: None,
-            offRef: 0,
-        };
+        let base = write_backing.as_mut_ptr().cast::<u8>();
+        let mut write_io = test_bit_io(base);
 
         unsafe {
             read_io.uiAccumulator = load4_be(std::slice::from_raw_parts(read_io.pbStart, 4));

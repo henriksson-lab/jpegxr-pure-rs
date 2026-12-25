@@ -524,42 +524,44 @@ pub unsafe fn transform_macroblock(p_sc: &mut CWMImageStrCodec) {
             (*p_sc).m_param.cNumChannels
         };
 
+    // Match the inverse transform: columns use vertical boundaries (X)
+    // and rows use horizontal boundaries (Y). The C code transposes these.
     if (*p_sc).WMISCP.bUseHardTileBoundaries != 0 {
         if (*p_sc).cColumn == 0 {
             (*p_sc).bVertTileBoundary = 0;
-            (*p_sc).tileY = 0;
+            (*p_sc).tileX = 0;
         }
         (*p_sc).bOneMBLeftVertTB = 0;
         (*p_sc).bOneMBRightVertTB = 0;
-        if (*p_sc).tileY > 0
-            && (*p_sc).tileY <= (*p_sc).WMISCP.cNumOfSliceMinus1H as usize
-            && (*p_sc).cColumn - 1 == (*p_sc).WMISCP.uiTileY[(*p_sc).tileY] as usize
+        if (*p_sc).tileX > 0
+            && (*p_sc).tileX <= (*p_sc).WMISCP.cNumOfSliceMinus1V as usize
+            && (*p_sc).cColumn - 1 == (*p_sc).WMISCP.uiTileX[(*p_sc).tileX] as usize
         {
             (*p_sc).bOneMBRightVertTB = 1;
         }
-        if (*p_sc).tileY < (*p_sc).WMISCP.cNumOfSliceMinus1H as usize
-            && (*p_sc).cColumn == (*p_sc).WMISCP.uiTileY[(*p_sc).tileY + 1] as usize
+        if (*p_sc).tileX < (*p_sc).WMISCP.cNumOfSliceMinus1V as usize
+            && (*p_sc).cColumn == (*p_sc).WMISCP.uiTileX[(*p_sc).tileX + 1] as usize
         {
             (*p_sc).bVertTileBoundary = 1;
-            (*p_sc).tileY += 1;
+            (*p_sc).tileX += 1;
         } else {
             (*p_sc).bVertTileBoundary = 0;
         }
-        if (*p_sc).tileY < (*p_sc).WMISCP.cNumOfSliceMinus1H as usize
-            && (*p_sc).cColumn + 1 == (*p_sc).WMISCP.uiTileY[(*p_sc).tileY + 1] as usize
+        if (*p_sc).tileX < (*p_sc).WMISCP.cNumOfSliceMinus1V as usize
+            && (*p_sc).cColumn + 1 == (*p_sc).WMISCP.uiTileX[(*p_sc).tileX + 1] as usize
         {
             (*p_sc).bOneMBLeftVertTB = 1;
         }
 
         if (*p_sc).cRow == 0 {
             (*p_sc).bHoriTileBoundary = 0;
-            (*p_sc).tileX = 0;
+            (*p_sc).tileY = 0;
         } else if (*p_sc).mbY != (*p_sc).cRow
-            && (*p_sc).tileX < (*p_sc).WMISCP.cNumOfSliceMinus1V as usize
-            && (*p_sc).cRow == (*p_sc).WMISCP.uiTileX[(*p_sc).tileX + 1] as usize
+            && (*p_sc).tileY < (*p_sc).WMISCP.cNumOfSliceMinus1H as usize
+            && (*p_sc).cRow == (*p_sc).WMISCP.uiTileY[(*p_sc).tileY + 1] as usize
         {
             (*p_sc).bHoriTileBoundary = 1;
-            (*p_sc).tileX += 1;
+            (*p_sc).tileY += 1;
         } else if (*p_sc).mbY != (*p_sc).cRow {
             (*p_sc).bHoriTileBoundary = 0;
         }
@@ -635,12 +637,12 @@ pub unsafe fn transform_macroblock(p_sc: &mut CWMImageStrCodec) {
                         str_pre4(p0.add(58), p0.add(56), p1, p1.add(2));
                         str_pre4(p0.add(59), p0.add(57), p1.add(1), p1.add(3));
                     }
-                    let mut j = -64;
-                    while j < -16 {
-                        let p = p1.offset(j);
-                        str_pre4(p.add(74), p.add(72), p.add(80), p.add(82));
-                        str_pre4(p.add(75), p.add(73), p.add(81), p.add(83));
-                        j += 16;
+                    // At the left edge there is no previous macroblock.
+                    // Keep the base pointer inside the current one.
+                    for j in [0, 16, 32] {
+                        let p = p1.add(j);
+                        str_pre4(p.add(10), p.add(8), p.add(16), p.add(18));
+                        str_pre4(p.add(11), p.add(9), p.add(17), p.add(19));
                     }
                 } else {
                     let mut j = -64;

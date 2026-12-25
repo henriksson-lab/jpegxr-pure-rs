@@ -614,7 +614,6 @@ pub unsafe fn encode_macroblock_lowpass(
     };
     let p_mb_info = std::ptr::addr_of_mut!((*p_sc).MBInfo);
     let p_io = (*p_context).m_pIOLP;
-    let p_scan = (*p_context).m_aScanLowpass.as_mut_ptr();
     let mut i_run: i32;
     let mut i_model_bits = (*p_context).m_aModelLP.m_iFlcBits[0];
     let mut a_buf: [[i32; 8]; 2] = [[0; 8]; 2];
@@ -645,7 +644,7 @@ pub unsafe fn encode_macroblock_lowpass(
     if (*p_sc).m_bResetRGITotals != 0 {
         let i_scale: i32 = 2;
         let mut i_weight: i32 = i_scale * 16;
-        (*p_scan).uTotal = MAXTOTAL;
+        (*p_context).m_aScanLowpass[0].uTotal = MAXTOTAL;
         for scan in &mut (&mut (*p_context).m_aScanLowpass)[1..16] {
             scan.uTotal = i_weight as u32;
             i_weight -= i_scale;
@@ -656,7 +655,7 @@ pub unsafe fn encode_macroblock_lowpass(
         i_num_coeffs[i_channel] = adaptive_scan(
             a_dc[i_channel].as_ptr(),
             a_residual[i_channel].as_mut_ptr(),
-            p_scan,
+            (*p_context).m_aScanLowpass.as_mut_ptr(),
             i_model_bits,
             0,
             a_rl_coeffs[i_channel].as_mut_ptr(),

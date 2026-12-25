@@ -165,6 +165,7 @@ pub type WMPStreamGetPosFn = unsafe fn(&mut WMPStream, &mut usize) -> Result<(),
 pub struct WMPStreamState {
     pub file: tagFile,
     pub buf: tagBuf,
+    pub(crate) list: Option<super::strcodec::PacketList>,
     pub pv_obj: Option<NonNull<u8>>,
 }
 
@@ -195,6 +196,7 @@ impl Clone for WMPStream {
                     eos: self.state.file.eos,
                 },
                 buf: self.state.buf,
+                list: self.state.list.clone(),
                 pv_obj: self.state.pv_obj,
             },
             fMem: self.fMem,
